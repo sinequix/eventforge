@@ -1,0 +1,8 @@
+{"state":{"status":"queued","owner":"none","phase":{"w1":"idle"},"suspended":false,"extra":"none","dlq":false,"usage":0}}
+{"action":"PublishDuplicate","state":{"status":"queued","owner":"none","phase":{"w1":"idle"},"suspended":false,"extra":"queued","dlq":false,"usage":0}}
+{"action":"ObserveActive","state":{"status":"queued","owner":"none","phase":{"w1":"checked"},"suspended":false,"extra":"queued","dlq":false,"usage":0},"params":{"w":"w1"}}
+{"action":"Suspend","state":{"status":"queued","owner":"none","phase":{"w1":"checked"},"suspended":true,"extra":"queued","dlq":false,"usage":0}}
+{"action":"Claim","state":{"status":"processing","owner":"w1","phase":{"w1":"claimed"},"suspended":true,"extra":"queued","dlq":false,"usage":0},"params":{"w":"w1"}}
+{"action":"QuarantineDuplicate","state":{"status":"quarantined","owner":"none","phase":{"w1":"claimed"},"suspended":true,"extra":"done","dlq":true,"usage":0}}
+{"action":"PassHead","state":{"status":"quarantined","owner":"none","phase":{"w1":"ready"},"suspended":true,"extra":"done","dlq":true,"usage":0},"params":{"w":"w1"}}
+{"action":"Commit","state":{"status":"completed","owner":"none","phase":{"w1":"idle"},"suspended":true,"extra":"done","dlq":true,"usage":1},"params":{"w":"w1"}}
