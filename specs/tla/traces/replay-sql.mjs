@@ -194,6 +194,12 @@ function replayDelivery(fenceCommit) {
 /**
  * Two failed sign-ins. threshold is the model bound (production
  * MAX_FAILED_ATTEMPTS is 8). absolute=true runs the code's upsert.
+ *
+ * absolute=false increments in SQL so the trace can be told apart from
+ * the lost update. Its CASE ... ELSE NULL is not a production fix: on a
+ * row that is already locked it would clear locked_until, and it does
+ * not implement the one-hour window in nextFailureState. This schedule
+ * starts from an empty table, so that clause never clears a prior lock.
  */
 function replayLogin(absolute, threshold) {
   const db = open();
@@ -228,9 +234,9 @@ function replayLogin(absolute, threshold) {
   }
 
   for (const probe of probes) {
-    const next = (absolute ? snapshots[probe] : read().stored) + 1;
-    const lockedUntil = next >= threshold ? "t-lock" : null;
     if (absolute) {
+      const next = snapshots[probe] + 1;
+      const lockedUntil = next >= threshold ? "t-lock" : null;
       db.prepare(
         `INSERT INTO identity_login_attempts
            (identity_id, failed_count, first_failed_at, locked_until)
@@ -244,13 +250,14 @@ function replayLogin(absolute, threshold) {
       db.prepare(
         `INSERT INTO identity_login_attempts
            (identity_id, failed_count, first_failed_at, locked_until)
-         VALUES (?, 1, ?, ?)
+         VALUES (?, 1, ?, NULL)
          ON CONFLICT(identity_id) DO UPDATE SET
            failed_count = identity_login_attempts.failed_count + 1,
            first_failed_at = excluded.first_failed_at,
            locked_until = CASE
-             WHEN identity_login_attempts.failed_count + 1 >= ? THEN ? ELSE NULL END`,
-      ).run(identity, "t0", null, threshold, "t-lock");
+             WHEN identity_login_attempts.failed_count + 1 >= ? THEN ?
+             ELSE identity_login_attempts.locked_until END`,
+      ).run(identity, "t0", threshold, "t-lock");
     }
     actual += 1;
     busy[probe] = false;
