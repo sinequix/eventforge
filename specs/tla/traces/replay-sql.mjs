@@ -69,7 +69,9 @@ function writeTrace(name, lines) {
 }
 
 function deliverySnapshot(db, phase, suspended, extra) {
-  const row = db.prepare("SELECT status, lease_expires_at FROM deliveries WHERE id = 'delivery-1'").get();
+  const row = db
+    .prepare("SELECT status, lease_expires_at FROM deliveries WHERE id = 'delivery-1'")
+    .get();
   const dlq = db.prepare("SELECT count(*) AS n FROM delivery_dlq").get().n;
   const usage = db.prepare("SELECT count(*) AS n FROM delivery_usage_records").get().n;
   return {
@@ -135,8 +137,9 @@ function replayDelivery(fenceCommit) {
   phase = "claimed";
   observe(lines, "Claim", { w: "w1" }, snap());
 
-  const quarantined = db.prepare(
-    `UPDATE deliveries
+  const quarantined = db
+    .prepare(
+      `UPDATE deliveries
         SET status = 'quarantined',
             safe_reason = ?,
             quarantined_at = ?,
@@ -145,7 +148,8 @@ function replayDelivery(fenceCommit) {
       WHERE id = ?
         AND workspace_id = ?
         AND status NOT IN ('completed','quarantined','rejected')`,
-  ).run("workspace_suspended", "t2", "t2", "delivery-1", "workspace-1");
+    )
+    .run("workspace_suspended", "t2", "t2", "delivery-1", "workspace-1");
   if (changes(db) !== 1) throw new Error("quarantine did not match the processing row");
   void quarantined;
   db.prepare(
@@ -221,7 +225,13 @@ function replayLogin(absolute, threshold) {
       locked: Boolean(row?.locked_until),
     };
   };
-  const snap = () => ({ ...read(), actual, busy: { ...busy }, done: { ...done }, seen: { ...seen } });
+  const snap = () => ({
+    ...read(),
+    actual,
+    busy: { ...busy },
+    done: { ...done },
+    seen: { ...seen },
+  });
   const lines = [{ state: snap() }];
 
   const snapshots = {};
@@ -269,10 +279,19 @@ function replayLogin(absolute, threshold) {
 
 const code = replayDelivery(false);
 const fenced = replayDelivery(true);
-if (code.commitChanges !== 1 || code.final.status !== "completed" || !code.final.dlq || code.final.usage !== 1) {
+if (
+  code.commitChanges !== 1 ||
+  code.final.status !== "completed" ||
+  !code.final.dlq ||
+  code.final.usage !== 1
+) {
   throw new Error(`code SQL did not resurrect the delivery: ${JSON.stringify(code.final)}`);
 }
-if (fenced.commitChanges !== 0 || fenced.final.status !== "quarantined" || fenced.final.usage !== 0) {
+if (
+  fenced.commitChanges !== 0 ||
+  fenced.final.status !== "quarantined" ||
+  fenced.final.usage !== 0
+) {
   throw new Error(`fenced SQL did not keep the quarantine: ${JSON.stringify(fenced.final)}`);
 }
 

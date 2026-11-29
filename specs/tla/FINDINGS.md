@@ -8,20 +8,20 @@ El checker explora el modelo, no el binario. `traces/replay-sql.mjs` ejecuta el 
 
 ## Máquinas de estado implícitas
 
-| Máquina | Dónde | Qué promete el código |
-| --- | --- | --- |
-| Entrega hospedada | `apps/cloudflare/src/index.ts` (`publishOutbox`, `quarantine`, `reconcileDeliveries`, `queue`) y `packages/core/src/durable-delivery.ts` | `accepted → queued → processing → completed`, o `retrying`, o `quarantined`. La cuarentena escribe `delivery_dlq` y no debe deshacerse. El uso facturable es una fila por entrega (`0002_durable_deliveries.sql`). |
-| Bloqueo de login | `apps/cloudflare/src/auth.ts` (`signInWithPassword`) y `apps/cloudflare/src/passwords.ts` (`lockStateFor`, `nextFailureState`) | Ocho fallos en una hora fijan `locked_until` 15 minutos. El comentario de `signInWithPassword` dice que una cuenta inexistente paga el mismo PBKDF2. |
-| Jobs de Postgres | `apps/control-plane/src/postgres-store.ts` (`claimJob`, `completeJob`, `failJob`) | `pending → processing → completed`, o de vuelta a `pending`, o `dead_letter`. `complete`/`fail` exigen `worker_id`. |
-| Aprobación de acciones | `packages/core/src/store.ts` (`decideAction`) | `pending → approved \| rejected \| expired`, con versión esperada. |
-| Replay | `packages/core/src/replay-audit.ts` | `active \| pending_approval \| failed \| approved`, con una segunda lectura después del `await` de la guarda. |
-| Autoridad de sesión | `apps/cloudflare/src/session-authority.ts` | Alta, validación, `blocked` / epoch, cuarentena de esquema. |
-| Sincronización de estado | `apps/control-plane/src/state-sync.ts` | Cola coalescida por registro, spool y reintento. |
-| Notificaciones | `apps/control-plane/src/notify.ts` | Reintentos con el mismo id de entrega. |
-| Relay local | `apps/control-plane/src/local-relay.ts` | `stopped → starting → ready \| failed`, y `close`. |
-| Túnel gestionado | `apps/control-plane/src/managed-tunnel.ts` | Buscar túnel por nombre y crearlo si no está. |
-| Entitlement de billing | `packages/core/src/billing.ts` (`selectCurrentEntitlement`, `billingDecision`) | El evento de proveedor más reciente gana; a igualdad de tiempo, gana la precedencia. |
-| Reserva de reacciones | `packages/core/src/reaction-worker.ts` (`reserveReaction`) | Función pura. El comentario exige que la transacción que consume cupo sea atómica. |
+| Máquina                  | Dónde                                                                                                                                    | Qué promete el código                                                                                                                                                                                              |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Entrega hospedada        | `apps/cloudflare/src/index.ts` (`publishOutbox`, `quarantine`, `reconcileDeliveries`, `queue`) y `packages/core/src/durable-delivery.ts` | `accepted → queued → processing → completed`, o `retrying`, o `quarantined`. La cuarentena escribe `delivery_dlq` y no debe deshacerse. El uso facturable es una fila por entrega (`0002_durable_deliveries.sql`). |
+| Bloqueo de login         | `apps/cloudflare/src/auth.ts` (`signInWithPassword`) y `apps/cloudflare/src/passwords.ts` (`lockStateFor`, `nextFailureState`)           | Ocho fallos en una hora fijan `locked_until` 15 minutos. El comentario de `signInWithPassword` dice que una cuenta inexistente paga el mismo PBKDF2.                                                               |
+| Jobs de Postgres         | `apps/control-plane/src/postgres-store.ts` (`claimJob`, `completeJob`, `failJob`)                                                        | `pending → processing → completed`, o de vuelta a `pending`, o `dead_letter`. `complete`/`fail` exigen `worker_id`.                                                                                                |
+| Aprobación de acciones   | `packages/core/src/store.ts` (`decideAction`)                                                                                            | `pending → approved \| rejected \| expired`, con versión esperada.                                                                                                                                                 |
+| Replay                   | `packages/core/src/replay-audit.ts`                                                                                                      | `active \| pending_approval \| failed \| approved`, con una segunda lectura después del `await` de la guarda.                                                                                                      |
+| Autoridad de sesión      | `apps/cloudflare/src/session-authority.ts`                                                                                               | Alta, validación, `blocked` / epoch, cuarentena de esquema.                                                                                                                                                        |
+| Sincronización de estado | `apps/control-plane/src/state-sync.ts`                                                                                                   | Cola coalescida por registro, spool y reintento.                                                                                                                                                                   |
+| Notificaciones           | `apps/control-plane/src/notify.ts`                                                                                                       | Reintentos con el mismo id de entrega.                                                                                                                                                                             |
+| Relay local              | `apps/control-plane/src/local-relay.ts`                                                                                                  | `stopped → starting → ready \| failed`, y `close`.                                                                                                                                                                 |
+| Túnel gestionado         | `apps/control-plane/src/managed-tunnel.ts`                                                                                               | Buscar túnel por nombre y crearlo si no está.                                                                                                                                                                      |
+| Entitlement de billing   | `packages/core/src/billing.ts` (`selectCurrentEntitlement`, `billingDecision`)                                                           | El evento de proveedor más reciente gana; a igualdad de tiempo, gana la precedencia.                                                                                                                               |
+| Reserva de reacciones    | `packages/core/src/reaction-worker.ts` (`reserveReaction`)                                                                               | Función pura. El comentario exige que la transacción que consume cupo sea atómica.                                                                                                                                 |
 
 ## Qué se modeló
 
@@ -52,12 +52,12 @@ everystate conform -trace specs/tla/traces/login-atomic.jsonl specs/tla/LoginLoc
 
 Resultados de esta revisión:
 
-| Corrida | Estados distintos | Resultado |
-| --- | --- | --- |
-| `Delivery.tla` (`Fenced = FALSE`) | 39 al parar en la violación; profundidad 8 | invariante `QuarantineIsTerminal`, salida 12 |
-| `DeliveryFenced.cfg` | 40, grafo completo, profundidad 9 | pasa, salida 0 |
-| `LoginLockout.tla` (`Atomic = FALSE`) | 12, profundidad 5 | invariante `Lockout`, salida 12 |
-| `LoginLockoutAtomic.cfg` | 13, grafo completo, profundidad 5 | pasa, salida 0 |
+| Corrida                               | Estados distintos                          | Resultado                                    |
+| ------------------------------------- | ------------------------------------------ | -------------------------------------------- |
+| `Delivery.tla` (`Fenced = FALSE`)     | 39 al parar en la violación; profundidad 8 | invariante `QuarantineIsTerminal`, salida 12 |
+| `DeliveryFenced.cfg`                  | 40, grafo completo, profundidad 9          | pasa, salida 0                               |
+| `LoginLockout.tla` (`Atomic = FALSE`) | 12, profundidad 5                          | invariante `Lockout`, salida 12              |
+| `LoginLockoutAtomic.cfg`              | 13, grafo completo, profundidad 5          | pasa, salida 0                               |
 
 La config que falla es el código. La otra es la variante reparada, para comprobar que el invariante se puede satisfacer y que el checker no falla siempre. `conform` de la traza SQL del código contra la spec reparada sale 20 (el paso existe, pero no produce los valores observados). `conform` de esa misma traza contra la spec del código sale 12: el comportamiento registrado rompe el invariante.
 
