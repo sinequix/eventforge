@@ -6,7 +6,7 @@ on:
 jobs:
   intentional-failure:
     name: Intentional EventForge test failure
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","X64","ian-hetzner"]') || 'ubuntu-latest' }}
     steps:
       - name: Emit a deliberate failed check run
         run: |
