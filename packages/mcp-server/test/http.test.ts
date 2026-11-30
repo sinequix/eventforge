@@ -29,7 +29,8 @@ async function availablePort(): Promise<number> {
 
 async function connectWithRetry(url: URL): Promise<Client> {
   let lastError: unknown;
-  for (let attempt = 0; attempt < 20; attempt += 1) {
+  // The HTTP bundle can take ~800ms to listen after current SDK/runtime bumps.
+  for (let attempt = 0; attempt < 80; attempt += 1) {
     const client = new Client({ name: "eventforge-http-test", version: "1.0.0" });
     try {
       await client.connect(new StreamableHTTPClientTransport(url));
@@ -38,7 +39,7 @@ async function connectWithRetry(url: URL): Promise<Client> {
     } catch (error) {
       lastError = error;
       await client.close();
-      await new Promise((resolveDelay) => setTimeout(resolveDelay, 25));
+      await new Promise((resolveDelay) => setTimeout(resolveDelay, 50));
     }
   }
   throw lastError;

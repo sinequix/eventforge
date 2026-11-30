@@ -50,14 +50,14 @@
     "pack:check": "node scripts/pack-smoke.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "zod": "^3.24.4"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
     "esbuild": "^0.28.1",
     "tsx": "^4.20.3",
-    "vitest": "^3.2.4",
+    "vitest": "^3.2.7",
     "@eventforge/core": "workspace:*"
   }
 }
