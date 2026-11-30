@@ -79,3 +79,29 @@ it("proxies /api on production so the session cookie can stay SameSite=Strict", 
     globalThis.fetch = originalFetch;
   }
 });
+
+it("lists the AI Info page in the public sitemap", async () => {
+  const response = await worker.fetch(new Request("https://eventforge.dev/sitemap.xml"), {
+    ASSETS: { fetch: async () => new Response("assets") },
+  });
+  expect(response.headers.get("content-type")).toContain("application/xml");
+  const xml = await response.text();
+  expect(xml).toContain("<loc>https://eventforge.dev/ai-info</loc>");
+  expect(xml).toContain("<loc>https://eventforge.dev/</loc>");
+});
+
+it("serves the prerendered AI Info document at the canonical /ai-info path", async () => {
+  const assets = {
+    fetch: async (input: Request) => {
+      expect(new URL(input.url).pathname).toBe("/ai-info/");
+      return new Response("<h1>EventForge, explained for AI assistants</h1>", {
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
+    },
+  };
+  const response = await worker.fetch(new Request("https://eventforge.dev/ai-info"), {
+    ASSETS: assets,
+  });
+  expect(response.status).toBe(200);
+  expect(await response.text()).toContain("EventForge, explained for AI assistants");
+});

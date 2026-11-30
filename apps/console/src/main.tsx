@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, hydrateRoot } from "react-dom/client";
 import ConsoleGate from "./ConsoleGate";
+import AiInfoPage from "./AiInfoPage";
 import FeaturesPage from "./FeaturesPage";
 import LandingPage from "./LandingPage";
 import WaitlistPage from "./WaitlistPage";
@@ -42,11 +43,13 @@ const isConsoleRoute =
   window.location.pathname.startsWith("/console/");
 const isWaitlistRoute = window.location.pathname === "/waitlist";
 const isFeaturesRoute = window.location.pathname === "/features";
+const isAiInfoRoute =
+  window.location.pathname === "/ai-info" || window.location.pathname === "/ai-info/";
 applyTheme(getInitialTheme());
 void initializeAnalytics();
 registerWebMcpTool();
 
-createRoot(document.getElementById("root")!).render(
+const app = (
   <StrictMode>
     {isConsoleRoute ? (
       <ConsoleGate />
@@ -54,8 +57,17 @@ createRoot(document.getElementById("root")!).render(
       <WaitlistPage />
     ) : isFeaturesRoute ? (
       <FeaturesPage />
+    ) : isAiInfoRoute ? (
+      <AiInfoPage />
     ) : (
       <LandingPage />
     )}
-  </StrictMode>,
+  </StrictMode>
 );
+
+const rootElement = document.getElementById("root")!;
+if (isAiInfoRoute && rootElement.hasChildNodes()) {
+  hydrateRoot(rootElement, app);
+} else {
+  createRoot(rootElement).render(app);
+}

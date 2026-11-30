@@ -2599,3 +2599,96 @@ body {
   font-size: 12px;
   line-height: 1.5;
 }
+
+.ef-ai-info-doc {
+  position: relative;
+  z-index: 1;
+  width: min(100%, 820px);
+  margin: 0 auto;
+  padding: 56px 32px 72px;
+}
+.ef-ai-info-doc h1 {
+  margin: 18px 0 0;
+  font-size: clamp(32px, 4.4vw, 56px);
+  line-height: 1.04;
+  letter-spacing: -0.05em;
+  color: var(--paper);
+}
+.ef-ai-info-lead {
+  margin: 26px 0 0;
+  color: var(--paper-muted);
+  font-size: clamp(15px, 1.1vw, 17px);
+  line-height: 1.68;
+}
+.ef-ai-info-reviewed {
+  margin: 18px 0 0;
+  color: var(--slate);
+  font-family: "Courier New", monospace;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.ef-ai-info-doc section {
+  margin: 46px 0 0;
+  padding-top: 36px;
+  border-top: 1px solid var(--line);
+}
+.ef-ai-info-doc h2 {
+  margin: 0;
+  font-size: clamp(22px, 2.2vw, 30px);
+  letter-spacing: -0.04em;
+  color: var(--paper);
+}
+.ef-ai-info-doc p,
+.ef-ai-info-doc li,
+.ef-ai-info-doc dd {
+  color: var(--paper-muted);
+  font-size: 15px;
+  line-height: 1.66;
+}
+.ef-ai-info-doc p {
+  margin: 14px 0 0;
+}
+.ef-ai-info-doc ul {
+  margin: 14px 0 0;
+  padding: 0 0 0 1.15em;
+}
+.ef-ai-info-doc li + li {
+  margin-top: 8px;
+}
+.ef-ai-info-doc a {
+  color: var(--mint);
+}
+.ef-ai-info-doc a:hover {
+  color: var(--paper);
+}
+.ef-ai-info-doc code {
+  font-family: "Courier New", monospace;
+  font-size: 0.92em;
+}
+.ef-ai-info-doc .ef-code-card {
+  margin: 18px 0 0;
+}
+.ef-ai-info-qa {
+  margin: 22px 0 0;
+}
+.ef-ai-info-qa dt {
+  margin: 22px 0 0;
+  color: var(--paper);
+  font-size: 16px;
+  letter-spacing: -0.02em;
+  font-weight: 650;
+}
+.ef-ai-info-qa dt:first-child {
+  margin-top: 0;
+}
+.ef-ai-info-qa dd {
+  margin: 10px 0 0;
+}
+
+@media (max-width: 720px) {
+  .ef-ai-info-doc {
+    padding-left: 20px;
+    padding-right: 20px;
+  }
+}

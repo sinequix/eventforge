@@ -12,4 +12,8 @@
     <loc>https://eventforge.dev/waitlist</loc>
     <changefreq>weekly</changefreq>
   </url>
+  <url>
+    <loc>https://eventforge.dev/ai-info</loc>
+    <changefreq>weekly</changefreq>
+  </url>
 </urlset>
