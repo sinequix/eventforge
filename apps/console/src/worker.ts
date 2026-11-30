@@ -9,20 +9,22 @@ interface Env {
   API_ORIGIN?: string;
 }
 
+const HSTS_HEADER = "max-age=31536000; includeSubDomains";
+
 const securityHeaders = {
   "cache-control": "no-store",
   "content-security-policy":
     "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
   "permissions-policy": "camera=(), geolocation=(), microphone=()",
   "referrer-policy": "no-referrer",
-  "strict-transport-security": "max-age=31536000; includeSubDomains",
+  "strict-transport-security": HSTS_HEADER,
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
 };
 
 function withHsts(headers: Headers): Headers {
   if (!headers.has("strict-transport-security")) {
-    headers.set("strict-transport-security", "max-age=31536000; includeSubDomains");
+    headers.set("strict-transport-security", HSTS_HEADER);
   }
   return headers;
 }
