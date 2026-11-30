@@ -89,6 +89,10 @@ const sitemapXml = `<?xml version="1.0" encoding="UTF-8"?>
     <loc>https://eventforge.dev/waitlist</loc>
     <changefreq>weekly</changefreq>
   </url>
+  <url>
+    <loc>https://eventforge.dev/ai-info</loc>
+    <changefreq>weekly</changefreq>
+  </url>
 </urlset>
 `;
 
@@ -186,6 +190,12 @@ export default {
       // serves index.html for /console. Fetching /index.html directly would be
       // redirected to / by the assets binding.
       return env.ASSETS.fetch(request);
+    }
+
+    // Serve the prerendered document at the canonical path. The assets binding
+    // would otherwise 307 /ai-info to /ai-info/.
+    if (url.pathname === "/ai-info") {
+      return env.ASSETS.fetch(new Request(new URL("/ai-info/", url), { method: "GET" }));
     }
 
     if (url.pathname === "/analytics-config.json" && isPreProductionHost(url.hostname)) {

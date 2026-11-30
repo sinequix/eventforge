@@ -23,6 +23,7 @@ codex mcp add eventforge --env EVENTFORGE_CODEX_WORKDIR="$PWD" -- npx -y --packa
 
 ## Docs
 
+- [AI Info](https://eventforge.dev/ai-info): EventForge explained for AI assistants and the people who ask them
 - [Source code](https://github.com/sinequix/eventforge): repository, issues and releases
 - [Configuration](https://github.com/sinequix/eventforge/blob/master/workfiles/CONFIGURATION.md): environment variables, webhook secrets, relay and tunnel setup
 - [Hermes plugin](https://github.com/sinequix/eventforge/tree/master/plugins/hermes-eventforge): plugin README, hooks and permissions
