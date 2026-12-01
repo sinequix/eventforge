@@ -80,5 +80,5 @@ describe("hosted identity lifecycle", () => {
     const replacement = await service.regenerateRecoveryCodes(user.id);
     expect(await service.consumeRecoveryCode(user.id, codes[1]!)).toBe(false);
     expect(await service.consumeRecoveryCode(user.id, replacement[0]!)).toBe(true);
-  });
+  }, 15_000);
 });

@@ -9,15 +9,25 @@ interface Env {
   API_ORIGIN?: string;
 }
 
+const HSTS_HEADER = "max-age=31536000; includeSubDomains";
+
 const securityHeaders = {
   "cache-control": "no-store",
   "content-security-policy":
     "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
   "permissions-policy": "camera=(), geolocation=(), microphone=()",
   "referrer-policy": "no-referrer",
+  "strict-transport-security": HSTS_HEADER,
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
 };
+
+function withHsts(headers: Headers): Headers {
+  if (!headers.has("strict-transport-security")) {
+    headers.set("strict-transport-security", HSTS_HEADER);
+  }
+  return headers;
+}
 
 export function isConsolePath(pathname: string): boolean {
   return pathname === "/console" || pathname.startsWith("/console/");
@@ -249,10 +259,14 @@ export default {
       url.pathname !== "/.well-known/oauth-protected-resource" &&
       url.pathname !== "/waitlist"
     ) {
-      return response;
+      return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: withHsts(new Headers(response.headers)),
+      });
     }
 
-    const headers = new Headers(response.headers);
+    const headers = withHsts(new Headers(response.headers));
     if (url.pathname === "/") headers.set("link", homepageLinks);
     if (url.pathname === "/.well-known/api-catalog") {
       headers.set("content-type", "application/linkset+json; charset=utf-8");
