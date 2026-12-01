@@ -1,0 +1,5 @@
+{"state":{"stored":0,"locked":false,"actual":0,"busy":{"p1":false,"p2":false},"done":{"p1":false,"p2":false},"seen":{"p1":0,"p2":0}}}
+{"action":"Start","params":{"p":"p1"},"state":{"stored":0,"locked":false,"actual":0,"busy":{"p1":true,"p2":false},"done":{"p1":false,"p2":false},"seen":{"p1":0,"p2":0}}}
+{"action":"Start","params":{"p":"p2"},"state":{"stored":0,"locked":false,"actual":0,"busy":{"p1":true,"p2":true},"done":{"p1":false,"p2":false},"seen":{"p1":0,"p2":0}}}
+{"action":"Finish","params":{"p":"p1"},"state":{"stored":1,"locked":false,"actual":1,"busy":{"p1":false,"p2":true},"done":{"p1":true,"p2":false},"seen":{"p1":0,"p2":0}}}
+{"action":"Finish","params":{"p":"p2"},"state":{"stored":1,"locked":false,"actual":2,"busy":{"p1":false,"p2":false},"done":{"p1":true,"p2":true},"seen":{"p1":0,"p2":0}}}
