@@ -44,7 +44,11 @@ export function isAnalyticsAllowed(
   return pathname !== "/console" && !pathname.startsWith("/console/");
 }
 
-// URL parameters and fragments can carry tokens or addresses, so none is recorded.
+// URL parameters and fragments can carry tokens or addresses, so only the campaign
+// names below are recorded, each cut to a bounded length.
+const UTM_KEYS = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"] as const;
+const UTM_MAX_LENGTH = 200;
+
 function withoutParameters(value: string): string {
   try {
     const url = new URL(value);
@@ -54,10 +58,29 @@ function withoutParameters(value: string): string {
   }
 }
 
+function boundedUtm(value: string): string {
+  return value.trim().slice(0, UTM_MAX_LENGTH);
+}
+
+function campaignParameters(): Array<[(typeof UTM_KEYS)[number], string]> {
+  const search = new URLSearchParams(window.location.search);
+  return UTM_KEYS.flatMap((key) => {
+    const value = boundedUtm(search.get(key) ?? "");
+    return value ? [[key, value]] : [];
+  });
+}
+
+// GA reads the campaign from the page address, so those names stay in it.
+function campaignLocation(): string {
+  const address = withoutParameters(window.location.href);
+  const search = new URLSearchParams(campaignParameters()).toString();
+  return search ? `${address}?${search}` : address;
+}
+
 type FirstTouchProperties = {
   $initial_referrer?: string;
   $initial_referring_domain?: string;
-};
+} & Partial<Record<`$initial_${(typeof UTM_KEYS)[number]}`, string>>;
 
 function getAnonymousId(): string {
   if (anonymousId) return anonymousId;
@@ -86,13 +109,17 @@ function readStoredFirstTouch(): FirstTouchProperties | undefined {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
     const stored: FirstTouchProperties = {};
     const record = parsed as Record<string, unknown>;
-    // Earlier releases stored parameters too: only these two are read back, cleaned.
+    // Earlier releases stored whole addresses and unbounded values: clean them here.
     const referrer = record.$initial_referrer;
     if (typeof referrer === "string" && referrer) {
       stored.$initial_referrer = referrer === DIRECT ? DIRECT : withoutParameters(referrer);
     }
     const domain = record.$initial_referring_domain;
     if (typeof domain === "string" && domain) stored.$initial_referring_domain = domain;
+    for (const key of UTM_KEYS) {
+      const value = record[`$initial_${key}`];
+      if (typeof value === "string" && value) stored[`$initial_${key}`] = boundedUtm(value);
+    }
     return Object.keys(stored).length > 0 ? stored : undefined;
   } catch {
     return undefined;
@@ -106,6 +133,7 @@ function firstTouchProperties(referrer: string, domain: string): FirstTouchPrope
     $initial_referrer: referrer,
     $initial_referring_domain: domain,
   };
+  for (const [key, value] of campaignParameters()) next[`$initial_${key}`] = value;
   try {
     window.localStorage.setItem(FIRST_TOUCH_KEY, JSON.stringify(next));
   } catch {
@@ -124,6 +152,7 @@ function attributionProperties(): Record<string, unknown> {
     $referrer: referrer,
     $referring_domain: domain,
     $useragent: navigator.userAgent,
+    ...Object.fromEntries(campaignParameters().map(([key, value]) => [`$${key}`, value])),
     $set_once: firstTouchProperties(referrer, domain),
   };
 }
@@ -143,8 +172,8 @@ function initializeGoogleAnalytics(): void {
     anonymize_ip: true,
     allow_google_signals: false,
     page_title: document.title,
-    // Left to itself, gtag records the full address, parameters included.
-    page_location: withoutParameters(window.location.href),
+    // Left to itself, gtag records the full address, every parameter included.
+    page_location: campaignLocation(),
     page_referrer: withoutParameters(document.referrer),
     send_page_view: false,
   });
