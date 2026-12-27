@@ -303,7 +303,8 @@ export type AuditEntry = {
     | "approval"
     | "forge"
     | "connector"
-    | "hermes_tool";
+    | "hermes_tool"
+    | "workflow";
   subjectId: string;
   message: string;
   createdAt: string;

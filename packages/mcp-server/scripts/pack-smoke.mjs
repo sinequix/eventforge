@@ -63,13 +63,18 @@ try {
     },
     stderr: "inherit",
   });
-  await client.connect(transport);
-  const tools = await client.listTools();
-  await client.close();
-  if (tools.tools.length !== 9)
-    throw new Error(`Expected 9 MCP tools, found ${tools.tools.length}.`);
+  let tools;
+  try {
+    await client.connect(transport);
+    tools = await client.listTools();
+  } finally {
+    // Closing the client stops the server it started, also after a failure.
+    await client.close();
+  }
+  if (tools.tools.length !== 12)
+    throw new Error(`Expected 12 MCP tools, found ${tools.tools.length}.`);
 
-  console.log(`Packed and initialized ${packageJson.name}@${packageJson.version} with 9 tools.`);
+  console.log(`Packed and initialized ${packageJson.name}@${packageJson.version} with 12 tools.`);
 } finally {
   await rm(scratch, { recursive: true, force: true });
 }

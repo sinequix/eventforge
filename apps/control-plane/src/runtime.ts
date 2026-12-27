@@ -9,6 +9,9 @@ export type RuntimeConfig = {
   bodyLimit: number;
   rateLimitPerMinute: number;
   agentRunsPerHour: number;
+  /** Separate hourly budget for runs started by provider webhooks. */
+  webhookRunsPerHour: number;
+  agentRunTimeoutSeconds: number;
   agentConcurrency: number;
   agentQueueLimit: number;
   bindHost: string;
@@ -71,6 +74,16 @@ export function resolveRuntimeConfig(
       environment.EVENTFORGE_RATE_LIMIT_PER_MINUTE ?? (mode === "local" ? 600 : 120),
     ),
     agentRunsPerHour: Number(environment.EVENTFORGE_AGENT_RUNS_PER_HOUR ?? 20),
+    webhookRunsPerHour: positiveInteger(
+      environment,
+      "EVENTFORGE_WEBHOOK_RUNS_PER_HOUR",
+      Number(environment.EVENTFORGE_AGENT_RUNS_PER_HOUR ?? 20),
+    ),
+    agentRunTimeoutSeconds: positiveInteger(
+      environment,
+      "EVENTFORGE_AGENT_RUN_TIMEOUT_SECONDS",
+      900,
+    ),
     agentConcurrency: positiveInteger(environment, "EVENTFORGE_AGENT_CONCURRENCY", 2),
     agentQueueLimit: positiveInteger(environment, "EVENTFORGE_AGENT_QUEUE_LIMIT", 50),
     bindHost: configuredHost,

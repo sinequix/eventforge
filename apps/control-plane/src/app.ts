@@ -1,7 +1,9 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import cors from "@fastify/cors";
 import rawBody from "fastify-raw-body";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import { paginate, pageSize, type PageQuery } from "./pagination.js";
 import { RateLimiterMemory, type RateLimiterRes } from "rate-limiter-flexible";
 import { z } from "zod";
 import {
@@ -27,8 +29,9 @@ import {
   type Provider,
   type WorkflowDefinition,
 } from "@eventforge/core";
-import { createRunner, type AgentRunner } from "./runner.js";
+import { createRunner, type AgentResult, type AgentRunner } from "./runner.js";
 import { RunQueue } from "./run-queue.js";
+import { proposalContent } from "./proposal.js";
 import { PostgresAuditSink } from "./postgres-audit.js";
 import {
   createAutomationAuthContext,
@@ -62,6 +65,13 @@ export const PROPOSAL_PENDING_NOTE =
   "A remediation proposal is waiting for approval; no write has been performed.";
 /** Opens the summary of every run that was refused before it started. */
 const NOT_STARTED = "Not started:";
+
+type RunSource = "webhook" | "manual";
+
+/** Below the 10 second timeout of the MCP and Hermes clients. */
+const RELAY_WAIT_MS = 8_000;
+
+const EXPIRY_SWEEP_MS = 60_000;
 
 /**
  * Repositories the built-in GitHub workflows may propose writes for. Explicit
@@ -137,6 +147,8 @@ export type AppOptions = {
   notifier?: WebhookNotifier | null;
   /** Durable store status for /health (EVENTFORGE_STORE=cloudflare). */
   stateStatus?: () => StateStoreStatus;
+  /** How long POST /relay/ensure waits before answering that the relay is still starting. */
+  relayWaitMs?: number;
 };
 
 declare module "fastify" {
@@ -283,6 +295,12 @@ function secretFor(provider: Provider): string | undefined {
 
 const SUPPORTED_HOSTED_GITHUB_EVENTS = new Set(["check_run", "issues", "pull_request"]);
 
+function headSha(event: EventEnvelope): string | undefined {
+  const source = event.payload.check_run ?? event.payload.workflow_run;
+  const sha = (source as Record<string, unknown> | undefined)?.head_sha;
+  return typeof sha === "string" && /^[a-f\d]{40,64}$/i.test(sha) ? sha.toLowerCase() : undefined;
+}
+
 function githubRepositoryName(payload: Record<string, unknown>): string | undefined {
   const repository = payload.repository;
   if (!repository || typeof repository !== "object" || Array.isArray(repository)) return undefined;
@@ -316,6 +334,7 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     duration: 60,
   });
   const agentLimiter = new FixedWindowLimiter(runtime.agentRunsPerHour, 60 * 60_000);
+  const webhookLimiter = new FixedWindowLimiter(runtime.webhookRunsPerHour, 60 * 60_000);
   const runQueue = new RunQueue({
     concurrency: runtime.agentConcurrency,
     // A hosted workspace never holds every slot while others wait.
@@ -352,6 +371,7 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     credentials: true,
     methods: ["GET", "POST", "PATCH", "OPTIONS"],
     allowedHeaders: ["content-type", "authorization", "idempotency-key", "x-csrf-token"],
+    exposedHeaders: ["x-next-cursor"],
     maxAge: 86_400,
   });
   await app.register(rawBody, { global: false, encoding: false, runFirst: true });
@@ -407,7 +427,11 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       return reply.status(403).send({ error: "eventforge:read scope required." });
     }
   });
+  // Reads also sweep, so this only bounds how late an untouched proposal is recorded.
+  const expiryTimer = setInterval(() => expireProposals(), EXPIRY_SWEEP_MS);
+  expiryTimer.unref();
   app.addHook("onClose", async () => {
+    clearInterval(expiryTimer);
     // Waiting runs stay "queued" in the store and are picked up at the next start.
     runQueue.close();
     unsubscribeAudit?.();
@@ -475,6 +499,26 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     }
   }
 
+  /** Closes the run that was waiting on a proposal nobody decided in time. */
+  function settleExpired(actionId: string): void {
+    const run = store
+      .runs()
+      .find((item) => item.actionProposalId === actionId && item.status === "waiting_for_approval");
+    if (!run) return;
+    const analysis = (run.summary ?? "Agent analysis completed.")
+      .replace(PROPOSAL_PENDING_NOTE, "")
+      .trim();
+    store.updateRun(run.id, {
+      status: "completed",
+      summary: `${analysis} Proposal expired; no write was performed.`,
+      finishedAt: new Date().toISOString(),
+    });
+  }
+
+  function expireProposals(): void {
+    for (const action of store.expireActions()) settleExpired(action.id);
+  }
+
   function createRun(workflow: WorkflowDefinition, event: EventEnvelope): AgentRun {
     store.audit(
       event.workspaceId,
@@ -502,8 +546,40 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     store.audit(event.workspaceId, "agent_run", run.id, reason);
   }
 
-  function consumeAgentQuota(workspaceId: string) {
-    return agentLimiter.consume(`${workspaceId}:agent-runs`);
+  /** Webhooks and operator requests are counted apart, so neither can use up the other. */
+  function consumeAgentQuota(workspaceId: string, source: RunSource = "manual") {
+    return (source === "webhook" ? webhookLimiter : agentLimiter).consume(
+      `${workspaceId}:agent-runs`,
+    );
+  }
+
+  /** Releases the queue slot of a runner that never settles. */
+  async function investigate(
+    input: Omit<Parameters<AgentRunner["investigate"]>[0], "signal">,
+  ): Promise<AgentResult> {
+    const controller = new AbortController();
+    const seconds = runtime.agentRunTimeoutSeconds;
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      // setTimeout cannot wait longer than a signed 32-bit number of milliseconds.
+      timer = setTimeout(
+        () => {
+          const error = new Error(`Agent run timed out after ${seconds} second(s).`);
+          controller.abort(error);
+          reject(error);
+        },
+        Math.min(seconds * 1000, 2_147_483_647),
+      );
+      timer.unref();
+    });
+    try {
+      return await Promise.race([
+        runner.investigate({ ...input, signal: controller.signal }),
+        expired,
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** Starts the run or leaves it queued; returns its promise only when it started at once. */
@@ -512,10 +588,18 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     workflow: WorkflowDefinition,
     event: EventEnvelope,
   ): Promise<void> | undefined {
-    const done = runQueue.submit(event.workspaceId, () =>
-      // The policy may have changed while the run was waiting.
-      executeRun(run, store.workflowById(workflow.id) ?? workflow, event),
-    );
+    const enabled = workflow.enabled;
+    let waited = false;
+    const done = runQueue.submit(event.workspaceId, async () => {
+      // The workflow may have changed while the run was waiting.
+      const current = store.workflowById(workflow.id) ?? workflow;
+      if (waited && enabled && !current.enabled) {
+        refuseRun(run, event, `${NOT_STARTED} the workflow was disabled while the run waited.`);
+        return;
+      }
+      await executeRun(run, current, event);
+    });
+    waited = !done;
     if (!done) {
       store.updateRun(run.id, { summary: "Waiting for a free agent slot." });
       store.audit(
@@ -532,13 +616,14 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
   function startAutomatically(
     workflow: WorkflowDefinition,
     event: EventEnvelope,
+    source: RunSource,
   ): Promise<void> | undefined {
     const run = createRun(workflow, event);
     if (!runQueue.canAccept(event.workspaceId)) {
       refuseRun(run, event, `${NOT_STARTED} the agent-run queue is full.`);
       return undefined;
     }
-    const quota = consumeAgentQuota(event.workspaceId);
+    const quota = consumeAgentQuota(event.workspaceId, source);
     if (!quota.allowed) {
       refuseRun(
         run,
@@ -548,6 +633,34 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       return undefined;
     }
     return scheduleRun(run, workflow, event);
+  }
+
+  /**
+   * One CI failure arrives as several deliveries (each check run, then the workflow run).
+   * Events of another signature status never stand in for this one.
+   */
+  function pendingProposalForCommit(
+    event: EventEnvelope,
+    policyDigest: string,
+  ): ActionProposal | undefined {
+    const sha = isGitHubCiFailure(event) ? headSha(event) : undefined;
+    if (!sha || !event.repository) return undefined;
+    return store.actions(event.workspaceId).find((action) => {
+      if (
+        action.status !== "pending" ||
+        action.policySnapshotHash !== policyDigest ||
+        (action.expiresAt && Date.parse(action.expiresAt) <= Date.now())
+      )
+        return false;
+      const prior = store.eventById(action.eventId);
+      return (
+        prior !== undefined &&
+        prior.repository === event.repository &&
+        prior.signatureStatus === event.signatureStatus &&
+        isGitHubCiFailure(prior) &&
+        headSha(prior) === sha
+      );
+    });
   }
 
   async function executeRun(
@@ -605,7 +718,7 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
           githubPullRequestNumber(priorEvent) === pullRequestNumber
         );
       })?.threadId;
-      const result = await runner.investigate({
+      const result = await investigate({
         event,
         workflow,
         memories,
@@ -679,6 +792,23 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
         return;
       }
       const policySnapshotHash = decision.policyDigest;
+      const existing = pendingProposalForCommit(event, policySnapshotHash);
+      if (existing) {
+        store.updateRun(run.id, {
+          threadId: result.threadId,
+          summary: `${result.summary} A proposal for this commit is already pending (${existing.id}).`,
+          structuredResult: result.structured,
+          status: "completed",
+          finishedAt: new Date().toISOString(),
+        });
+        store.audit(
+          event.workspaceId,
+          "agent_run",
+          run.id,
+          `Agent analysis completed; pending proposal ${existing.id} already covers this commit.`,
+        );
+        return;
+      }
       const proposal: ActionProposal = {
         id: randomUUID(),
         workflowId: workflow.id,
@@ -687,7 +817,7 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
           ? "Create a remediation branch and PR proposal"
           : "Create a reviewed remediation proposal",
         type: isGitHubCiFailure(event) ? "open_pull_request" : "custom",
-        risk: "medium",
+        ...proposalContent(result.structured),
         requiredCapabilities: capabilities,
         resources: {
           provider: event.provider,
@@ -698,7 +828,6 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
         policyVersion: decision.policyVersion,
         policySnapshotHash,
         version: 1,
-        diff: "# Proposed remediation\n\n1. Reproduce the failure.\n2. Add a focused regression test.\n3. Prepare a branch and pull request after approval.",
         status: "pending",
         createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
@@ -748,6 +877,7 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       projectId?: string;
       repository?: string;
       awaitWorkflows?: boolean;
+      source?: RunSource;
     },
   ) {
     const event = normalizeEvent({
@@ -766,7 +896,10 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       .workflows(event.workspaceId)
       .filter((workflow) => matchesWorkflow(workflow, event));
     // Queued runs are not awaited, so the response never waits for the queue.
-    const execution = Promise.all(workflows.map((workflow) => startAutomatically(workflow, event)));
+    const source = input.source ?? "manual";
+    const execution = Promise.all(
+      workflows.map((workflow) => startAutomatically(workflow, event, source)),
+    );
     if (input.awaitWorkflows !== false) {
       await execution;
     } else {
@@ -788,31 +921,41 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     runner: process.env.EVENTFORGE_RUNNER ?? "demo",
     store: options.stateStatus?.() ?? { mode: "memory" },
   }));
-  app.get("/events", async (request) =>
-    store.events(scopedWorkspace(request, (request.query as { workspaceId?: string }).workspaceId)),
+  /** Lists answer with a plain array; a further page is named in the x-next-cursor header. */
+  function sendPage<T extends { id: string }>(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    items: (workspaceId: string | undefined) => T[],
+  ) {
+    const query = request.query as PageQuery & { workspaceId?: string };
+    const page = paginate(items(scopedWorkspace(request, query.workspaceId)), query);
+    if ("error" in page) return reply.status(400).send({ error: page.error });
+    if (page.next) reply.header("x-next-cursor", page.next);
+    return page.items;
+  }
+
+  app.get("/events", async (request, reply) =>
+    sendPage(request, reply, (workspaceId) => store.events(workspaceId)),
   );
-  app.get("/workflows", async (request) =>
-    store.workflows(
-      scopedWorkspace(request, (request.query as { workspaceId?: string }).workspaceId),
-    ),
+  app.get("/workflows", async (request, reply) =>
+    sendPage(request, reply, (workspaceId) => store.workflows(workspaceId)),
   );
-  app.get("/runs", async (request) => {
-    const workspaceId = scopedWorkspace(request);
-    return workspaceId
-      ? store
-          .runs()
-          .filter((run) => store.workflowById(run.workflowId)?.workspaceId === workspaceId)
-      : store.runs();
+  app.get("/runs", async (request, reply) => {
+    expireProposals();
+    return sendPage(request, reply, (workspaceId) =>
+      workspaceId
+        ? store
+            .runs()
+            .filter((run) => store.workflowById(run.workflowId)?.workspaceId === workspaceId)
+        : store.runs(),
+    );
   });
-  app.get("/actions", async (request) =>
-    store.actions(
-      scopedWorkspace(request, (request.query as { workspaceId?: string }).workspaceId),
-    ),
-  );
-  app.get("/audit", async (request) =>
-    store.auditEntries(
-      scopedWorkspace(request, (request.query as { workspaceId?: string }).workspaceId),
-    ),
+  app.get("/actions", async (request, reply) => {
+    expireProposals();
+    return sendPage(request, reply, (workspaceId) => store.actions(workspaceId));
+  });
+  app.get("/audit", async (request, reply) =>
+    sendPage(request, reply, (workspaceId) => store.auditEntries(workspaceId)),
   );
   app.post("/audit", async (request, reply) => {
     const parsed = z
@@ -842,12 +985,21 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     );
     return reply.status(201).send(entry);
   });
-  app.get("/memory", async (request) => {
-    const query = request.query as { workspaceId?: string; projectId?: string; q?: string };
+  app.get("/memory", async (request, reply) => {
+    const query = request.query as {
+      workspaceId?: string;
+      projectId?: string;
+      q?: string;
+      limit?: string;
+    };
+    const limit = query.limit === undefined ? undefined : pageSize(query.limit);
+    if (query.limit !== undefined && !limit)
+      return reply.status(400).send({ error: "limit must be a positive whole number." });
     return store.memory.query(
       scopedWorkspace(request, query.workspaceId) ?? DEFAULT_WORKSPACE,
       query.projectId ?? DEFAULT_PROJECT,
       query.q ?? "event",
+      { limit },
     );
   });
   app.get("/connectors", async (request) => {
@@ -904,7 +1056,20 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() });
     if (!ownsWorkspace(request, parsed.data.workspaceId))
       return reply.status(403).send({ error: "Cannot create a workflow in another workspace." });
-    return reply.status(201).send(store.addWorkflow(parsed.data));
+    // Replacing a workflow would change its policy without the policy route's checks and audit.
+    if (store.workflowById(parsed.data.id))
+      return reply.status(409).send({ error: "A workflow with this id already exists." });
+    const workflow = store.addWorkflow({
+      ...parsed.data,
+      policy: { ...parsed.data.policy, version: 1 },
+    });
+    store.audit(
+      workflow.workspaceId,
+      "workflow",
+      workflow.id,
+      `${actor.actorId} created the workflow.`,
+    );
+    return reply.status(201).send(workflow);
   });
   app.patch("/workflows/:id/policy", async (request, reply) => {
     const workflow = store.workflowById((request.params as { id: string }).id);
@@ -915,7 +1080,20 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     if (runtime.mode === "remote" && authFor(request, workflow.workspaceId).role !== "owner")
       return reply.status(403).send({ error: "Owner role required." });
     if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() });
-    return store.updateWorkflowPolicy(workflow.id, parsed.data);
+    // The server numbers policy versions; the one in the request is ignored.
+    const { version } = workflow.policy;
+    if (isDeepStrictEqual(workflow.policy, { ...parsed.data, version })) return workflow;
+    const updated = store.updateWorkflowPolicy(workflow.id, {
+      ...parsed.data,
+      version: version + 1,
+    });
+    store.audit(
+      workflow.workspaceId,
+      "workflow",
+      workflow.id,
+      `${authFor(request, workflow.workspaceId).actorId} changed the policy to version ${version + 1}.`,
+    );
+    return updated;
   });
 
   app.post("/webhooks/:provider", { config: { rawBody: true } }, async (request, reply) => {
@@ -1013,6 +1191,7 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
               githubRepository
             : undefined,
       awaitWorkflows: false,
+      source: "webhook",
     });
     return reply.status(result.duplicate ? 200 : 202).send(result);
   });
@@ -1091,6 +1270,16 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       !authFor(request, workflow.workspaceId).scopes.includes("eventforge:operate")
     )
       return reply.status(403).send({ error: "eventforge:operate scope required." });
+    // A repeated request, such as a client retry, joins the run that is already under way.
+    const inFlight = store
+      .runs()
+      .find(
+        (candidate) =>
+          candidate.workflowId === workflow.id &&
+          candidate.eventId === event.id &&
+          (candidate.status === "queued" || candidate.status === "running"),
+      );
+    if (inFlight) return reply.status(202).send(inFlight);
     if (!runQueue.canAccept(event.workspaceId))
       return reply.status(429).send({ error: "Agent-run queue is full." });
     const quota = consumeAgentQuota(event.workspaceId);
@@ -1100,7 +1289,9 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
         .status(429)
         .send({ error: "Agent-run quota exceeded." });
     const run = createRun(workflow, event);
-    await scheduleRun(run, workflow, event);
+    void scheduleRun(run, workflow, event)?.catch((error: unknown) =>
+      app.log.error({ err: error, runId: run.id }, "manual agent run failed"),
+    );
     return reply.status(202).send(store.runs().find((candidate) => candidate.id === run.id));
   });
 
@@ -1161,6 +1352,7 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       reason: parsed.data.reason,
     });
     if (decided.error === "not_found") return reply.status(404).send({ error: decided.message });
+    if (decided.error === "expired") settleExpired(actionId);
     if (decided.error)
       return reply.status(409).send({ error: decided.message, action: decided.value });
     const linkedRun = store.runs().find((run) => run.actionProposalId === actionId);
@@ -1200,10 +1392,8 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     store.audit(job.workspaceId, "forge", job.id, `Forge draft ${job.status}.`);
     return reply.status(job.status === "validated" ? 201 : 422).send(job);
   });
-  app.get("/forge", async (request) =>
-    store.forgeJobs(
-      scopedWorkspace(request, (request.query as { workspaceId?: string }).workspaceId),
-    ),
+  app.get("/forge", async (request, reply) =>
+    sendPage(request, reply, (workspaceId) => store.forgeJobs(workspaceId)),
   );
   app.post("/forge/:id/decision", async (request, reply) => {
     const actor = authFor(request);
@@ -1255,7 +1445,20 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       .safeParse(request.body);
     if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() });
     try {
-      return await options.relayController.ensure(parsed.data.provider);
+      // Starting a tunnel can outlast a client's timeout, so answer "starting" and carry on.
+      const ensured = options.relayController.ensure(parsed.data.provider);
+      let timer: NodeJS.Timeout | undefined;
+      const relay = await Promise.race([
+        ensured,
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), options.relayWaitMs ?? RELAY_WAIT_MS);
+        }),
+      ]).finally(() => clearTimeout(timer));
+      if (relay) return relay;
+      ensured.catch((error: unknown) =>
+        app.log.error({ err: error }, "local relay startup failed"),
+      );
+      return reply.status(202).send(options.relayController.status());
     } catch (error) {
       request.log.error({ err: error }, "local relay startup failed");
       return reply.status(502).send({ error: "Local relay failed to start." });
@@ -1290,15 +1493,33 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     }
   });
 
-  // Runs still queued when the previous process stopped. Their quota was already counted.
+  expireProposals();
+
+  // Runs the previous process left unfinished. Nothing is still working on a "running" one,
+  // and the quota of a queued one was already counted.
   for (const run of store
     .runs()
-    .filter((item) => item.status === "queued")
+    .filter((item) => item.status === "queued" || item.status === "running")
     .reverse()) {
     const workflow = store.workflowById(run.workflowId);
     const event = store.eventById(run.eventId);
-    if (!workflow || !event) continue;
-    if (!runQueue.canAccept(event.workspaceId))
+    const workspaceId = event?.workspaceId ?? workflow?.workspaceId;
+    if (run.status === "running" || !workflow || !event) {
+      const reason =
+        run.status === "running"
+          ? "Interrupted by a control plane restart."
+          : `${NOT_STARTED} its workflow or event no longer exists.`;
+      store.updateRun(run.id, {
+        status: "failed",
+        summary: reason,
+        finishedAt: new Date().toISOString(),
+      });
+      if (workspaceId) store.audit(workspaceId, "agent_run", run.id, reason);
+      continue;
+    }
+    if (!workflow.enabled)
+      refuseRun(run, event, `${NOT_STARTED} the workflow was disabled while the run waited.`);
+    else if (!runQueue.canAccept(event.workspaceId))
       refuseRun(run, event, `${NOT_STARTED} the agent-run queue is full.`);
     else
       void scheduleRun(run, workflow, event)?.catch((error: unknown) =>

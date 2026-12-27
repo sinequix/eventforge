@@ -8,7 +8,7 @@ import {
 
 async function main(): Promise<void> {
   const controlPlane = await ensureEmbeddedControlPlane();
-  closeEmbeddedControlPlaneOnExit(controlPlane);
+  closeEmbeddedControlPlaneOnExit(controlPlane, { stdio: true });
   await runStdioServer(new EventForgeApi({ baseUrl: controlPlane.baseUrl }));
 }
 

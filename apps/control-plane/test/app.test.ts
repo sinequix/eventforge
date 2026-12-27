@@ -1521,7 +1521,8 @@ describe("memory provenance", () => {
       });
     const verified = async () => {
       const expected = calls.length + 1;
-      const payload = JSON.stringify(failure);
+      // Each delivery is a new event: an identical body would be treated as a replay.
+      const payload = JSON.stringify({ ...failure, delivery: expected });
       const response = await app.inject({
         method: "POST",
         url: "/webhooks/github",
@@ -1672,7 +1673,6 @@ describe("action decision gate", () => {
   });
 
   it.each([
-    ["has a new version label", { version: 2 }],
     ["now denies the action", { allowedRepositories: [] }],
     ["is stale and denies the action", { version: 2, allowedCapabilities: ["read" as const] }],
   ])("can always reject when the policy %s", async (_name, change) => {
@@ -1687,6 +1687,21 @@ describe("action decision gate", () => {
       status: "completed",
       summary: expect.stringContaining("no write was performed"),
     });
+    await app.close();
+  });
+
+  it("numbers and audits policy changes, and refuses to replace a workflow", async () => {
+    const { app, store, action, policy, setPolicy } = await pendingProposal();
+    const workflow = () => store.workflowById(action.workflowId)!;
+    const audited = () => store.auditEntries().filter((entry) => entry.kind === "workflow");
+    await setPolicy({ ...policy, version: 40 });
+    expect(workflow().policy.version).toBe(policy.version);
+    expect(audited()).toHaveLength(0);
+    await setPolicy({ ...policy, allowedRepositories: [], version: 40 });
+    expect(workflow().policy.version).toBe(policy.version + 1);
+    expect(audited()).toHaveLength(1);
+    const replaced = await app.inject({ method: "POST", url: "/workflows", payload: workflow() });
+    expect(replaced.statusCode).toBe(409);
     await app.close();
   });
 
