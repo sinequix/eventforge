@@ -5,7 +5,6 @@ import {
   LOCKOUT_MS,
   MAX_ATTEMPTS,
   type PasswordRecord,
-  lockStateFor,
   verifyPassword,
 } from "./passwords.js";
 import { type AuthoritySession, SESSION_TTL_MS, sessionAuthorityFor } from "./session-authority.js";
@@ -30,6 +29,9 @@ import { type AuthoritySession, SESSION_TTL_MS, sessionAuthorityFor } from "./se
 
 export const SESSION_COOKIE = "ef_session";
 const CHALLENGE_TTL_MS = 15 * 60_000;
+/** Unused sign-in links one address may be sent within the window. */
+const CHALLENGE_LIMIT = 3;
+const CHALLENGE_WINDOW_MS = 60 * 60_000;
 
 export type AuthEnv = {
   CONTROL_DB: D1Database;
@@ -236,31 +238,47 @@ export async function requestSignIn(
 
   const token = randomToken();
   const expiresAt = new Date(now.getTime() + CHALLENGE_TTL_MS);
-  await env.CONTROL_DB.prepare(
-    "insert into email_challenges (id, identity_id, token_hash, expires_at, created_at) values (?, ?, ?, ?, ?)",
+  const challengeId = crypto.randomUUID();
+  // The limit is part of the insert, so concurrent requests cannot all pass it.
+  const stored = await env.CONTROL_DB.prepare(
+    "insert into email_challenges (id, identity_id, token_hash, expires_at, created_at) select ?, ?, ?, ?, ? where (select count(*) from email_challenges where identity_id = ? and used_at is null and expires_at > ?) < ?",
   )
     .bind(
-      crypto.randomUUID(),
+      challengeId,
       identity.id,
       await hashToken(token),
       expiresAt.toISOString(),
       now.toISOString(),
+      identity.id,
+      // A link issued inside the window expires after this moment.
+      new Date(now.getTime() - (CHALLENGE_WINDOW_MS - CHALLENGE_TTL_MS)).toISOString(),
+      CHALLENGE_LIMIT,
     )
     .run();
+  // Over the limit nothing is sent, and the answer stays the same.
+  if (Number(stored.meta.changes ?? 0) === 0) return { accepted: true };
 
   const origin = consoleOriginFor(env);
   const challengeUrl = `${origin}/console?token=${token}`;
   const body = verificationEmail(challengeUrl, expiresAt);
 
   if (env.EMAIL) {
-    await env.EMAIL.send({
-      to: email,
-      from: {
-        email: env.AUTH_MAIL_FROM ?? "no-reply@mail.eventforge.dev",
-        name: "EventForge",
-      },
-      ...body,
-    });
+    try {
+      await env.EMAIL.send({
+        to: email,
+        from: {
+          email: env.AUTH_MAIL_FROM ?? "no-reply@mail.eventforge.dev",
+          name: "EventForge",
+        },
+        ...body,
+      });
+    } catch (error) {
+      // A link that never left must not use up the address's limit.
+      await env.CONTROL_DB.prepare("delete from email_challenges where id = ?")
+        .bind(challengeId)
+        .run();
+      throw error;
+    }
     return { accepted: true };
   }
   // No mail binding: fail closed in production-like surfaces by refusing to
@@ -399,8 +417,8 @@ export type PasswordSignIn =
   | { ok: true; identity: Identity; sessionId: string; requestToken: string; maxAgeSeconds: number }
   | {
       ok: false;
+      // "locked" is internal: the HTTP surface must not distinguish it.
       reason: "invalid_credentials" | "no_membership" | "locked";
-      retryAfterSeconds?: number;
     };
 
 /**
@@ -479,17 +497,10 @@ export async function signInWithPassword(
     .first<{ id: string; normalized_email: string; verified_at: string | null }>();
 
   if (identityRow && !(await reserveSignInAttempt(env.CONTROL_DB, identityRow.id, now.getTime()))) {
-    const attempts = await env.CONTROL_DB.prepare(
-      "select failed_count, first_failed_at, locked_until from identity_login_attempts where identity_id = ?",
-    )
-      .bind(identityRow.id)
-      .first<{
-        failed_count: number;
-        first_failed_at: string | null;
-        locked_until: string | null;
-      }>();
-    const { retryAfterSeconds } = lockStateFor(attempts, now.getTime());
-    return { ok: false, reason: "locked", retryAfterSeconds };
+    // Same PBKDF2 work as a wrong password, against no real credential, so a lock
+    // is not visible in the response time.
+    await verifyPassword(password, DECOY_PASSWORD_RECORD);
+    return { ok: false, reason: "locked" };
   }
 
   const record = identityRow

@@ -554,7 +554,7 @@ async function ingestCanary(request: Request, env: Env): Promise<Response> {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const surface = surfaceFor(url.hostname, env.ENVIRONMENT);
     try {
@@ -576,7 +576,7 @@ export default {
       )
         return ingestCanary(request, env);
       if ((surface === "api" || surface === "preview") && url.pathname.startsWith("/api/auth/"))
-        return handleAuth(request, env, url);
+        return handleAuth(request, env, url, ctx);
 
       if ((surface === "api" || surface === "preview") && url.pathname.startsWith("/v1/"))
         return problem(

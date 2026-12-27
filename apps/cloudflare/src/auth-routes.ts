@@ -3,6 +3,7 @@ import {
   authenticate,
   signInWithPassword,
   clearedSessionCookie,
+  consoleOriginFor,
   requestSignIn,
   revokeSession,
   roleAllows,
@@ -66,30 +67,63 @@ async function readEmail(request: Request): Promise<string | undefined> {
   }
 }
 
-export async function handleAuth(request: Request, env: AuthEnv, url: URL): Promise<Response> {
+/**
+ * Refuses POSTs a browser can send cross-site without a preflight, and any POST
+ * from another origin. Requests without an Origin are not from a browser page.
+ */
+function refusePost(request: Request, env: AuthEnv, url: URL, route: string): Response | undefined {
+  const origin = request.headers.get("origin");
+  if (origin !== null && origin !== url.origin && origin !== consoleOriginFor(env))
+    return fault(403, "FOREIGN_ORIGIN", "Requests from this origin are not accepted.");
+
+  const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  // Logout takes no body, so it may omit the header.
+  if (type === undefined ? route !== "logout" : type !== "application/json")
+    return fault(415, "UNSUPPORTED_MEDIA_TYPE", "Send the request as application/json.");
+  return undefined;
+}
+
+export async function handleAuth(
+  request: Request,
+  env: AuthEnv,
+  url: URL,
+  ctx: Pick<ExecutionContext, "waitUntil">,
+): Promise<Response> {
   const route = url.pathname.slice("/api/auth/".length);
+
+  if (request.method === "POST") {
+    const refusal = refusePost(request, env, url, route);
+    if (refusal) return refusal;
+  }
 
   if (route === "request" && request.method === "POST") {
     const email = await readEmail(request);
     if (email === undefined)
       return fault(400, "INVALID_BODY", "Expected a JSON body with an email.");
-    try {
-      const outcome = await requestSignIn(env, email);
-      // Always 202 with the same shape: this endpoint must not reveal whether an
-      // address has an account.
-      return json(
-        { accepted: true, ...(outcome.devToken ? { devToken: outcome.devToken } : {}) },
-        { status: 202 },
-      );
-    } catch (error) {
-      console.error(
-        JSON.stringify({
-          event: "auth_request_failed",
-          error: error instanceof Error ? error.message : "unknown",
-        }),
-      );
+    // Checked before the address is looked at, so every caller gets this answer.
+    if (!env.EMAIL && env.ENVIRONMENT !== "development") {
+      console.error(JSON.stringify({ event: "auth_mail_unconfigured" }));
       return fault(503, "MAIL_UNAVAILABLE", "Sign-in email could not be sent.");
     }
+    // Only a local run without a mail binding waits, to echo the token.
+    if (!env.EMAIL) {
+      const { devToken } = await requestSignIn(env, email);
+      return json({ accepted: true, ...(devToken ? { devToken } : {}) }, { status: 202 });
+    }
+    // Everything that depends on the address happens after the response, so
+    // neither its content nor its timing says whether the address has an account.
+    ctx.waitUntil(
+      requestSignIn(env, email).catch((error: unknown) => {
+        // The error name only: a message can quote the recipient or the link.
+        console.error(
+          JSON.stringify({
+            event: "auth_request_failed",
+            error: error instanceof Error ? error.name : "unknown",
+          }),
+        );
+      }),
+    );
+    return json({ accepted: true }, { status: 202 });
   }
 
   // The console reads this so the form and the server cannot disagree about
@@ -135,23 +169,14 @@ export async function handleAuth(request: Request, env: AuthEnv, url: URL): Prom
 
     const result = await signInWithPassword(env, body.email, body.password, labelsFor(request));
     if (!result.ok) {
-      if (result.reason === "locked")
-        return fault(
-          429,
-          "TOO_MANY_ATTEMPTS",
-          "Too many failed attempts. Try again later or use a sign-in link.",
-          result.retryAfterSeconds
-            ? { "retry-after": String(result.retryAfterSeconds) }
-            : undefined,
-        );
       if (result.reason === "no_membership")
         return fault(
           403,
           "NO_MEMBERSHIP",
           "This account has no workspace membership. Join the waitlist to request access.",
         );
-      // Deliberately identical for unknown address, no password set, and wrong
-      // password.
+      // Deliberately identical for unknown address, no password set, wrong
+      // password and locked account: only a real account can be locked.
       return fault(401, "INVALID_CREDENTIALS", "Incorrect email or password.");
     }
     return json(

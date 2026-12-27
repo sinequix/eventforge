@@ -114,31 +114,6 @@ export async function verifyPassword(password: string, record: PasswordRecord): 
   return constantTimeEqual(candidate, record.hash);
 }
 
-export type LockState = { locked: boolean; retryAfterSeconds?: number };
-
-/**
- * Pure lockout decision so the policy is testable without a database.
- *
- * Turnstile makes automation expensive but does not bound the number of guesses,
- * so attempts are counted server-side as well.
- */
-export function lockStateFor(
-  row: { failed_count: number; first_failed_at: string | null; locked_until: string | null } | null,
-  now: number,
-): LockState {
-  if (!row) return { locked: false };
-  const lockedUntil = row.locked_until ? Date.parse(row.locked_until) : Number.NaN;
-  // A non-finite lock expiry must read as still locked, never as expired.
-  if (row.locked_until && (!Number.isFinite(lockedUntil) || lockedUntil > now))
-    return {
-      locked: true,
-      retryAfterSeconds: Number.isFinite(lockedUntil)
-        ? Math.max(1, Math.ceil((lockedUntil - now) / 1000))
-        : Math.ceil(LOCKOUT_MS / 1000),
-    };
-  return { locked: false };
-}
-
 export const MAX_ATTEMPTS = MAX_FAILED_ATTEMPTS;
 
 export type TurnstileOutcome = { ok: true } | { ok: false; reason: string };
