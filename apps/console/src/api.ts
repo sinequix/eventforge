@@ -122,11 +122,66 @@ function baseUrl(): string {
   return configuredBaseUrl ?? window.eventforgeDesktop?.controlPlaneUrl ?? "http://127.0.0.1:4310";
 }
 
+const READ_TIMEOUT_MS = 10_000;
+// A write can wait on an agent investigation, so it gets much longer.
+const WRITE_TIMEOUT_MS = 120_000;
+
+/**
+ * Runs a request that is aborted after its time limit, or when the caller's
+ * signal is. The limit also covers a bridge that cannot be aborted.
+ */
+export async function withDeadline<T>(
+  method: string | undefined,
+  run: (signal: AbortSignal) => Promise<T>,
+  caller?: AbortSignal | null,
+): Promise<T> {
+  const read = !method || method === "GET";
+  const deadline = new AbortController();
+  const cancel = () => deadline.abort();
+  if (caller?.aborted) cancel();
+  caller?.addEventListener("abort", cancel);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => {
+        reject(
+          new ApiError(
+            read
+              ? "The server did not respond in time."
+              : "The server did not respond in time. The change may still have been applied, so check before retrying.",
+          ),
+        );
+        cancel();
+      },
+      read ? READ_TIMEOUT_MS : WRITE_TIMEOUT_MS,
+    );
+  });
+  try {
+    return await Promise.race([run(deadline.signal), expired]);
+  } finally {
+    clearTimeout(timer);
+    caller?.removeEventListener("abort", cancel);
+  }
+}
+
+function request<T>(
+  path: string,
+  parser: Parser<T>,
+  init: RequestInit = {},
+  resultStatus?: number,
+): Promise<T> {
+  return withDeadline(
+    init.method,
+    (signal) => send(path, parser, { ...init, signal }, resultStatus),
+    init.signal,
+  );
+}
+
 /**
  * `resultStatus` names an error status whose body can still be the resource, as
  * when Forge answers 422 with the job it blocked.
  */
-async function request<T>(
+async function send<T>(
   path: string,
   parser: Parser<T>,
   init: RequestInit = {},

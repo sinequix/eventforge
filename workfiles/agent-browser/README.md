@@ -383,3 +383,10 @@ Reusable pattern: on `/console`, expect no Ahrefs, PostHog or GA requests; on `h
 - To check: submit a two-line prompt that mentions `process.env`. The draft
   appears in Forge Studio as `rejected` with its scanner findings, no error
   banner shows, and its review dialog offers no decision buttons.
+
+## 2026-12-27 — console polling
+
+- Not yet run in a browser; covered by jsdom tests only.
+- To check: stop the control plane. The badge turns `offline` and returns to
+  `online` once it restarts, without reloading. Hide the tab and confirm the
+  requests stop, then return and confirm one refresh runs at once.

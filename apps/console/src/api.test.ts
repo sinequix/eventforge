@@ -118,6 +118,28 @@ describe("console API", () => {
     });
   });
 
+  it.each([
+    ["a read", () => api.events(), 10_000],
+    ["a write", () => api.decideAction("action-1", true), 120_000],
+  ] as const)("gives up on %s that hangs", async (_name, call, limit) => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: URL, init: RequestInit) => {
+        signal = init.signal ?? undefined;
+        return new Promise<Response>(() => {});
+      }),
+    );
+    const outcome = expect(call()).rejects.toThrow("did not respond in time");
+    await vi.advanceTimersByTimeAsync(limit - 1);
+    expect(signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await outcome;
+    expect(signal?.aborted).toBe(true);
+    vi.useRealTimers();
+  });
+
   it("routes desktop requests through the constrained preload bridge", async () => {
     const request = vi.fn().mockResolvedValue({ ok: true, status: 200, body: "[]" });
     window.eventforgeDesktop = {
