@@ -6,12 +6,13 @@ import json
 from typing import Any
 
 from .client import ControlPlaneError
+from .doctor import doctor
 from .matching import fits
 from .plane import Plane, ready, scoped
 from .prompt import clean_name, inert, quoted
 from .tools import NOT_STARTED, connector_page, related_audit, workspace_runs
 
-_USAGE = "Usage: /eventforge status|events|pending|runs|show <id> [files]|match <event-id>|replay <id>"
+_USAGE = "Usage: /eventforge status|doctor|events|pending|runs|show <id> [files]|match <event-id>|replay <id>"
 _ROWS = 10
 
 
@@ -27,6 +28,8 @@ def _dispatch(plane: Plane, raw_args: str) -> str:
     command = parts[0].lower() if parts else "status"
     if command == "status":
         return _status(plane)
+    if command == "doctor":
+        return doctor(plane)
     if command == "events":
         return _events(plane)
     if command == "pending":

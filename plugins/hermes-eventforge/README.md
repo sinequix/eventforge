@@ -79,6 +79,7 @@ Every tool with side effects asks first. The read-only tools never prompt. Each 
 ## Slash command and skill
 
 - `/eventforge status` shows the health check.
+- `/eventforge doctor` checks the control plane, whether your token is accepted, the connectors and the relay, and says what to do next. It only sends `GET` requests, does not start a plane, and prints neither the token nor server error text.
 - `/eventforge events` lists recent events.
 - `/eventforge pending` lists action proposals and validated connector drafts that wait for a decision.
 - `/eventforge runs` lists the newest agent runs of the configured workspace, including queued ones and ones that never started.
