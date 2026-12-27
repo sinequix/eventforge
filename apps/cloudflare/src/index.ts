@@ -614,21 +614,21 @@ async function ingestCanary(request: Request, env: Env): Promise<Response> {
     return problem(403, "WORKSPACE_INACTIVE", "Workspace is not active for delivery processing.");
   const checksum = await sha256(raw);
   const idempotencyKey = `canary:${deliveryId}`;
-  const existing = await env.EVENTS_DB.prepare(
-    "select id from deliveries where workspace_id = ? and provider = ? and provider_delivery_id = ?",
-  )
-    .bind(installation.workspace_id, "custom", deliveryId)
-    .first<{ id: string }>();
-  if (existing) {
+  const accepted = () =>
+    env.EVENTS_DB.prepare(
+      "select id from deliveries where workspace_id = ? and provider = ? and provider_delivery_id = ?",
+    )
+      .bind(installation.workspace_id, "custom", deliveryId)
+      .first<{ id: string }>();
+  const duplicateOf = async (id: string) => {
     await publishOutboxBestEffort(env, {
-      deliveryId: existing.id,
+      deliveryId: id,
       workspaceId: installation.workspace_id,
     });
-    return Response.json(
-      { accepted: true, duplicate: true, eventId: existing.id },
-      { status: 202 },
-    );
-  }
+    return Response.json({ accepted: true, duplicate: true, eventId: id }, { status: 202 });
+  };
+  const existing = await accepted();
+  if (existing) return duplicateOf(existing.id);
   const eventId = crypto.randomUUID();
   const outboxId = crypto.randomUUID();
   const payloadRef = `${installation.workspace_id}/${eventId}`;
@@ -682,8 +682,15 @@ async function ingestCanary(request: Request, env: Env): Promise<Response> {
       ),
     ]);
   } catch (error) {
-    await env.PAYLOADS.delete(payloadRef);
-    throw error;
+    // The same delivery can be accepted by another request between the lookup and
+    // this write. If the lookup fails too, the write counts as not made.
+    const winner = await accepted().catch(() => null);
+    // A row with this id means the write did land, so its payload stays.
+    if (winner?.id !== eventId) {
+      await env.PAYLOADS.delete(payloadRef);
+      if (!winner) throw error;
+      return duplicateOf(winner.id);
+    }
   }
   // Durable receipt is acknowledged even when the asynchronous publisher is unavailable.
   // The cron publisher will retry the committed outbox record after restart.
