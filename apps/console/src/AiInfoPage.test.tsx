@@ -11,6 +11,7 @@ import {
   AI_INFO_TITLE,
   applyAiInfoDocument,
 } from "./ai-info-document";
+import { sitemapXml } from "../scripts/site-routes.mjs";
 
 vi.mock("./analytics", () => ({ captureEvent: vi.fn() }));
 
@@ -76,8 +77,8 @@ it("rewrites the homepage document head for a prerendered /ai-info response", ()
   expect(AI_INFO_TITLE).toBe("EventForge, explained for AI assistants");
 });
 
-it("lists the AI Info route in the static sitemap and llms.txt", () => {
-  const sitemap = readFileSync(resolve("public/sitemap.xml"), "utf8");
+it("lists the AI Info route in the sitemap and llms.txt", () => {
+  const sitemap = sitemapXml();
   const llms = readFileSync(resolve("public/llms.txt"), "utf8");
   expect(sitemap).toContain("<loc>https://eventforge.dev/ai-info</loc>");
   expect(llms).toContain("[AI Info](https://eventforge.dev/ai-info)");

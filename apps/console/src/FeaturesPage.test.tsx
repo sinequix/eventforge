@@ -66,6 +66,16 @@ it("does not advertise capabilities that nothing exposes yet as available", () =
   cleanup();
 });
 
+// workfiles/STATUS.md lists what is supported now. These are not in it.
+it("keeps Available to what STATUS.md supports", () => {
+  const { container, cleanup } = render();
+  const available = [...container.querySelectorAll(".ef-feature")]
+    .filter((card) => card.querySelector(".ef-maturity--available"))
+    .map((card) => card.querySelector("h3")?.textContent);
+  expect(available).toEqual(["Signed webhook ingress", "Event inbox and issue review"]);
+  cleanup();
+});
+
 it("scopes the Available claim to self-host rather than the managed service", () => {
   const { container, cleanup } = render();
   const legend = container.querySelector(".ef-maturity-key");

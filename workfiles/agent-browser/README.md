@@ -461,3 +461,44 @@ Reusable pattern: block `challenges.cloudflare.com` to see the bot-check alert, 
   relay state with its public URL once started.
 - Against a remote control plane, or one without a relay, it says the relay is
   unavailable and the connection badge stays online.
+
+## 2026-12-27 — public site accuracy
+
+- `/features` marks only signed ingress and the event inbox as Available. Landing
+  pricing cards carry a **Planned** badge and the Free button reads **Run it
+  locally**.
+- Covered by unit tests only; not yet checked in a browser.
+
+## 2026-12-27 — install command copy buttons
+
+- Landing and `/ai-info` show the one-line Codex command, wrapped by CSS, with a
+  **Copy** button; the Hermes block has one too.
+- Not yet run; to check: press **Copy**, paste into a shell, and confirm it is a
+  single command.
+
+## 2026-12-27 — phone navigation
+
+- Below 620 px, landing, `/features` and `/ai-info` show a **Menu** button.
+- Not yet run; to check at 375 px: open it by touch and by keyboard, follow an
+  in-page link, press Escape, and confirm no horizontal scroll. With JavaScript
+  off, the links are visible.
+
+## 2026-12-27 — signature simulation
+
+- The landing page has a **Forged or signed?** section, labelled as a
+  simulation: **Send it signed** is accepted, **Send it forged** is rejected.
+- Not yet run; to check: both buttons, an edited body, the 375 px layout, and
+  that the network panel shows no request.
+
+## 2026-12-27 — GitHub counts
+
+- The star and fork counts come from one request per tab, cached for an hour.
+- Not yet run; to check: one `api.github.com` request on first load and none on
+  reload.
+
+## 2026-12-27 — desktop port warning and notifications (not yet run)
+
+- With port 4311 taken, the desktop app opens and warns that other programs
+  cannot read local memory.
+- A new pending approval shows a notification and a dock badge; clicking the
+  notification only opens the console.

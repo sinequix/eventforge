@@ -1,7 +1,7 @@
 {
   "name": "EventForge",
   "version": "0.1.0",
-  "status": "local-ready-hosted-gated",
+  "status": "local-ready-hosted-demo",
   "description": "Client bootstrap manifest for EventForge's policy-gated MCP tools.",
   "transports": [
     {
@@ -22,8 +22,8 @@
   ],
   "hosted": {
     "url": "https://api.eventforge.dev/mcp",
-    "status": "gated",
-    "authentication": "oauth-2.1-when-enabled",
+    "status": "read-only-demo",
+    "authentication": "none",
     "documentation": "https://github.com/sinequix/eventforge/blob/master/workfiles/CONFIGURATION.md#remote-streamable-http"
   }
 }

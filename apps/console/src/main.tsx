@@ -1,6 +1,5 @@
-import { StrictMode } from "react";
+import { lazy, StrictMode, Suspense } from "react";
 import { createRoot, hydrateRoot } from "react-dom/client";
-import ConsoleGate from "./ConsoleGate";
 import AiInfoPage from "./AiInfoPage";
 import FeaturesPage from "./FeaturesPage";
 import LandingPage from "./LandingPage";
@@ -9,6 +8,7 @@ import WaitlistPage from "./WaitlistPage";
 import { initializeAnalytics } from "./analytics";
 import "./styles.css";
 import { applyTheme, getInitialTheme } from "./theme";
+import { CODEX_INSTALL_COMMAND } from "../scripts/install-command.mjs";
 
 type WebMcpContext = {
   registerTool: (tool: {
@@ -29,14 +29,21 @@ function registerWebMcpTool() {
     description: "Return the public EventForge installation and operating-surface links.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     execute: async () => ({
-      install:
-        "codex mcp add eventforge -- npx -y --package github:sinequix/eventforge eventforge-mcp",
+      install: CODEX_INSTALL_COMMAND,
       docs: "https://github.com/sinequix/eventforge/blob/master/workfiles/CONFIGURATION.md",
       repository: "https://github.com/sinequix/eventforge",
     }),
     annotations: { readOnlyHint: true },
   });
 }
+
+// The console is its own chunk, so public visitors do not download it. A tab
+// left open across a deploy can ask for a chunk that is gone.
+const ConsoleGate = lazy(() =>
+  import("./ConsoleGate").catch(() => ({
+    default: () => <p role="alert">The console could not be loaded. Reload the page.</p>,
+  })),
+);
 
 const isConsoleRoute =
   Boolean(window.eventforgeDesktop) ||
@@ -54,7 +61,9 @@ registerWebMcpTool();
 const app = (
   <StrictMode>
     {isConsoleRoute ? (
-      <ConsoleGate />
+      <Suspense fallback={<p role="status">Loading the console…</p>}>
+        <ConsoleGate />
+      </Suspense>
     ) : isWaitlistRoute ? (
       <WaitlistPage />
     ) : isFeaturesRoute ? (

@@ -1,7 +1,12 @@
 // @vitest-environment-options {"url": "https://eventforge.dev/console"}
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 
 const THIRD_PARTY_SCRIPTS = 'script[src^="https://"]';
+// The console arrives as a lazy chunk, which the first import has to transform.
+const LAZY_CHUNK = { timeout: 15_000 };
+vi.setConfig({ testTimeout: 30_000 });
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -48,7 +53,7 @@ it.each([
     expect(window.location.search).toBe("?view=all");
     expect(window.location.hash).toBe("#top");
 
-    await vi.waitFor(() => expect(root.textContent).toContain(message));
+    await vi.waitFor(() => expect(root.textContent).toContain(message), LAZY_CHUNK);
 
     const verifications = requests.filter((request) => request.url === "/api/auth/verify");
     expect(verifications.map((request) => request.body)).toEqual([
@@ -60,11 +65,20 @@ it.each([
   },
 );
 
+// A static import would put the console back in the bundle every visitor loads.
+it("imports the console lazily", () => {
+  const source = readFileSync(resolve("src/main.tsx"), "utf8");
+  expect(source).toContain('import("./ConsoleGate")');
+  expect(source).not.toMatch(/^import .*ConsoleGate/m);
+});
+
 it("offers a retry with the same token when verification cannot reach the server", async () => {
   const { root, requests } = await openSignInLink(0, 401);
 
-  await vi.waitFor(() =>
-    expect(root.querySelector('[role="alert"]')?.textContent).toContain("could not be reached"),
+  await vi.waitFor(
+    () =>
+      expect(root.querySelector('[role="alert"]')?.textContent).toContain("could not be reached"),
+    LAZY_CHUNK,
   );
   expect(root.textContent).not.toContain("Verifying");
   const retry = [...root.querySelectorAll("button")].find(

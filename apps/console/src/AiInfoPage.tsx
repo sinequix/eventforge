@@ -1,6 +1,5 @@
 import { useEffect } from "react";
 import { ArrowLeft, CircleCheck } from "lucide-react";
-import { Mark } from "./Mark";
 import {
   AI_INFO_CANONICAL,
   AI_INFO_DESCRIPTION,
@@ -8,12 +7,12 @@ import {
   AI_INFO_TITLE,
 } from "./ai-info-document";
 import { captureEvent } from "./analytics";
+import { CopyButton, SiteHeader } from "./LandingPage";
+import { CODEX_INSTALL_COMMAND } from "../scripts/install-command.mjs";
 
 const GITHUB_REPOSITORY = "https://github.com/sinequix/eventforge";
 const QUICK_START = `${GITHUB_REPOSITORY}#quick-start`;
 const SECURITY_DOC = `${GITHUB_REPOSITORY}/blob/master/workfiles/SECURITY.md`;
-const CODEX_INSTALL =
-  'codex mcp add eventforge --env EVENTFORGE_CODEX_WORKDIR="$PWD" -- npx -y --package github:sinequix/eventforge eventforge-mcp';
 
 function applyDocumentHead() {
   document.title = AI_INFO_TITLE;
@@ -37,21 +36,15 @@ export default function AiInfoPage() {
     <main className="ef-landing ef-ai-info">
       <div className="ef-grain" aria-hidden="true" />
 
-      <header className="ef-site-header">
-        <a className="ef-brand" href="/" aria-label="EventForge home">
-          <Mark />
-          <span>EventForge</span>
+      <SiteHeader>
+        <a href="/#problem">Why</a>
+        <a href="/#pricing">Pricing</a>
+        <a href="/#waitlist">Waitlist</a>
+        <a href="/#install">Install</a>
+        <a href={GITHUB_REPOSITORY} rel="noreferrer noopener" target="_blank">
+          GitHub
         </a>
-        <nav aria-label="Primary navigation">
-          <a href="/#problem">Why</a>
-          <a href="/#pricing">Pricing</a>
-          <a href="/#waitlist">Waitlist</a>
-          <a href="/#install">Install</a>
-          <a href={GITHUB_REPOSITORY} rel="noreferrer noopener" target="_blank">
-            GitHub
-          </a>
-        </nav>
-      </header>
+      </SiteHeader>
 
       <article className="ef-ai-info-doc">
         <a className="ef-back-link" href="/">
@@ -147,8 +140,9 @@ export default function AiInfoPage() {
               <span>local / passwordless</span>
             </div>
             <pre>
-              <code>{CODEX_INSTALL}</code>
+              <code>{CODEX_INSTALL_COMMAND}</code>
             </pre>
+            <CopyButton text={CODEX_INSTALL_COMMAND} label="Copy the Codex install command" />
             <div className="ef-code-footer">
               <CircleCheck size={15} /> Starts a loopback control plane at 127.0.0.1:4310
             </div>

@@ -32,7 +32,7 @@ The local/private-edge path keeps Fastify, Electron, MCP stdio, Cloudflare Tunne
 | Managed local relay | MCP-triggered startup; Quick Tunnel and manual named-tunnel fallbacks; owner-scoped three-word managed hostnames; automatic GitHub webhook patching             |
 | Agent workflows     | Persistent Codex SDK thread IDs for the active process, structured investigations, issue and pull-request review, policy-bounded read-only analysis             |
 | Safety              | Default approval-required workflows, resource-aware policy decisions, immutable decision versions, public-ingress route restrictions, rate and Codex-run quotas |
-| MCP and plugin      | Compiled stdio and loopback Streamable HTTP transports, nine stable tools, native Codex plugin bundle, optional health-only lifecycle hook                      |
+| MCP and plugin      | Compiled stdio and loopback Streamable HTTP transports, twelve tools, native Codex plugin bundle, optional hook for health and pending counts                   |
 | Operations console  | Live events, workflows, runs, approvals, Forge Studio, connector health, memory/audit search, responsive light/dark interface                                   |
 | Desktop and memory  | Packaged Electron main/preload/renderer boundary, private user-data daemon, SQLite store, explicit disabled vector-index status                                 |
 | Forge Studio        | Reviewable connector specification and generated files, requested scopes, static validation, explicit owner approval; no hot-loading                            |

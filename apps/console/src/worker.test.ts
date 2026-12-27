@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import worker, { isConsolePath, isPreProductionHost } from "./worker.js";
 
@@ -71,8 +73,10 @@ it("adds a script policy without analytics hosts to console documents only", asy
       "default-src 'self', script-src 'self' https://challenges.cloudflare.com",
     );
     expect(response.headers.get("referrer-policy")).toBe("strict-origin");
+    expect(response.headers.get("x-robots-tag")).toBe("noindex, nofollow");
   }
   const landing = await get("/");
+  expect(landing.headers.has("x-robots-tag")).toBe(false);
   expect(landing.headers.get("content-security-policy")).toBe("default-src 'self'");
 });
 
@@ -244,6 +248,103 @@ it("lists the AI Info page in the public sitemap", async () => {
   const xml = await response.text();
   expect(xml).toContain("<loc>https://eventforge.dev/ai-info</loc>");
   expect(xml).toContain("<loc>https://eventforge.dev/</loc>");
+});
+
+describe("unknown paths and trailing slashes", () => {
+  // Like the binding with no fallback: only the built documents exist.
+  const assets = {
+    fetch: async (request: Request) =>
+      ["/", "/features", "/waitlist"].includes(new URL(request.url).pathname)
+        ? new Response("<html>shell</html>", { headers: { "content-type": "text/html" } })
+        : new Response(null, { status: 404 }),
+  };
+  const get = (path: string) =>
+    worker.fetch(new Request(`https://eventforge.dev${path}`), { ASSETS: assets });
+
+  it("answers a real 404 for unknown paths and missing assets", async () => {
+    for (const path of ["/nope", "/assets/index-missing.js", "/favicon.ico", "/consolex"]) {
+      const response = await get(path);
+      expect(response.status, path).toBe(404);
+      expect(await response.text(), path).toContain("Page not found");
+    }
+  });
+
+  it("serves the shell for app pages and console deep links", async () => {
+    for (const path of ["/features", "/waitlist", "/console", "/console/runs/42?view=all"]) {
+      const response = await get(path);
+      expect(response.status, path).toBe(200);
+      expect(await response.text(), path).toContain("shell");
+    }
+  });
+
+  it("redirects a trailing slash and keeps the query", async () => {
+    for (const [from, to] of [
+      ["/features/", "/features"],
+      ["/waitlist//?ref=a", "/waitlist?ref=a"],
+      ["/ai-info/", "/ai-info"],
+    ]) {
+      const response = await get(from!);
+      expect(response.status, from).toBe(301);
+      expect(response.headers.get("location"), from).toBe(`https://eventforge.dev${to}`);
+    }
+    // A protocol-relative path must not send the browser to another host.
+    const location = (await get("//other.example/")).headers.get("location")!;
+    expect(new URL(location).host).toBe("eventforge.dev");
+    expect((await get("/console/")).status).toBe(200);
+  });
+});
+
+describe("caching and negotiation", () => {
+  const assets = {
+    fetch: async (request: Request) => {
+      const script = new URL(request.url).pathname.endsWith(".js");
+      return new Response("x", {
+        headers: {
+          "content-type": script ? "text/javascript" : "text/html; charset=utf-8",
+          "cache-control": "public, max-age=0, must-revalidate",
+        },
+      });
+    },
+  };
+  const get = (path: string, accept = "text/html") =>
+    worker.fetch(new Request(`https://eventforge.dev${path}`, { headers: { accept } }), {
+      ASSETS: assets,
+    });
+
+  it("marks hashed assets immutable and never HTML", async () => {
+    expect((await get("/assets/index-abc123.js")).headers.get("cache-control")).toBe(
+      "public, max-age=31536000, immutable",
+    );
+    for (const path of ["/", "/features", "/console", "/assets/page.html", "/llms.txt"]) {
+      expect((await get(path)).headers.get("cache-control"), path).not.toContain("immutable");
+    }
+  });
+
+  it("varies the home page on Accept in both forms", async () => {
+    for (const accept of ["text/html", "text/markdown"]) {
+      expect((await get("/", accept)).headers.get("vary"), accept).toBe("Accept");
+    }
+    expect((await get("/features")).headers.has("vary")).toBe(false);
+  });
+});
+
+it("serves robots and sitemap from one generated source", async () => {
+  const get = async (path: string) =>
+    (
+      await worker.fetch(new Request(`https://eventforge.dev${path}`), {
+        ASSETS: { fetch: async () => new Response(null, { status: 404 }) },
+      })
+    ).text();
+
+  const sitemap = await get("/sitemap.xml");
+  expect([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(([, url]) => url)).toEqual(
+    ["/", "/features", "/waitlist", "/ai-info"].map((path) => `https://eventforge.dev${path}`),
+  );
+  const robots = await get("/robots.txt");
+  expect(robots).toContain("Sitemap: https://eventforge.dev/sitemap.xml");
+  expect(robots.match(/Disallow: \/console/g)).toHaveLength(5);
+  for (const file of ["public/robots.txt", "public/sitemap.xml"])
+    expect(existsSync(resolve(file)), file).toBe(false);
 });
 
 it("serves the prerendered AI Info document at the canonical /ai-info path", async () => {

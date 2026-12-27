@@ -124,7 +124,8 @@ codex plugin add eventforge@eventforge-local
 
 The plugin's MCP registration uses the bundled self-starting launcher, so a
 separate `pnpm dev` process is optional. Review and trust the optional
-health-only session hook separately. To point the plugin at an existing API,
+session hook separately: it reads health and counts pending approvals, sending
+`EVENTFORGE_API_TOKEN` for those counts when it is set. To point the plugin at an existing API,
 set `EVENTFORGE_API_URL` and `EVENTFORGE_AUTO_START=false` in the plugin
 environment, then restart Codex.
 
@@ -282,19 +283,22 @@ their title. Clicking the notification opens the console; it approves nothing.
 
 ### Control-plane limits and process settings
 
-| Variable                           | Default                     | Meaning                                                                                                                                                              |
-| ---------------------------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `EVENTFORGE_HOST`                  | `127.0.0.1`                 | Bind address. Local mode accepts only `127.0.0.1`, `localhost` or `::1`                                                                                              |
-| `EVENTFORGE_BODY_LIMIT`            | `1048576`                   | Largest accepted request body, in bytes                                                                                                                              |
-| `EVENTFORGE_RATE_LIMIT_PER_MINUTE` | `600` local, `120` remote   | Requests per minute per client address                                                                                                                               |
-| `EVENTFORGE_AGENT_RUNS_PER_HOUR`   | `20`                        | Agent runs each workspace may start per hour                                                                                                                         |
-| `EVENTFORGE_AGENT_CONCURRENCY`     | `2`                         | Agent runs that execute at the same time. In remote mode one workspace uses at most one less than this, and at least 1. An empty or non-positive value stops startup |
-| `EVENTFORGE_AGENT_QUEUE_LIMIT`     | `50`                        | Agent runs that may wait, per workspace. An empty or non-positive value stops startup                                                                                |
-| `EVENTFORGE_GITHUB_LOCAL_WEBHOOK`  | `false`                     | `true` starts the GitHub relay with the control plane, as `pnpm dev:github` does                                                                                     |
-| `EVENTFORGE_LOCAL_TUNNEL_ORIGIN`   | `http://127.0.0.1:<PORT>`   | Local address the relay tunnel forwards to                                                                                                                           |
-| `EVENTFORGE_CLOUDFLARED_CONFIG`    | An empty configuration file | `cloudflared` configuration used for Quick and named tunnels                                                                                                         |
-| `EVENTFORGE_DATABASE_URL`          | `DATABASE_URL`              | Postgres connection string for the `migrate` command only                                                                                                            |
-| `EVENTFORGE_TUNNEL_BASE_DOMAIN`    | `eventforge.dev`            | Hosted only: domain for managed tunnel hostnames                                                                                                                     |
+| Variable                               | Default                          | Meaning                                                                                                                                                              |
+| -------------------------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EVENTFORGE_HOST`                      | `127.0.0.1`                      | Bind address. Local mode accepts only `127.0.0.1`, `localhost` or `::1`                                                                                              |
+| `EVENTFORGE_BODY_LIMIT`                | `1048576`                        | Largest accepted request body, in bytes                                                                                                                              |
+| `EVENTFORGE_RATE_LIMIT_PER_MINUTE`     | `600` local, `120` remote        | Requests per minute per client address                                                                                                                               |
+| `EVENTFORGE_AGENT_RUNS_PER_HOUR`       | `20`                             | Agent runs each workspace may start per hour                                                                                                                         |
+| `EVENTFORGE_AGENT_CONCURRENCY`         | `2`                              | Agent runs that execute at the same time. In remote mode one workspace uses at most one less than this, and at least 1. An empty or non-positive value stops startup |
+| `EVENTFORGE_AGENT_QUEUE_LIMIT`         | `50`                             | Agent runs that may wait, per workspace. An empty or non-positive value stops startup                                                                                |
+| `EVENTFORGE_WEBHOOK_RUNS_PER_HOUR`     | `EVENTFORGE_AGENT_RUNS_PER_HOUR` | Runs that webhooks and events may start per hour and workspace, counted apart from the runs an operator starts                                                       |
+| `EVENTFORGE_AGENT_RUN_TIMEOUT_SECONDS` | `900`                            | Time after which an agent run is stopped and its slot released                                                                                                       |
+| `EVENTFORGE_EXIT_WITH_PARENT`          | `true`                           | Self-started MCP servers exit when their parent process does. Only `false` turns this off                                                                            |
+| `EVENTFORGE_GITHUB_LOCAL_WEBHOOK`      | `false`                          | `true` starts the GitHub relay with the control plane, as `pnpm dev:github` does                                                                                     |
+| `EVENTFORGE_LOCAL_TUNNEL_ORIGIN`       | `http://127.0.0.1:<PORT>`        | Local address the relay tunnel forwards to                                                                                                                           |
+| `EVENTFORGE_CLOUDFLARED_CONFIG`        | An empty configuration file      | `cloudflared` configuration used for Quick and named tunnels                                                                                                         |
+| `EVENTFORGE_DATABASE_URL`              | `DATABASE_URL`                   | Postgres connection string for the `migrate` command only                                                                                                            |
+| `EVENTFORGE_TUNNEL_BASE_DOMAIN`        | `eventforge.dev`                 | Hosted only: domain for managed tunnel hostnames                                                                                                                     |
 
 `pnpm docs:env` lists every `EVENTFORGE_*` name the code reads that this guide
 does not mention, and fails if there is one.
