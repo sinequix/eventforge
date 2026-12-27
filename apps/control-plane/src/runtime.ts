@@ -9,8 +9,17 @@ export type RuntimeConfig = {
   bodyLimit: number;
   rateLimitPerMinute: number;
   agentRunsPerHour: number;
+  agentConcurrency: number;
+  agentQueueLimit: number;
   bindHost: string;
 };
+
+function positiveInteger(environment: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const value = environment[name];
+  if (value === undefined) return fallback;
+  if (!/^[1-9]\d*$/.test(value)) throw new Error(`${name} must be a positive integer.`);
+  return Number(value);
+}
 
 export function createAutomationAuthContext(workspaceId: string): AuthContext {
   return {
@@ -62,6 +71,8 @@ export function resolveRuntimeConfig(
       environment.EVENTFORGE_RATE_LIMIT_PER_MINUTE ?? (mode === "local" ? 600 : 120),
     ),
     agentRunsPerHour: Number(environment.EVENTFORGE_AGENT_RUNS_PER_HOUR ?? 20),
+    agentConcurrency: positiveInteger(environment, "EVENTFORGE_AGENT_CONCURRENCY", 2),
+    agentQueueLimit: positiveInteger(environment, "EVENTFORGE_AGENT_QUEUE_LIMIT", 50),
     bindHost: configuredHost,
   };
 }
