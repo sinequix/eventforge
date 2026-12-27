@@ -53,7 +53,7 @@ describe("review dialogs", () => {
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Close");
     const buttons = Array.from(container.querySelectorAll("button"));
     act(() => buttons.find((button) => button.textContent?.includes("Approve"))!.click());
-    expect(onDecide).toHaveBeenCalledWith(true);
+    expect(onDecide).toHaveBeenCalledWith(true, undefined);
     act(() =>
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
     );
@@ -150,6 +150,85 @@ function press(key: string, shiftKey = false): KeyboardEvent {
   act(() => void document.dispatchEvent(event));
   return event;
 }
+
+describe("approval details and decisions", () => {
+  const detailed = {
+    ...action,
+    version: 3,
+    policyVersion: 2,
+    expiresAt: "2026-07-19T12:00:00.000Z",
+    resources: { provider: "github", repository: "<img src=x>/repo" },
+  };
+
+  function render(props: Partial<Parameters<typeof ApprovalDialog>[0]> = {}) {
+    act(() =>
+      root.render(
+        <ApprovalDialog
+          action={detailed}
+          busy={false}
+          onClose={vi.fn()}
+          onDecide={vi.fn()}
+          {...props}
+        />,
+      ),
+    );
+  }
+
+  it("shows repository, provider, expiry and versions as text", () => {
+    render();
+    expect(container.textContent).toContain("<img src=x>/repo");
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.textContent).toContain("github");
+    expect(container.textContent).toContain("Jul 19, 2026");
+    expect(container.textContent).toContain("Proposal v3 · Policy v2");
+  });
+
+  it("passes the typed reason with the decision", () => {
+    const onDecide = vi.fn();
+    render({ onDecide });
+    const reason = container.querySelector("textarea")!;
+    expect(reason.maxLength).toBe(500);
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+        reason,
+        "  Out of scope  ",
+      );
+      reason.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => control("Reject").click());
+    expect(onDecide).toHaveBeenCalledWith(false, "Out of scope");
+  });
+
+  it.each([
+    ["approve", true, false],
+    ["all", true, true],
+  ] as const)("disables what a %s block forbids", (blocks, approve, reject) => {
+    render({ failure: { message: "Refused.", reasons: ["Repository not allowed"], blocks } });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Refused.");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(
+      "Repository not allowed",
+    );
+    expect(control("Approve").disabled).toBe(approve);
+    expect(control("Reject").disabled).toBe(reject);
+  });
+
+  it.each(["approved", "rejected"])("offers no decision on a %s Forge job", (status) => {
+    act(() =>
+      root.render(
+        <ForgeReviewDialog
+          forge={{ ...forge, status }}
+          busy={false}
+          onSelectFile={vi.fn()}
+          onClose={vi.fn()}
+          onDecide={vi.fn()}
+        />,
+      ),
+    );
+    expect(control("Approve artifact")).toBeUndefined();
+    expect(control("Reject artifact")).toBeUndefined();
+    expect(container.textContent).toContain(`This artifact is ${status}.`);
+  });
+});
 
 describe("dialog focus", () => {
   it("keeps focus across rerenders, calls the current onClose and restores the opener", () => {

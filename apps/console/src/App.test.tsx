@@ -21,6 +21,7 @@ vi.mock("./api", async () => ({
   api: mockApi,
 }));
 
+import { ApiError } from "./api";
 import App from "./App";
 
 const event = {
@@ -124,7 +125,10 @@ describe("operations console", () => {
     act(() => button("Patch CI").click());
     act(() => button("Approve action").click());
     await flush();
-    expect(mockApi.decideAction).toHaveBeenCalledWith("action-1", true);
+    expect(mockApi.decideAction).toHaveBeenCalledWith("action-1", true, {
+      version: undefined,
+      reason: undefined,
+    });
 
     act(() => button("Forge draft").click());
     await flush();
@@ -136,6 +140,36 @@ describe("operations console", () => {
 
     act(() => button("Dark").click());
     expect(document.documentElement.dataset.theme).toBe("dark");
+  });
+
+  it("explains a stale policy inside the dialog and still lets the reviewer reject", async () => {
+    mockApi.actions.mockResolvedValue([{ ...action, version: 2 }]);
+    mockApi.decideAction.mockRejectedValueOnce(
+      new ApiError(
+        JSON.stringify({
+          error: "Action does not match the current policy. Reject it instead.",
+        }),
+        409,
+      ),
+    );
+    act(() => root.render(<App />));
+    await flush();
+    act(() => button("Patch CI").click());
+    act(() => button("Approve action").click());
+    await flush();
+
+    const dialog = container.querySelector('[role="dialog"]')!;
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain("policy changed");
+    expect(container.textContent).not.toContain('{"error"');
+    expect(button("Approve action").disabled).toBe(true);
+
+    act(() => button("Reject").click());
+    await flush();
+    expect(mockApi.decideAction).toHaveBeenLastCalledWith("action-1", false, {
+      version: 2,
+      reason: undefined,
+    });
+    expect(container.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it("reports partial failures as degraded instead of hiding them", async () => {
@@ -167,6 +201,25 @@ describe("operations console", () => {
     await flush();
     expect(mockApi.events).toHaveBeenCalledTimes(2);
     expect(document.activeElement).toBe(button("Approve action"));
+  });
+
+  it("lists a blocked Forge draft with its reasons, even before the list includes it", async () => {
+    mockApi.forge.mockResolvedValue({
+      ...forge,
+      id: "forge-2",
+      prompt: "Read process secrets",
+      status: "rejected",
+      validation: { passed: false, findings: ["src/connector.ts: may access process secrets."] },
+    });
+    act(() => root.render(<App />));
+    await flush();
+    act(() => button("Forge draft").click());
+    await flush();
+
+    expect(container.textContent).toContain("Forge draft was blocked by the security scanner.");
+    expect(container.textContent).toContain("Read process secrets");
+    expect(container.textContent).toContain("src/connector.ts: may access process secrets.");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
   it("retains successful data when a later refresh fails", async () => {
