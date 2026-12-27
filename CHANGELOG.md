@@ -213,7 +213,7 @@ What still needs a person, a real account, a browser or a cluster is under "Stil
       restart; a blocked proposal stays blocked and can be rejected; a wrong version or digest is
       refused with 409.
 - [x] A second control plane on the same port refuses to start.
-- [x] The built site on a local Worker: 17 addresses with the expected status, redirect, cache and
+- [x] The built site on a local Worker: 16 addresses with the expected status, redirect, cache and
       indexing headers, and an empty `/console` document.
 - [x] The desktop bridge exists in a sandboxed Electron window.
 
