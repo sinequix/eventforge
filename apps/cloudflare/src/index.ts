@@ -55,6 +55,12 @@ async function mcp(request: Request): Promise<Response> {
   } catch {
     return problem(400, "INVALID_JSON", "MCP request must be valid JSON.");
   }
+  // One message per POST: protocol revision 2025-06-18 removed batches.
+  if (typeof message !== "object" || message === null || Array.isArray(message))
+    return Response.json(
+      { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request." } },
+      { status: 400 },
+    );
   if (message.method === "notifications/initialized") return new Response(null, { status: 202 });
   if (message.method === "initialize") {
     return mcpJson(message.id, {
