@@ -451,14 +451,28 @@ async function quarantine(
   const retainUntil = new Date(now.getTime() + 30 * 24 * 60 * 60_000).toISOString();
   const results = await env.EVENTS_DB.batch([
     env.EVENTS_DB.prepare(
-      `update deliveries set status = 'quarantined', safe_reason = ?, quarantined_at = ?, updated_at = ?, lease_expires_at = null where ${claimed ? OWNED_DELIVERY : "id = ? and workspace_id = ? and status not in ('completed','quarantined','rejected')"}`,
+      // `retry_exhausted` without a claim may be a spare message seen while another
+      // consumer runs the last attempt, so it leaves a live lease alone.
+      `update deliveries set status = 'quarantined', safe_reason = ?, quarantined_at = ?, updated_at = ?, lease_expires_at = null where ${
+        claimed
+          ? OWNED_DELIVERY
+          : `id = ? and workspace_id = ? and status not in ('completed','quarantined','rejected')${
+              reason === "retry_exhausted"
+                ? " and not (status = 'processing' and lease_expires_at > ?)"
+                : ""
+            }`
+      }`,
     ).bind(
       reason,
       timestamp,
       timestamp,
       delivery.deliveryId,
       delivery.workspaceId,
-      ...(claimed ? [claimed.attempt, claimed.lease] : []),
+      ...(claimed
+        ? [claimed.attempt, claimed.lease]
+        : reason === "retry_exhausted"
+          ? [timestamp]
+          : []),
     ),
     env.EVENTS_DB.prepare(
       "insert into delivery_dlq (delivery_id,workspace_id,safe_reason,correlation_id,attempts_count,quarantined_at,retain_until) select id,workspace_id,?,?,attempts_count,?,? from deliveries where id = ? and workspace_id = ? and status = 'quarantined' and safe_reason = ? on conflict(delivery_id) do nothing",
@@ -683,8 +697,11 @@ async function ingestCanary(request: Request, env: Env): Promise<Response> {
     ]);
   } catch (error) {
     // The same delivery can be accepted by another request between the lookup and
-    // this write. If the lookup fails too, the write counts as not made.
-    const winner = await accepted().catch(() => null);
+    // this write. If the lookup fails too, nobody knows whether the write landed, so
+    // the payload stays: a stray object is better than a delivery without its body.
+    const winner = await accepted().catch(() => {
+      throw error;
+    });
     // A row with this id means the write did land, so its payload stays.
     if (winner?.id !== eventId) {
       await env.PAYLOADS.delete(payloadRef);
@@ -894,7 +911,10 @@ export default {
         // has already settled it or holds its own queue message.
         message.ack();
       } catch (error) {
-        const reason = safeReason(error);
+        // An error nobody classified is usually D1 or R2 failing for a moment. Retries are
+        // bounded, so one that never passes still ends in quarantine.
+        const known = safeReason(error);
+        const reason = known === "internal_error" ? "upstream_unavailable" : known;
         const delivery = await env.EVENTS_DB.prepare(
           "select attempts_count, first_attempt_at from deliveries where id = ? and workspace_id = ?",
         )

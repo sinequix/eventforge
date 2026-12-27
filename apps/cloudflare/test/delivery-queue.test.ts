@@ -137,6 +137,27 @@ describe("delivery attempts", () => {
     expect(attempts()).toEqual([closed(1, "failed", "rate_limited")]);
   });
 
+  it("retries after an error nobody classified", async () => {
+    const { delivery, consume, rows } = setup();
+    delivery("d1", "queued");
+    const queued = await consume(async () => {
+      throw new Error("D1_ERROR: network connection lost");
+    });
+    expect(queued.retry).toHaveBeenCalledOnce();
+    expect(rows("select status from deliveries")).toEqual([{ status: "retrying" }]);
+  });
+
+  it("lets the last attempt finish when a spare message arrives", async () => {
+    const { db, delivery, consume, rows } = setup();
+    delivery("d1", "queued");
+    db.sqlite.exec("update deliveries set attempts_count = 7");
+    await consume(async () => {
+      await consume();
+      return payload;
+    });
+    expect(rows("select status from deliveries")).toEqual([{ status: "completed" }]);
+  });
+
   it("closes the attempt when the delivery is quarantined", async () => {
     const { delivery, consume, attempts } = setup();
     delivery("d1", "queued");

@@ -44,9 +44,13 @@ export function RunDialog({
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [reason, setReason] = useState("");
   const reasonField = useRef<HTMLTextAreaElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const asked = useRef(false);
   // The button that was pressed is gone, so focus moves to what replaced it.
   useEffect(() => {
     if (confirmingCancel) reasonField.current?.focus();
+    else if (asked.current) cancelButton.current?.focus();
+    asked.current = confirmingCancel;
   }, [confirmingCancel]);
   const working = retrying || cancelling;
   const close = useCallback(() => {
@@ -172,6 +176,7 @@ export function RunDialog({
           {onCancel && !confirmingCancel && (
             <button
               type="button"
+              ref={cancelButton}
               className="quiet-button"
               onClick={() => setConfirmingCancel(true)}
             >

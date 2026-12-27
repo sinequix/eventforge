@@ -346,6 +346,7 @@ export function ForgeReviewDialog({
           <pre
             id="forge-source"
             role="tabpanel"
+            tabIndex={0}
             aria-labelledby={`forge-tab-${Math.max(
               0,
               forge.generatedFiles.findIndex((file) => file.path === selectedFile?.path),

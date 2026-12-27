@@ -17,7 +17,10 @@ export function useDialog(onClose: () => void) {
       document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     const dialog = dialogRef.current;
     const focusable = () =>
-      Array.from(dialog?.querySelectorAll<HTMLElement>(focusableSelector) ?? []);
+      Array.from(dialog?.querySelectorAll<HTMLElement>(focusableSelector) ?? []).filter(
+        // Unselected tabs are buttons that Tab never reaches.
+        (element) => element.tabIndex !== -1,
+      );
     focusable()[0]?.focus();
 
     const onKeyDown = (event: KeyboardEvent) => {

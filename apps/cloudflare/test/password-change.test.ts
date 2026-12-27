@@ -157,6 +157,19 @@ async function setup({ password = true, signedInAt = ago(MINUTE) } = {}) {
 const change = { currentPassword: OLD, newPassword: NEW };
 
 describe("changing a password", () => {
+  it("closes a session that the old password opens while it is being replaced", async () => {
+    const t = await setup();
+    const create = t.authority.create.bind(t.authority);
+    // The change lands after the old password was checked and before its session exists.
+    vi.spyOn(t.authority, "create").mockImplementationOnce(async (session) => {
+      expect((await t.change(change)).status).toBe(200);
+      return create(session);
+    });
+
+    await expect(t.login(OLD)).resolves.toEqual({ ok: false, reason: "invalid_credentials" });
+    expect(t.sessions()).toEqual([HERE]);
+  });
+
   it("stores the new one, closes other sessions and cancels unused links", async () => {
     const t = await setup();
 

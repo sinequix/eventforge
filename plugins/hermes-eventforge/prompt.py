@@ -54,12 +54,14 @@ def quoted(value: Any, limit: int) -> str:
 def clean_name(value: Any, limit: int = 200) -> str:
     """Untrusted text made safe and cut, without quotes: ids, topics, repositories."""
 
-    text = unicodedata.normalize("NFKC", clean(str(value)[: limit * 4]))
+    raw = str(value)
+    text = unicodedata.normalize("NFKC", clean(raw[: limit * 4]))
     text = "".join(
         "'" if char in _QUOTE_CHARS or unicodedata.category(char) in _QUOTE_CATEGORIES else char
         for char in text
     ).translate(_MARKUP)
-    if len(text) > limit:
+    # Spaces and invisible characters collapse, so a raw text that was cut can end up short.
+    if len(text) > limit or len(raw) > limit * 4:
         text = text[:limit] + "..."
     return text
 

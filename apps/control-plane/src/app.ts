@@ -527,10 +527,13 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     }
   });
   let expiryTimer: NodeJS.Timeout | undefined;
-  app.addHook("onClose", async () => {
+  // Before any onClose hook: those stop the relay and drain the state, and a slot freed
+  // meanwhile must not start a waiting run. It stays "queued" for the next start.
+  app.addHook("preClose", async () => {
     clearInterval(expiryTimer);
-    // Waiting runs stay "queued" in the store and are picked up at the next start.
     runQueue.close();
+  });
+  app.addHook("onClose", async () => {
     unsubscribeAudit?.();
     await auditSink?.close();
   });
@@ -1885,7 +1888,7 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
         continue;
       }
       if (!workflow.enabled)
-        refuseRun(run, event, `${NOT_STARTED} the workflow was disabled while the run waited.`);
+        refuseRun(run, event, `${NOT_STARTED} the workflow was disabled at the restart.`);
       else if (!runQueue.canAccept(event.workspaceId))
         refuseRun(run, event, `${NOT_STARTED} the agent-run queue is full.`);
       else

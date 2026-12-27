@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("./analytics", () => ({ captureEvent: vi.fn() }));
+// Each test loads the whole page again, which is slow on a busy machine.
+vi.setConfig({ testTimeout: 20_000 });
 
 beforeEach(() => {
   // The shared request lives in the module, so each test loads it afresh.

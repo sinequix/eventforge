@@ -121,8 +121,8 @@ async function setup() {
 
   /** One row that should age out in each table, and one of everything that must stay. */
   async function seed() {
-    link("expired", -1);
-    link("used-expired", -1, at(-HOUR));
+    link("expired", -HOUR);
+    link("used-expired", -HOUR, at(-HOUR));
     link("valid", 60_000);
     await session("old", 13 * HOUR);
     await session("active", HOUR);
@@ -204,6 +204,13 @@ describe("retention cleanup", () => {
     expect(events.sqlite.prepare("select kind, subject_id from audit_entries").all()).toEqual([
       { kind: "delivery_expired", subject_id: "expired" },
     ]);
+  });
+
+  it("keeps a link while a session it opened can still replace a password", async () => {
+    const { link, cron, snapshot } = await setup();
+    link("just-expired", -1, at(-60_000));
+    await cron("delete");
+    expect(snapshot().links).toEqual(["just-expired"]);
   });
 
   it("never removes a delivery that has billing rows", async () => {

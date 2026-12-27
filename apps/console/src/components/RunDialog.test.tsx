@@ -54,6 +54,7 @@ describe("run details", () => {
   it("asks before cancelling and names a cancelled run as such", () => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     const container = document.createElement("div");
+    document.body.append(container);
     const root = createRoot(container);
     const onCancel = vi.fn();
     const run = { id: "run-1", status: "running", startedAt: "2026-07-18T00:00:00.000Z" };
@@ -68,6 +69,10 @@ describe("run details", () => {
     act(() => root.render(<RunDialog {...props} run={run} onCancel={onCancel} />));
     click("Cancel run");
     expect(onCancel).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(container.querySelector("textarea"));
+    click("Keep running");
+    expect(document.activeElement?.textContent).toBe("Cancel run");
+    click("Cancel run");
     click("Confirm cancellation");
     expect(onCancel).toHaveBeenCalledWith(undefined);
 
@@ -88,5 +93,6 @@ describe("run details", () => {
     expect(container.textContent).toContain("by operator-1");
     expect(container.textContent).not.toContain("failed");
     act(() => root.unmount());
+    container.remove();
   });
 });

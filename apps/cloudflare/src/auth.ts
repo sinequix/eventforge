@@ -566,7 +566,7 @@ async function reserveSignInAttempt(
  * sign-in time. An older session, or a copied one, cannot add a credential that
  * outlives it.
  */
-const RECENT_SIGN_IN_MS = 10 * 60_000;
+export const RECENT_SIGN_IN_MS = 10 * 60_000;
 
 /**
  * Whether this very session was opened by an emailed link. Only `verifySignIn`
@@ -749,7 +749,8 @@ export async function signInWithPassword(
 
   const sessionId = crypto.randomUUID();
   const requestToken = randomToken();
-  await sessionAuthorityFor<SessionAuthorityStub>(env, identityRow.id).create({
+  const authority = sessionAuthorityFor<SessionAuthorityStub>(env, identityRow.id);
+  await authority.create({
     id: sessionId,
     requestToken,
     membershipVersion: memberships[0]!.version,
@@ -758,6 +759,17 @@ export async function signInWithPassword(
     userAgentLabel: labels.userAgentLabel,
     ipLabel: labels.ipLabel,
   });
+  // The password can be changed between the check above and this session. The change
+  // closes the sessions it finds, and this one may have come too late to be found.
+  const current = await env.CONTROL_DB.prepare(
+    "select hash from identity_passwords where identity_id = ?",
+  )
+    .bind(identityRow.id)
+    .first<{ hash: string }>();
+  if (current?.hash !== record.hash) {
+    await authority.revoke(sessionId);
+    return { ok: false, reason: "invalid_credentials" };
+  }
 
   return {
     ok: true,

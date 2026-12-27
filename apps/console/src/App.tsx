@@ -113,7 +113,8 @@ export default function App() {
         return;
       }
       setRetryNote("The run was cancelled.");
-      setOpenedRun(run);
+      // The dialog may have been closed meanwhile, with another one open now.
+      setOpenedRun((open) => (open?.id === run.id ? run : open));
       await refresh();
     });
   };

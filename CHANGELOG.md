@@ -3,13 +3,10 @@
 Item codes (CORE2, SITE3…) refer to `workfiles/KILLER_FEATURES_BACKLOG.md` and, for the second round,
 `workfiles/KILLER_FEATURES_BACKLOG_2.md`.
 
-## Unreleased: built, pending the final test pass
+## Unreleased: tested together, not deployed
 
-These changes are on `integration/killer-features`. They are not on `master` and not deployed.
-
-- Tested on their own lane, never combined: CORE2, CORE5, CON5, the account panel, SITE2, the
-  desktop asset paths, PLUG2 to PLUG5, OPS2 and OPS3.
-- Written and never run, not even type-checked: everything else in this section.
+These changes are on `integration/killer-features`. All automated suites pass on the combined branch.
+What still needs a person, a real account, a browser or a cluster is under "Still to test".
 
 ### Changes that need action when upgrading
 
@@ -195,19 +192,35 @@ These changes are on `integration/killer-features`. They are not on `master` and
 - OPS17: clicking a notification sends the proposal to the console.
 - OPS18: `pnpm relay:cleanup` removes the webhook that local development created, after asking.
 
-### To test at the end
+### Fixed during the combined test and review
 
-- [ ] All suites, typecheck, lint and builds on the combined branch; Codex plugin bundles
-      regenerated with `pnpm plugin:check`.
-- [ ] Both `helm template` commands added to CI (Helm was not available locally).
-- [ ] New commands: `pnpm docs:env`, `pnpm doctor:test`, `pnpm run doctor`, `pnpm smoke`,
-      `python3 -m unittest discover -s scripts -p 'test_*.py'` and
-      `node --test plugins/eventforge/hooks/session-start.test.mjs`.
-- [ ] First on the desktop: `window.eventforgeDesktop` exists; then connection settings with a wrong
-      token, a stopped server and a remote HTTP address.
-- [ ] Built-in workflows: tighten a policy, restart, and confirm that the edit and its version stay
-      and that a proposal it blocked is still blocked. Repeat after changing the allowed repositories.
-- [ ] Two control planes on one port, and two MCP clients starting together.
+- A password sign-in that overlaps a password change no longer keeps a session opened with the old
+  password.
+- Hermes marks approval text as cut when blank or invisible characters hide the rest of it.
+- A brief D1 or R2 failure no longer quarantines a delivery, a spare queue message no longer ends
+  another consumer's last attempt, and an uncertain write keeps its payload. The queue remains off.
+- The retention cleanup keeps a sign-in link while it can still prove a password replacement.
+- Waiting agent runs no longer start while the control plane shuts down.
+- Dialogs: Tab stays inside a decided draft, focus returns after "Keep running", and a slow
+  cancellation does not reopen a closed run.
+
+### Tested on the combined branch
+
+- [x] All suites, typecheck, lint, format and builds; Codex plugin bundles regenerated.
+- [x] `docs:env`, `doctor:test`, `relay:test`, `smoke`, the Python suites and the Codex hook test.
+- [x] The state Worker, the control plane and the Hermes plugin running together, on local servers:
+      a tightened policy, its version, an enabled workflow and an approved connector survive a
+      restart; a blocked proposal stays blocked and can be rejected; a wrong version or digest is
+      refused with 409.
+- [x] A second control plane on the same port refuses to start.
+- [x] The built site on a local Worker: 17 addresses with the expected status, redirect, cache and
+      indexing headers, and an empty `/console` document.
+- [x] The desktop bridge exists in a sandboxed Electron window.
+
+### Still to test
+
+- [ ] Desktop connection settings with a wrong token, a stopped server and a remote HTTP address.
+- [ ] Two MCP clients starting together.
 - [ ] State-service outage longer than a minute: nothing is lost once it returns.
 - [ ] Hosted password replacement: allowed after an emailed link, refused for a password session and
       after 10 minutes, and the other sessions closed. Owner review first.
@@ -216,16 +229,12 @@ These changes are on `integration/killer-features`. They are not on `master` and
 - [ ] Console: decide while another operation runs, 60 or more events, retry with the quota used up,
       cancel a run, enable the Sentry and Linear workflows in the browser and in the desktop app, and
       sign out another session and then the current one.
-- [ ] Forge: the digest from the control plane reaches the MCP and Hermes approvals, and a changed
-      source is refused with 409.
 - [ ] Codex: a proposal whose text asks to be approved still waits for the person's answer.
 - [ ] Campaign links record only `utm_*` values, never `token`, and nothing on `/console`.
-- [ ] Site: no hydration warnings, `/console` starts empty, nothing sent by the simulation.
+- [ ] Site in a browser: no hydration warnings, nothing sent by the simulation.
 - [ ] `docker compose run --rm --build migrate` on a new and an existing volume; Helm migration Job,
-      including a failure; `pnpm relay:test`, and `relay:cleanup` only on a scratch repository.
-- [ ] First on the site, with real Cloudflare assets: `/console` and its deep links, `/features`,
-      `/waitlist` and `/ai-info` answer 200 without redirect loops, unknown paths answer 404, and
-      the email sign-in link still works.
+      including a failure; `relay:cleanup` only on a scratch repository.
+- [ ] The same site addresses after deploying, and the email sign-in link.
 - [ ] Site at 375 px, copied install command, signature simulation without network requests.
 - [ ] No server left running after the smoke tests or after closing the MCP client.
 - [ ] Upgrade with existing stored data: old memory, events, runs and proposals load.

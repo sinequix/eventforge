@@ -3,6 +3,7 @@
 //
 // Waitlist `ip_hash` is left alone: no retention period is defined for it.
 
+import { RECENT_SIGN_IN_MS } from "./auth.js";
 import { sessionAuthorityFor } from "./session-authority.js";
 
 export type RetentionMode = "report" | "delete";
@@ -25,8 +26,12 @@ export function retentionMode(env: Env): RetentionMode | undefined {
 
 type Result = { count: number } & Record<string, unknown>;
 
-/** A sign-in link is kept until it expires (15 minutes), used or not. */
-async function signInLinks(env: Env, mode: RetentionMode, cutoff: string): Promise<Result> {
+/**
+ * A sign-in link is kept past its expiry (15 minutes) for as long as a session it
+ * opened may use it as proof to replace a forgotten password.
+ */
+async function signInLinks(env: Env, mode: RetentionMode, now: string): Promise<Result> {
+  const cutoff = new Date(Date.parse(now) - RECENT_SIGN_IN_MS).toISOString();
   if (mode === "report") {
     const row = await env.CONTROL_DB.prepare(
       "select count(*) as count from email_challenges where expires_at <= ?",

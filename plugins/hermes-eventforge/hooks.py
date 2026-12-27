@@ -259,8 +259,9 @@ def _decision_directive(
                 f"Read them with /eventforge show {item_id} files."
             )
     if not is_action and approved is True:
-        remember_source(session_id, item_id, (server_digest(item) or "") if item else None)
-        if not item:
+        readable = item is not None and files_of(item) is not None
+        remember_source(session_id, item_id, (server_digest(item) or "") if readable else None)
+        if not readable:
             detail += " The draft could not be read, so EventForge will refuse this approval."
     if item:
         described = describe_action(item) if is_action else describe_forge(item)

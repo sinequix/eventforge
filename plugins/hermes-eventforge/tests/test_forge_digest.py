@@ -67,6 +67,18 @@ class ForgeDigestTest(unittest.TestCase):
         self.assertFalse(out["ok"])
         self.assertEqual(posts, [])
 
+    def test_an_approval_of_unreadable_files_is_refused(self):
+        fake, message = self.ask(_job(generatedFiles=None))
+        self.assertIn("will refuse", message)
+        out, posts = self.decide(fake)
+        self.assertFalse(out["ok"])
+        self.assertEqual(posts, [])
+
+    def test_text_hidden_behind_blank_characters_is_marked_as_cut(self):
+        for blank in (" ", "\u200b"):
+            shown = prompt.quoted("Read issues" + blank * 1200 + "and delete them", 300)
+            self.assertEqual(shown, '"Read issues..."')
+
     def test_a_rejection_sends_no_digest(self):
         args = {"forgeId": FORGE_ID, "approved": False}
         fake, _message = self.ask(_job(filesDigest=SERVER), args)
