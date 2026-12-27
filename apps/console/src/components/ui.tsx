@@ -25,6 +25,31 @@ export function Panel({
   );
 }
 
+/** Shown under a list that previews only its first entries. */
+export function ViewAll({
+  total,
+  preview,
+  all,
+  onToggle,
+}: {
+  total: number;
+  preview: number;
+  all: boolean;
+  onToggle: () => void;
+}) {
+  if (total <= preview) return null;
+  return (
+    <button
+      type="button"
+      className="quiet-button mt-3 text-xs"
+      aria-expanded={all}
+      onClick={onToggle}
+    >
+      {all ? "Show fewer" : `View all ${total}`}
+    </button>
+  );
+}
+
 export function Empty({ text }: { text: string }) {
   return <div className="empty-state rounded-lg px-4 py-7 text-center text-sm">{text}</div>;
 }
