@@ -14,6 +14,7 @@ it("searches what was typed and marks records whose origin is not verified", asy
     { id: "m1", text: "Flaky build", tags: ["ci"], createdAt: "2026-07-18T00:00:00.000Z" },
   ]);
   const container = document.createElement("div");
+  document.body.append(container);
   const root = createRoot(container);
   act(() => root.render(<MemoryPanel />));
   expect(mockApi.memory).not.toHaveBeenCalled();
@@ -30,4 +31,5 @@ it("searches what was typed and marks records whose origin is not verified", asy
   expect(container.textContent).toContain("Flaky build");
   expect(container.textContent).toContain("Unverified origin");
   act(() => root.unmount());
+  container.remove();
 });

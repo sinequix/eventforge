@@ -49,7 +49,9 @@ export function MemoryPanel() {
           {busy ? "Searching…" : "Search"}
         </button>
       </form>
-      <p className="muted-text mt-2 text-xs">Matches whole words and returns at most 8 memories.</p>
+      <p className="muted-text mt-2 text-xs">
+        Finds memories containing any of the words, at most 8.
+      </p>
       <div className="mt-3 space-y-2.5" aria-live="polite">
         {error && (
           <div role="alert" className="resource-error rounded-lg px-4 py-3 text-sm">
