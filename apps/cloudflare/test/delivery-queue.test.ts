@@ -192,6 +192,23 @@ describe("delivery attempts", () => {
   });
 });
 
+describe("an early copy of a message", () => {
+  it.each([
+    ["before the retry is due", MINUTE, 0],
+    ["once it is due", -MINUTE, 1],
+  ])("%s", async (_name, due, processed) => {
+    const { db, delivery, consume, attempts } = setup();
+    delivery("d1", "retrying");
+    db.sqlite.prepare("update deliveries set next_retry_at = ?").run(at(due));
+
+    const queued = await consume();
+
+    expect(queued.ack).toHaveBeenCalledOnce();
+    expect(queued.retry).not.toHaveBeenCalled();
+    expect(attempts()).toHaveLength(processed);
+  });
+});
+
 describe("outbox publishing", () => {
   it("sets an unreadable row aside and publishes the ones behind it", async () => {
     const { delivery, outbox, cron, sent, rows } = setup();

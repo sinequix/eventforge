@@ -723,17 +723,29 @@ export default {
           continue;
         }
         const delivery = await env.EVENTS_DB.prepare(
-          "select attempts_count, first_attempt_at, status, payload_ref, payload_checksum from deliveries where id = ? and workspace_id = ? and installation_id = ?",
+          "select attempts_count, first_attempt_at, next_retry_at, status, payload_ref, payload_checksum from deliveries where id = ? and workspace_id = ? and installation_id = ?",
         )
           .bind(body.deliveryId, body.workspaceId, body.installationId)
           .first<{
             attempts_count: number;
             first_attempt_at: string | null;
+            next_retry_at: string | null;
             status: string;
             payload_ref: string;
             payload_checksum: string;
           }>();
         if (!delivery || ["completed", "quarantined", "rejected"].includes(delivery.status)) {
+          message.ack();
+          continue;
+        }
+        // An extra copy of a message does not shorten the wait. Nothing is lost by
+        // dropping it: the retry has its own message, and reconciliation sends the
+        // delivery again once it is due.
+        if (
+          delivery.status === "retrying" &&
+          delivery.next_retry_at &&
+          Date.parse(delivery.next_retry_at) > now.getTime()
+        ) {
           message.ack();
           continue;
         }
@@ -755,7 +767,7 @@ export default {
         const timestamp = now.toISOString();
         const lease = new Date(now.getTime() + DELIVERY_LEASE_MS).toISOString();
         const claim = await env.EVENTS_DB.prepare(
-          "update deliveries set status = 'processing', attempts_count = attempts_count + 1, first_attempt_at = coalesce(first_attempt_at, ?), lease_expires_at = ?, updated_at = ? where id = ? and workspace_id = ? and installation_id = ? and attempts_count = ? and (status in ('accepted','queued','retrying') or (status = 'processing' and lease_expires_at <= ?))",
+          "update deliveries set status = 'processing', attempts_count = attempts_count + 1, first_attempt_at = coalesce(first_attempt_at, ?), lease_expires_at = ?, updated_at = ? where id = ? and workspace_id = ? and installation_id = ? and attempts_count = ? and (status in ('accepted','queued') or (status = 'retrying' and (next_retry_at is null or next_retry_at <= ?)) or (status = 'processing' and lease_expires_at <= ?))",
         )
           .bind(
             timestamp,
@@ -765,6 +777,7 @@ export default {
             body.workspaceId,
             body.installationId,
             delivery.attempts_count,
+            timestamp,
             timestamp,
           )
           .run();
