@@ -61,9 +61,11 @@ export default function App() {
   const [forgePrompt, setForgePrompt] = useState(
     "Connect Linear to GitHub and prepare a pull request when a high-priority issue is ready.",
   );
-  const [selectedAction, setSelectedAction] = useState<ActionItem>();
+  // What was opened, as the reviewer first saw it. Dialogs render the current copy.
+  const [openedAction, setOpenedAction] = useState<ActionItem>();
   const [decisionFailure, setDecisionFailure] = useState<DecisionFailure>();
-  const [selectedForge, setSelectedForge] = useState<ForgeItem>();
+  const [openedForge, setOpenedForge] = useState<ForgeItem>();
+  const [forgeFailure, setForgeFailure] = useState<string>();
   const [selectedForgeFile, setSelectedForgeFile] = useState<string>();
   const [blockedDraft, setBlockedDraft] = useState<ForgeItem>();
   const [inspected, setInspected] = useState<EventItem>();
@@ -77,6 +79,11 @@ export default function App() {
     () => state.actions.filter((action) => action.status === "pending"),
     [state.actions],
   );
+  const currentAction =
+    openedAction && state.actions.find((action) => action.id === openedAction.id);
+  const currentForge = openedForge && forges.find((job) => job.id === openedForge.id);
+  const currentEvent =
+    inspected && (state.events.find((event) => event.id === inspected.id) ?? inspected);
   const perform = (key: string, operation: () => Promise<void>) =>
     runOperation(key, async () => {
       setError(undefined);
@@ -94,19 +101,19 @@ export default function App() {
       setNotice(demoNotice(provider, result));
     });
   const decideAction = (approved: boolean, reason?: string) => {
-    if (!selectedAction) return;
-    void perform(`action:${selectedAction.id}`, async () => {
+    if (!openedAction) return;
+    void perform(`action:${openedAction.id}`, async () => {
       setDecisionFailure(undefined);
       try {
         // The version the reviewer saw, so a proposal that moved on is refused.
-        const details = { version: selectedAction.version, reason };
-        await api.decideAction(selectedAction.id, approved, details);
+        const details = { version: openedAction.version, reason };
+        await api.decideAction(openedAction.id, approved, details);
       } catch (caught) {
         setDecisionFailure(explainDecisionError(caught));
         await refresh();
         return;
       }
-      setSelectedAction(undefined);
+      setOpenedAction(undefined);
       await refresh();
       setNotice(
         approved
@@ -127,13 +134,22 @@ export default function App() {
       );
     });
   const reviewForge = (forge: ForgeItem) => {
-    setSelectedForge(forge);
+    setForgeFailure(undefined);
+    setOpenedForge(forge);
     setSelectedForgeFile(forge.generatedFiles[0]?.path);
   };
   const decideForge = (id: string, approved: boolean) =>
     void perform(`forge:${id}`, async () => {
-      await api.decideForge(id, approved);
-      setSelectedForge(undefined);
+      setForgeFailure(undefined);
+      try {
+        await api.decideForge(id, approved);
+      } catch (caught) {
+        // Shown in the dialog: the page banner is behind its backdrop.
+        setForgeFailure(caught instanceof Error ? caught.message : "Operation failed.");
+        await refresh();
+        return;
+      }
+      setOpenedForge(undefined);
       await refresh();
       setNotice(
         approved
@@ -330,7 +346,7 @@ export default function App() {
                     className="approval-row group flex w-full items-center gap-3 rounded-xl p-4 text-left"
                     onClick={() => {
                       setDecisionFailure(undefined);
-                      setSelectedAction(action);
+                      setOpenedAction(action);
                     }}
                   >
                     <CircleAlert size={19} className="shrink-0" />
@@ -454,32 +470,37 @@ export default function App() {
           <RuntimePanel health={resources.health} relay={resources.relay} />
         </section>
       </section>
-      {selectedAction && (
+      {openedAction && (
         <ApprovalDialog
-          action={selectedAction}
-          busy={isBusy(`action:${selectedAction.id}`)}
+          action={currentAction ?? openedAction}
+          seenVersion={openedAction.version}
+          missing={!currentAction}
+          busy={isBusy(`action:${openedAction.id}`)}
           failure={decisionFailure}
-          onClose={() => setSelectedAction(undefined)}
+          onClose={() => setOpenedAction(undefined)}
           onDecide={decideAction}
         />
       )}
-      {inspected && (
+      {currentEvent && (
         <EventInspector
-          event={inspected}
+          event={currentEvent}
           runs={state.runs}
           actions={state.actions}
           audit={state.audit}
           onClose={() => setInspected(undefined)}
         />
       )}
-      {selectedForge && (
+      {openedForge && (
         <ForgeReviewDialog
-          forge={selectedForge}
-          busy={isBusy(`forge:${selectedForge.id}`)}
+          forge={currentForge ?? openedForge}
+          seenStatus={openedForge.status}
+          missing={!currentForge}
+          failure={forgeFailure}
+          busy={isBusy(`forge:${openedForge.id}`)}
           selectedFilePath={selectedForgeFile}
           onSelectFile={setSelectedForgeFile}
-          onClose={() => setSelectedForge(undefined)}
-          onDecide={(approved) => decideForge(selectedForge.id, approved)}
+          onClose={() => setOpenedForge(undefined)}
+          onDecide={(approved) => decideForge(openedForge.id, approved)}
         />
       )}
     </main>

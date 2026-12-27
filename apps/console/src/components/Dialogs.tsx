@@ -1,5 +1,5 @@
 import { Check, FileCode2, X } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { ActionItem, DecisionFailure, ForgeItem } from "../api";
 import { useDialog } from "../use-dialog";
 import { formatDate } from "./format";
@@ -14,19 +14,59 @@ function expiry(value: string | undefined): string {
   return value ? formatDate(value) : "No expiry set";
 }
 
+/**
+ * When the decision buttons go away, focus moves to the close button rather than
+ * being lost with them.
+ */
+function useKeptFocus(settled: boolean, dialogRef: RefObject<HTMLElement | null>) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const active = document.activeElement;
+    if (settled && (!dialogRef.current?.contains(active) || active?.matches(":disabled")))
+      closeRef.current?.focus();
+  }, [settled, dialogRef]);
+  return closeRef;
+}
+
 type ApprovalProps = Omit<DecisionProps, "onDecide"> & {
   action: ActionItem;
+  /** The version the reviewer opened, which is the one a decision is sent for. */
+  seenVersion?: number;
+  /** The control plane no longer lists this proposal. */
+  missing?: boolean;
   failure?: DecisionFailure;
   onDecide: (approved: boolean, reason?: string) => void;
 };
 
-export function ApprovalDialog({ action, busy, failure, onClose, onDecide }: ApprovalProps) {
+export function ApprovalDialog({
+  action,
+  seenVersion = action.version,
+  missing,
+  busy,
+  failure,
+  onClose,
+  onDecide,
+}: ApprovalProps) {
   const [reason, setReason] = useState("");
   const decide = (approved: boolean) => onDecide(approved, reason.trim() || undefined);
   const close = useCallback(() => {
     if (!busy) onClose();
   }, [busy, onClose]);
   const dialogRef = useDialog(close);
+  // While our own decision is being recorded, a new status is just its result.
+  const settled = !busy && (missing || action.status !== "pending");
+  const changed = !settled && !busy && action.version !== seenVersion;
+  const blocks = changed ? "all" : failure?.blocks;
+  const note = missing
+    ? "The control plane no longer lists this proposal, so it cannot be decided."
+    : settled
+      ? action.status === "expired"
+        ? "This proposal expired, so it can no longer be decided."
+        : `This proposal is already ${action.status}. No decision is needed here.`
+      : changed
+        ? "This proposal changed since you opened it. Close this dialog and open it again to review the current version."
+        : undefined;
+  const closeRef = useKeptFocus(settled, dialogRef);
   return (
     <div className="dialog-backdrop fixed inset-0 z-20 grid place-items-center p-5">
       <section
@@ -41,17 +81,19 @@ export function ApprovalDialog({ action, busy, failure, onClose, onDecide }: App
         <div className="flex items-start justify-between gap-5">
           <div>
             <p className="warning-label mb-2 text-xs font-medium uppercase tracking-[.18em]">
-              Approval required
+              {settled ? "Proposal" : "Approval required"}
             </p>
             <h2 id="approval-title" className="text-xl font-semibold">
               {action.title}
             </h2>
             <p id="approval-description" className="muted-text mt-2 text-sm">
-              This action has not been executed. Review its proposed capabilities and diff before
-              deciding.
+              {settled
+                ? "The proposed capabilities and diff are shown for reference."
+                : "This action has not been executed. Review its proposed capabilities and diff before deciding."}
             </p>
           </div>
           <button
+            ref={closeRef}
             type="button"
             aria-label="Close"
             className="icon-button"
@@ -102,7 +144,7 @@ export function ApprovalDialog({ action, busy, failure, onClose, onDecide }: App
             value={reason}
             onChange={(event) => setReason(event.target.value)}
             maxLength={500}
-            disabled={busy || failure?.blocks === "all"}
+            disabled={busy || settled || blocks === "all"}
             className="forge-input mt-2 min-h-16 w-full resize-y rounded-lg p-3 text-sm normal-case tracking-normal"
           />
         </label>
@@ -118,24 +160,31 @@ export function ApprovalDialog({ action, busy, failure, onClose, onDecide }: App
             )}
           </div>
         )}
-        <div className="mt-6 flex justify-end gap-3">
-          <button
-            type="button"
-            className="quiet-button"
-            disabled={busy || failure?.blocks === "all"}
-            onClick={() => decide(false)}
-          >
-            <X size={15} /> Reject
-          </button>
-          <button
-            type="button"
-            className="action-button"
-            disabled={busy || failure?.blocks !== undefined}
-            onClick={() => decide(true)}
-          >
-            <Check size={15} /> {busy ? "Recording…" : "Approve action"}
-          </button>
-        </div>
+        {note && !failure && (
+          <p role="status" className="notice mt-4 rounded-lg px-4 py-3 text-sm">
+            {note}
+          </p>
+        )}
+        {!settled && (
+          <div className="mt-6 flex justify-end gap-3">
+            <button
+              type="button"
+              className="quiet-button"
+              disabled={busy || blocks === "all"}
+              onClick={() => decide(false)}
+            >
+              <X size={15} /> Reject
+            </button>
+            <button
+              type="button"
+              className="action-button"
+              disabled={busy || blocks !== undefined}
+              onClick={() => decide(true)}
+            >
+              <Check size={15} /> {busy ? "Recording…" : "Approve action"}
+            </button>
+          </div>
+        )}
       </section>
     </div>
   );
@@ -143,12 +192,20 @@ export function ApprovalDialog({ action, busy, failure, onClose, onDecide }: App
 
 type ForgeReviewProps = DecisionProps & {
   forge: ForgeItem;
+  /** The status the reviewer opened. */
+  seenStatus?: string;
+  /** The control plane no longer lists this draft. */
+  missing?: boolean;
+  failure?: string;
   selectedFilePath?: string;
   onSelectFile: (path: string) => void;
 };
 
 export function ForgeReviewDialog({
   forge,
+  seenStatus = forge.status,
+  missing,
+  failure,
   busy,
   selectedFilePath,
   onSelectFile,
@@ -159,6 +216,8 @@ export function ForgeReviewDialog({
     if (!busy) onClose();
   }, [busy, onClose]);
   const dialogRef = useDialog(close);
+  const decidable = !missing && (busy || forge.status === "validated");
+  const closeRef = useKeptFocus(!decidable, dialogRef);
   const selectedFile =
     forge.generatedFiles.find((file) => file.path === selectedFilePath) ?? forge.generatedFiles[0];
   const selectAdjacent = (currentIndex: number, offset: number) => {
@@ -199,6 +258,7 @@ export function ForgeReviewDialog({
             </p>
           </div>
           <button
+            ref={closeRef}
             type="button"
             aria-label="Close forge review"
             className="icon-button"
@@ -276,7 +336,12 @@ export function ForgeReviewDialog({
             {selectedFile?.content ?? "No generated files were returned."}
           </pre>
         </div>
-        {forge.status === "validated" ? (
+        {failure && (
+          <div role="alert" className="error-notice mt-4 rounded-lg px-4 py-3 text-sm">
+            {failure}
+          </div>
+        )}
+        {decidable ? (
           <div className="mt-6 flex flex-wrap justify-end gap-3">
             <button
               type="button"
@@ -296,7 +361,13 @@ export function ForgeReviewDialog({
             </button>
           </div>
         ) : (
-          <p className="muted-text mt-6 text-right text-sm">This artifact is {forge.status}.</p>
+          <p role="status" className="muted-text mt-6 text-right text-sm">
+            {missing
+              ? "The control plane no longer lists this draft, so it cannot be decided."
+              : forge.status === seenStatus
+                ? `This artifact is ${forge.status}.`
+                : `This artifact is ${forge.status}. It was decided somewhere else.`}
+          </p>
         )}
       </section>
     </div>
