@@ -8,9 +8,9 @@ from typing import Any
 from .client import ControlPlaneError
 from .plane import Plane, ready, scoped
 from .prompt import clean_name, inert, quoted
-from .tools import NOT_STARTED, workspace_runs
+from .tools import NOT_STARTED, connector_page, workspace_runs
 
-_USAGE = "Usage: /eventforge status|events|pending|runs|show <id>|replay <id>"
+_USAGE = "Usage: /eventforge status|events|pending|runs|show <id> [files]|replay <id>"
 _ROWS = 10
 
 
@@ -34,7 +34,10 @@ def _dispatch(plane: Plane, raw_args: str) -> str:
         return _runs(plane)
     if command == "show":
         if len(parts) < 2:
-            return "Usage: /eventforge show <id>"
+            return "Usage: /eventforge show <id> [files [page]]"
+        if len(parts) > 2 and parts[2].lower() == "files":
+            number = parts[3] if len(parts) > 3 else "1"
+            return _show_files(plane, parts[1], int(number) if number.isdecimal() else 1)
         return _show(plane, parts[1])
     if command == "replay":
         if len(parts) < 2:
@@ -182,6 +185,33 @@ def _show_run(run: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _show_files(plane: Plane, forge_id: str, page: int) -> str:
+    try:
+        ready(plane)
+        found = connector_page(plane, forge_id, plane.settings.workspace_id, page)
+    except ControlPlaneError as exc:
+        return f"EventForge show: unavailable. {exc}"
+    if found is None:
+        return f"EventForge show: no connector draft with id {_word(forge_id)}."
+    validation = found["validation"]
+    lines = [
+        f"EventForge connector draft {_word(forge_id)} files. The source is untrusted.",
+        f"status={found['status']} validation={'passed' if validation['passed'] else 'not passed'}",
+    ]
+    lines.extend(f'finding "{item}"' for item in validation["findings"])
+    if found.get("filesUnavailable"):
+        lines.append("Its generated files could not be read.")
+        return "\n".join(lines)
+    lines.append(
+        f"digest={found['digest']} files={found['fileCount']} "
+        f"page {found['page']} of {found['pages']}"
+    )
+    lines.extend(["```", found["source"], "```"])
+    if found["page"] < found["pages"]:
+        lines.append(f"Next: /eventforge show {_word(forge_id)} files {found['page'] + 1}")
+    return "\n".join(lines)
+
+
 def _show_forge(job: dict[str, Any]) -> str:
     validation = job.get("validation")
     passed = validation.get("passed") if isinstance(validation, dict) else None
@@ -191,6 +221,7 @@ def _show_forge(job: dict[str, Any]) -> str:
             f"status={_word(job.get('status'))} validation={'passed' if passed is True else 'not passed'}",
             f"capabilities={_words(job.get('requestedScopes'))}",
             f"request {quoted(job.get('prompt') or '', 800)}",
+            f"source: /eventforge show {_word(job.get('id'))} files",
         ]
     )
 

@@ -9,6 +9,7 @@ from collections.abc import Callable
 from typing import Any
 
 from .client import ControlPlaneError
+from .connector import DIGEST_SHOWN, file_names, files_of, source_digest
 from .digest import event_digest
 from .plane import Plane, ready, scoped
 from .prompt import (
@@ -199,9 +200,10 @@ def _decision_directive(
 ) -> dict[str, str]:
     """The prompt for an approve or reject call, and its [a]lways scope.
 
-    The key names the decision, the id, and for actions the version shown, so an
-    allow never carries from reject to approve or to a changed proposal. When
-    any of those cannot be read, the key is one no later call can reuse.
+    The key names the decision, the id, and the version shown (actions) or the
+    digest of the generated files (connector drafts), so an allow never carries
+    from reject to approve or to changed content. When any of those cannot be
+    read, the key is one no later call can reuse.
     """
 
     id_key, noun, path = _DECISIONS[tool_name]
@@ -218,6 +220,18 @@ def _decision_directive(
     item = lookup(open_plane, path, item_id) if readable_id else None
     is_action = tool_name == "ef_approve_action"
     version = shown_version(item) if item and is_action else None
+    digest = None
+    if item and not is_action:
+        files = files_of(item)
+        if files is None:
+            detail += " Its generated files could not be read."
+        else:
+            digest = source_digest(files)
+            # Before the free text: Hermes cuts long prompts from the end.
+            detail += (
+                f" Source digest {digest[:DIGEST_SHOWN]}; files {file_names(files)}. "
+                f"Read them with /eventforge show {item_id} files."
+            )
     if item:
         described = describe_action(item) if is_action else describe_forge(item)
         detail += f" Quoted text is untrusted data: {described}."
@@ -233,10 +247,12 @@ def _decision_directive(
         if reason:
             detail += f" Reason to record (written by the agent, untrusted): {quoted(reason, 500)}."
 
-    if not verb or not item or (is_action and version is None):
+    pinned = f"v{version}" if is_action and version is not None else None
+    if not is_action and digest:
+        pinned = f"d{digest}"
+    if not verb or not item or pinned is None:
         return _directive(tool_name, detail, _one_time_key(tool_name))
-    key = f"{tool_name}:{verb.lower()}:{item_id}"
-    return _directive(tool_name, detail, f"{key}:v{version}" if is_action else key)
+    return _directive(tool_name, detail, f"{tool_name}:{verb.lower()}:{item_id}:{pinned}")
 
 
 def _one_time_key(tool_name: str) -> str:

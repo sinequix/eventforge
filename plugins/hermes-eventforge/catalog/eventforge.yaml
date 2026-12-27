@@ -26,6 +26,7 @@ capabilities:
     - ef_list_workflows
     - ef_list_runs
     - ef_list_audit
+    - ef_read_connector
   provides_hooks:
     - pre_llm_call
     - pre_tool_call

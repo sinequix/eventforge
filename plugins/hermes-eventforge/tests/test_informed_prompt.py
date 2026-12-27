@@ -30,6 +30,7 @@ FORGE = {
     "status": "validated",
     "requestedScopes": ["http.read"],
     "validation": {"passed": True, "findings": []},
+    "generatedFiles": [{"path": "src/connector.ts", "content": "export const a = 1;\n"}],
 }
 
 
