@@ -2449,6 +2449,10 @@ body {
   text-transform: uppercase;
   white-space: nowrap;
 }
+a.ef-feature-status {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .ef-feature h3 {
   margin: 26px 0 0;
   color: var(--paper);
