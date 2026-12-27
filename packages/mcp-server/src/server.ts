@@ -211,15 +211,27 @@ export function createEventForgeServer(api: EventForgeApi): McpServer {
     "approve_forge",
     {
       description:
-        "Approve or reject a validated connector draft. The control plane derives reviewer identity, and approval never expands its reviewed capabilities.",
+        "Approve or reject a validated connector draft. Approving requires the filesDigest that forge_mcp returned with the reviewed source. The control plane derives reviewer identity, and approval never expands its reviewed capabilities.",
       inputSchema: {
         forgeId: z.string().uuid(),
         approved: z.boolean(),
+        filesDigest: z.string().min(1).max(128).optional(),
       },
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
     },
-    async ({ forgeId, ...decision }) =>
-      json(await api.post(`/forge/${forgeId}/decision`, decision)),
+    async ({ forgeId, ...decision }) => {
+      if (decision.approved && decision.filesDigest === undefined)
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text" as const,
+              text: "Approving needs the filesDigest that forge_mcp returned with the source you reviewed. If it returned none, the control plane is older than this server: update it.",
+            },
+          ],
+        };
+      return json(await api.post(`/forge/${forgeId}/decision`, decision));
+    },
   );
 
   server.registerTool(

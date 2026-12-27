@@ -23,7 +23,10 @@ These changes are on `integration/killer-features`. They are not on `master` and
 - Desktop builds read `.env.desktop`, no longer `.env.production`.
 - Stored edits to built-in workflows now win over configuration, which can only narrow them. With
   durable state, add a new repository through the policy route: changing `EVENTFORGE_ALLOWED_REPOS`
-  alone can leave a workflow with no repositories (CORE17).
+  alone can leave a workflow with no repositories (CORE17). The console then shows
+  "Repositories: None", and that workflow proposes nothing.
+- The MCP tool `approve_forge` needs the `filesDigest` of the reviewed source to approve, so it cannot
+  approve on a control plane from before this version.
 - `PATCH /workflows/:id/policy` needs every field (CORE22), and the MCP tool `approve_action` needs
   the proposal's `version` to approve (CORE26).
 - `/health` gives state details only to direct local callers or authenticated ones (CORE21), and the
@@ -51,6 +54,10 @@ These changes are on `integration/killer-features`. They are not on `master` and
 - CORE27: a notice before a proposal expires and one when it has. New setting:
   `EVENTFORGE_EXPIRY_WARNING_MINUTES` (default 60, 0 turns the first notice off).
 - CORE28: preview of a policy change against recent events, in local mode.
+- Approving a drafted connector covers exactly the files that were read. If they changed, the decision
+  is refused with 409. This applies to the control plane, MCP and Hermes.
+- With `EVENTFORGE_ALLOWED_REPOS` set, a policy change to a built-in workflow cannot add a repository
+  outside it.
 - CORE2: stored memory reaches the agent as untrusted data, and a run started by a verified event
   only receives verified memory. Records without an origin count as unverified.
 - CORE5: every automatic run counts against the hourly quota, and runs over the concurrency limit
@@ -102,6 +109,9 @@ These changes are on `integration/killer-features`. They are not on `master` and
 - CON20, CON21: run details with findings and risk, and retry of a failed run.
 - CON22, CON23: decision history, and a queue ordered by urgency with its count in the tab title.
 - CON24: a warning for hidden characters in what is about to be approved.
+- CON25: workflows can be turned on and off, and a run can be cancelled.
+- CON26: one session can be signed out, and the account panel has a path for a forgotten password.
+- A click on a desktop notification opens its proposal, without deciding anything.
 - CON4: the approval queue empties when everything is decided, and errors, empty lists and demo
   results are described as they are.
 - CON6: an event inspector with the redacted payload and its runs, actions and audit entries.
@@ -160,6 +170,8 @@ These changes are on `integration/killer-features`. They are not on `master` and
 - PLUG15, PLUG17: `ef_get_event` traces one event, and `/eventforge match` lists fitting workflows.
 - PLUG16: a notice when a run started from the session finishes or waits for approval.
 - PLUG18: `/eventforge doctor`.
+- PLUG19 (Codex plugin): the skill shows each proposal, asks the person and passes the version shown.
+- A connector cannot be approved from Hermes when its draft could not be read. Rejecting still works.
 
 ### Desktop and deployment
 
@@ -201,7 +213,13 @@ These changes are on `integration/killer-features`. They are not on `master` and
       after 10 minutes, and the other sessions closed. Owner review first.
 - [ ] Hermes: the version travels from the prompt to the decision, always-allow asks again for another
       target, and hostile text in every chat platform in use.
-- [ ] Console: decide while another operation runs, 60 or more events, retry with the quota used up.
+- [ ] Console: decide while another operation runs, 60 or more events, retry with the quota used up,
+      cancel a run, enable the Sentry and Linear workflows in the browser and in the desktop app, and
+      sign out another session and then the current one.
+- [ ] Forge: the digest from the control plane reaches the MCP and Hermes approvals, and a changed
+      source is refused with 409.
+- [ ] Codex: a proposal whose text asks to be approved still waits for the person's answer.
+- [ ] Campaign links record only `utm_*` values, never `token`, and nothing on `/console`.
 - [ ] Site: no hydration warnings, `/console` starts empty, nothing sent by the simulation.
 - [ ] `docker compose run --rm --build migrate` on a new and an existing volume; Helm migration Job,
       including a failure; `pnpm relay:test`, and `relay:cleanup` only on a scratch repository.
@@ -232,6 +250,8 @@ These changes are on `integration/killer-features`. They are not on `master` and
 - The Compose `app` profile and the Helm chart do not serve yet: the control plane refuses to start in
   remote mode without an authenticator.
 - Nothing writes to the desktop app's local memory service.
+- The Hermes tools `ef_forge_mcp`, `ef_emit_event` and `ef_listen_for_webhook` return the control
+  plane's answer without bounding it or marking it as untrusted.
 - Items waiting for an owner decision are listed in `workfiles/KILLER_FEATURES_BACKLOG_2.md`.
 
 ## 2026-12-27: merged to `master`, hosted parts live
