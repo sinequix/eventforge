@@ -12,8 +12,23 @@ const clients: Client[] = [];
 
 afterEach(async () => {
   await Promise.all(clients.splice(0).map((client) => client.close()));
-  for (const child of children.splice(0)) child.kill("SIGTERM");
+  await Promise.all(children.splice(0).map((child) => stop(child)));
 });
+
+/** Resolves once the child is gone, forcing it if SIGTERM was not enough. */
+async function stop(child: ChildProcess): Promise<boolean> {
+  if (child.exitCode !== null || child.signalCode) return true;
+  const exited = once(child, "exit");
+  child.kill("SIGTERM");
+  let forced = false;
+  const timer = setTimeout(() => {
+    forced = true;
+    child.kill("SIGKILL");
+  }, 9_000);
+  await exited;
+  clearTimeout(timer);
+  return !forced;
+}
 
 async function availablePort(): Promise<number> {
   const server = createServer();
@@ -84,6 +99,26 @@ describe("EventForge Streamable HTTP transport", () => {
     const result = await client.listTools();
 
     expect(result.tools.map((tool) => tool.name).sort()).toEqual([...EVENTFORGE_TOOL_NAMES].sort());
+  });
+
+  it("exits on SIGTERM when it runs its own control plane", async () => {
+    const apiPort = await availablePort();
+    const mcpPort = await availablePort();
+    const child = spawn(process.execPath, [resolve("dist/http-standalone.cjs")], {
+      env: {
+        ...process.env,
+        NODE_ENV: "development",
+        EVENTFORGE_API_URL: `http://127.0.0.1:${apiPort}`,
+        EVENTFORGE_AUTO_START: "true",
+        EVENTFORGE_MCP_HOST: "127.0.0.1",
+        EVENTFORGE_MCP_PORT: String(mcpPort),
+      },
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    children.push(child);
+    await connectWithRetry(new URL(`http://127.0.0.1:${mcpPort}/mcp`));
+
+    await expect(stop(child)).resolves.toBe(true);
   });
 
   it("fails closed for remote bindings even when a static bearer token is present", async () => {

@@ -1,4 +1,6 @@
+import { EventForgeStore } from "@eventforge/core";
 import { createApp } from "../../../apps/control-plane/src/app.js";
+import { createStateSyncFromEnv } from "../../../apps/control-plane/src/state-sync.js";
 import { startLocalGitHubWebhook } from "../../../apps/control-plane/src/local-github.js";
 import { LocalRelayController } from "../../../apps/control-plane/src/local-relay.js";
 import { createTunnelProvisionerFromEnv } from "../../../apps/control-plane/src/managed-tunnel.js";
@@ -57,6 +59,23 @@ export async function ensureEmbeddedControlPlane(): Promise<EmbeddedControlPlane
   process.env.EVENTFORGE_HOST = url.hostname === "localhost" ? "localhost" : "127.0.0.1";
   process.env.PORT = String(port);
 
+  // stdout carries the MCP protocol, so every log line goes to stderr.
+  const log = (object: Record<string, unknown>, message: string) =>
+    console.error(
+      message,
+      object.err instanceof Error ? object.err.message : JSON.stringify(object),
+    );
+  // Same rule as the daemon: a configured durable store is used, or startup fails.
+  const stateSync = createStateSyncFromEnv(process.env, { info: log, warn: log, error: log });
+  const store = new EventForgeStore();
+  if (stateSync) {
+    await stateSync.hydrate(
+      store,
+      Number(process.env.EVENTFORGE_STATE_HYDRATE_TIMEOUT_MS ?? 60_000),
+    );
+    stateSync.attach(store);
+  }
+
   const relayController = new LocalRelayController(() =>
     startLocalGitHubWebhook({
       rootDir: workdir,
@@ -66,25 +85,53 @@ export async function ensureEmbeddedControlPlane(): Promise<EmbeddedControlPlane
     }),
   );
   const app = await createApp({
+    store,
     relayController,
     tunnelProvisioner: createTunnelProvisionerFromEnv(),
+    stateStatus: stateSync ? () => stateSync.status() : undefined,
   });
-  app.addHook("onClose", async () => relayController.close());
+  app.addHook("onClose", async () => {
+    await relayController.close();
+    await stateSync?.close();
+  });
   await app.listen({ host: process.env.EVENTFORGE_HOST, port });
   console.error(`EventForge started automatically at ${baseUrl}`);
 
   return { baseUrl, close: () => app.close(), started: true };
 }
 
-export function closeEmbeddedControlPlaneOnExit(controlPlane: EmbeddedControlPlane): void {
+const SHUTDOWN_DEADLINE_MS = 8_000;
+const PARENT_CHECK_MS = 1_000;
+
+/**
+ * Closes the control plane and ends the process on a signal, when the parent goes away
+ * and, for stdio, when the client closes stdin. The MCP listeners would otherwise keep
+ * the process alive as an orphan.
+ */
+export function closeEmbeddedControlPlaneOnExit(
+  controlPlane: EmbeddedControlPlane,
+  { stdio = false }: { stdio?: boolean } = {},
+): void {
   let closing = false;
   const close = () => {
     if (closing) return;
     closing = true;
-    void controlPlane.close();
+    setTimeout(() => process.exit(0), SHUTDOWN_DEADLINE_MS).unref();
+    void controlPlane
+      .close()
+      .catch((error: unknown) => console.error("EventForge shutdown failed:", error))
+      .finally(() => process.exit(0));
   };
   process.once("SIGINT", close);
   process.once("SIGTERM", close);
-  process.stdin.once("end", close);
-  process.stdin.once("close", close);
+  if (stdio) {
+    process.stdin.once("end", close);
+    process.stdin.once("close", close);
+  }
+  // Set EVENTFORGE_EXIT_WITH_PARENT=false to keep a deliberately detached server running.
+  if (process.env.EVENTFORGE_EXIT_WITH_PARENT === "false") return;
+  const parent = process.ppid;
+  setInterval(() => {
+    if (process.ppid !== parent) close();
+  }, PARENT_CHECK_MS).unref();
 }
