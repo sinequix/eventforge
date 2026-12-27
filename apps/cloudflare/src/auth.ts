@@ -47,6 +47,8 @@ export type AuthEnv = {
   ENVIRONMENT: string;
   AUTH_MAIL_FROM?: string;
   AUTH_CONSOLE_ORIGIN?: string;
+  /** "true" emails the owner about account changes. Anything else is off. */
+  SECURITY_NOTIFICATION_EMAILS?: string;
 };
 
 type EmailMessage = {
@@ -70,6 +72,11 @@ type SessionAuthorityStub = {
   revoke(sessionId?: string): Promise<void>;
   list(currentSessionId: string, membershipVersion: number): Promise<SessionSummary[]>;
   revokeOthers(keepSessionId: string, membershipVersion: number): Promise<number>;
+  revokeByHandle(
+    handle: string,
+    currentSessionId: string,
+    membershipVersion: number,
+  ): Promise<{ revoked: number; current: boolean }>;
 };
 
 export type Identity = { id: string; normalizedEmail: string; verifiedAt?: string };
@@ -224,6 +231,45 @@ function verificationEmail(challengeUrl: string, expiresAt: Date) {
   };
 }
 
+/**
+ * Tells the owner their password changed, when that setting is on. The message
+ * carries no link and no code, so it cannot be turned into a sign-in.
+ *
+ * There is no notice for a sign-in from a new device: sessions keep only a coarse
+ * device kind and country, and are forgotten when they end, so nothing stored can
+ * tell a new device from a familiar one.
+ */
+export async function notifyPasswordChanged(
+  env: AuthEnv,
+  email: string,
+  at = new Date(),
+): Promise<void> {
+  if (env.SECURITY_NOTIFICATION_EMAILS !== "true" || !env.EMAIL) return;
+  const lines = [
+    `The password for your EventForge account was changed at ${at.toISOString()}.`,
+    "If you made this change, there is nothing to do.",
+    "If you did not, sign in with an emailed link and set a new password.",
+  ];
+  try {
+    await env.EMAIL.send({
+      to: email,
+      from: { email: env.AUTH_MAIL_FROM ?? "no-reply@mail.eventforge.dev", name: "EventForge" },
+      subject: "Your EventForge password was changed",
+      text: `${lines.join("\n")}\n`,
+      html: lines.map((line) => `<p>${line}</p>`).join(""),
+    });
+  } catch (error) {
+    // The change stands whether or not the notice leaves. Name only: a message
+    // can quote the recipient.
+    console.error(
+      JSON.stringify({
+        event: "security_notice_failed",
+        error: error instanceof Error ? error.name : "unknown",
+      }),
+    );
+  }
+}
+
 export type RequestOutcome = { accepted: true; devToken?: string };
 
 /**
@@ -334,7 +380,9 @@ export async function verifySignIn(
   // to scope a session to, so no session is minted.
   if (memberships.length === 0) return { ok: false, reason: "no_membership" };
 
-  const sessionId = crypto.randomUUID();
+  // The session takes the id of the link that opened it. That is what later shows
+  // it came from an emailed link: see `signedInByEmailLink`.
+  const sessionId = challenge.id;
   const requestToken = randomToken();
   const session: AuthoritySession = {
     id: sessionId,
@@ -419,13 +467,25 @@ export async function revokeSession(
   await sessionAuthorityFor<SessionAuthorityStub>(env, identityId).revoke(sessionId);
 }
 
-// Both take an authenticated caller, never an identity from the request, so they
+// These take an authenticated caller, never an identity from the request, so they
 // can only reach the caller's own authority.
 export async function listSessions(
   env: AuthEnv,
   caller: AuthenticatedCaller,
 ): Promise<SessionSummary[]> {
   return sessionAuthorityFor<SessionAuthorityStub>(env, caller.identity.id).list(
+    caller.session.id,
+    caller.memberships[0]!.version,
+  );
+}
+
+export async function revokeOwnSession(
+  env: AuthEnv,
+  caller: AuthenticatedCaller,
+  handle: string,
+): Promise<{ revoked: number; current: boolean }> {
+  return sessionAuthorityFor<SessionAuthorityStub>(env, caller.identity.id).revokeByHandle(
+    handle,
     caller.session.id,
     caller.memberships[0]!.version,
   );
@@ -501,12 +561,28 @@ async function reserveSignInAttempt(
 }
 
 /**
- * How recently an account without a password must have signed in to set one.
- * Sessions are not extended by use, so their creation time is the sign-in time,
- * and without a password that sign-in was an emailed link. An older session, or a
- * copied one, cannot add a credential that outlives it.
+ * How recently the caller must have signed in to set a password without giving the
+ * current one. Sessions are not extended by use, so their creation time is the
+ * sign-in time. An older session, or a copied one, cannot add a credential that
+ * outlives it.
  */
 const RECENT_SIGN_IN_MS = 10 * 60_000;
+
+/**
+ * Whether this very session was opened by an emailed link. Only `verifySignIn`
+ * gives a session the id of a sign-in challenge; a password session draws a random
+ * one, so no timing can make it match. `used_at` alone would not do: changing a
+ * password stamps every unused link with the time of the change.
+ */
+async function signedInByEmailLink(db: D1Database, caller: AuthenticatedCaller): Promise<boolean> {
+  const link = await db
+    .prepare(
+      "select 1 as found from email_challenges where id = ? and identity_id = ? and used_at = ?",
+    )
+    .bind(caller.session.id, caller.identity.id, caller.session.createdAt)
+    .first<{ found: number }>();
+  return Boolean(link);
+}
 
 export type PasswordChange =
   | { ok: true; otherSessionsClosed: boolean }
@@ -518,7 +594,8 @@ export type PasswordChange =
 /**
  * Sets or replaces the caller's password, which the route has already held to
  * the password rules. Replacing one needs the current password, counted against
- * the same lockout as sign-in.
+ * the same lockout as sign-in, unless it is left out by a session that came from
+ * an emailed link moments ago: that is how a forgotten password is replaced.
  */
 export async function changePassword(
   env: AuthEnv,
@@ -536,8 +613,12 @@ export async function changePassword(
     .bind(identityId)
     .first<PasswordRecord>();
 
-  if (existing) {
-    if (currentPassword === undefined) return { ok: false, reason: "current_required" };
+  const recent = now.getTime() - Date.parse(caller.session.createdAt) < RECENT_SIGN_IN_MS;
+  if (existing && currentPassword === undefined) {
+    if (!recent || !(await signedInByEmailLink(db, caller)))
+      return { ok: false, reason: "current_required" };
+  } else if (existing && currentPassword !== undefined) {
+    // A password that is sent is always checked, however the caller signed in.
     const reserved = await reserveSignInAttempt(db, identityId, now.getTime());
     // A locked account does the same work and gets the same answer as a wrong guess.
     const matched = await verifyPassword(
@@ -545,7 +626,7 @@ export async function changePassword(
       reserved ? existing : DECOY_PASSWORD_RECORD,
     );
     if (!reserved || !matched) return { ok: false, reason: "current_invalid" };
-  } else if (!(now.getTime() - Date.parse(caller.session.createdAt) < RECENT_SIGN_IN_MS)) {
+  } else if (!recent) {
     return { ok: false, reason: "sign_in_again" };
   }
 

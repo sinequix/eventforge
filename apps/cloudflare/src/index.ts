@@ -141,6 +141,8 @@ function waitlistCors(origin: string | null): HeadersInit {
   return headers;
 }
 
+const WAITLIST_HOURLY_LIMIT = 5;
+
 export function normalizeWaitlistEmail(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const email = value.trim().toLowerCase();
@@ -212,27 +214,40 @@ async function joinWaitlist(request: Request, env: Env): Promise<Response> {
   const rateLimitSecret = env.WAITLIST_RATE_LIMIT_SECRET || `local-${env.ENVIRONMENT}`;
   const ipHash = await sha256(`${rateLimitSecret}:${ip}`);
   const threshold = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-  const recent = await env.CONTROL_DB.prepare(
-    "select count(*) as count from waitlist_signups where ip_hash = ? and created_at > ?",
-  )
-    .bind(ipHash, threshold)
-    .first<{ count: number }>();
-  if (Number(recent?.count ?? 0) >= 5)
-    return problem(429, "RATE_LIMITED", "Please try again later.", undefined, {
-      ...cors,
-      "retry-after": "3600",
-    });
-
   const now = new Date().toISOString();
   const source =
     typeof payload.source === "string" ? payload.source.trim().slice(0, 64) || "direct" : "direct";
   // Awaited so a lost signup reaches the caller as an error it can retry. A repeat
   // leaves the first record as is and gets the same answer as a new one.
-  await env.CONTROL_DB.prepare(
-    "insert into waitlist_signups (id,email,source,consent_at,ip_hash,created_at) values (?,?,?,?,?,?) on conflict(email) do nothing",
+  // The limit is part of the insert, so concurrent requests cannot all pass it.
+  const stored = await env.CONTROL_DB.prepare(
+    "insert into waitlist_signups (id,email,source,consent_at,ip_hash,created_at) select ?,?,?,?,?,? where (select count(*) from waitlist_signups where ip_hash = ? and created_at > ?) < ? on conflict(email) do nothing",
   )
-    .bind(crypto.randomUUID(), email, source, now, ipHash, now)
+    .bind(
+      crypto.randomUUID(),
+      email,
+      source,
+      now,
+      ipHash,
+      now,
+      ipHash,
+      threshold,
+      WAITLIST_HOURLY_LIMIT,
+    )
     .run();
+  // Nothing was written for one of two reasons: the limit, or a known address.
+  if (Number(stored.meta.changes ?? 0) === 0) {
+    const recent = await env.CONTROL_DB.prepare(
+      "select count(*) as count from waitlist_signups where ip_hash = ? and created_at > ?",
+    )
+      .bind(ipHash, threshold)
+      .first<{ count: number }>();
+    if (Number(recent?.count ?? 0) >= WAITLIST_HOURLY_LIMIT)
+      return problem(429, "RATE_LIMITED", "Please try again later.", undefined, {
+        ...cors,
+        "retry-after": "3600",
+      });
+  }
   return Response.json({ accepted: true }, { status: 202, headers: cors });
 }
 
@@ -272,6 +287,40 @@ async function retireOutboxRow(env: Env, row: { id: string; workspace_id: string
   );
 }
 
+/** A queue that fails this many sends in a row is taken to be down for this run. */
+const MAX_SEND_FAILURES = 5;
+
+/**
+ * Sends one row. The row is claimed first, so publishers that overlap do not both
+ * send it, and released if the send fails. A claim cut short leaves the delivery
+ * `accepted`, which reconciliation sends again.
+ */
+async function publishRow(env: Env, id: string, message: IngestMessage): Promise<boolean> {
+  const now = new Date().toISOString();
+  const claim = await env.EVENTS_DB.prepare(
+    "update outbox set published_at = ? where id = ? and published_at is null",
+  )
+    .bind(now, id)
+    .run();
+  if (Number(claim.meta.changes ?? 0) === 0) return false;
+  try {
+    await env.INGEST_QUEUE.send(message);
+  } catch (error) {
+    await env.EVENTS_DB.prepare(
+      "update outbox set published_at = null where id = ? and published_at = ?",
+    )
+      .bind(id, now)
+      .run();
+    throw error;
+  }
+  await env.EVENTS_DB.prepare(
+    "update deliveries set status = 'queued', updated_at = ? where id = ? and status = 'accepted'",
+  )
+    .bind(now, message.deliveryId)
+    .run();
+  return true;
+}
+
 async function publishOutbox(env: Env, limit = 100): Promise<number> {
   const pending = await env.EVENTS_DB.prepare(
     "select id, workspace_id, payload from outbox where published_at is null order by created_at limit ?",
@@ -279,25 +328,21 @@ async function publishOutbox(env: Env, limit = 100): Promise<number> {
     .bind(limit)
     .all<{ id: string; workspace_id: string; payload: string }>();
   let published = 0;
+  let failures = 0;
+  let firstFailure: { error: unknown } | undefined;
   for (const row of pending.results) {
-    const message = parseIngestMessage(row.payload);
-    if (!message) {
-      await retireOutboxRow(env, row);
-      continue;
+    try {
+      const message = parseIngestMessage(row.payload);
+      if (!message) await retireOutboxRow(env, row);
+      else if (await publishRow(env, row.id, message)) published += 1;
+      failures = 0;
+    } catch (error) {
+      // One row's failure does not hold back the rows behind it.
+      firstFailure ??= { error };
+      if (++failures >= MAX_SEND_FAILURES) break;
     }
-    // A failed send is left to throw: the row stays pending for the next run.
-    await env.INGEST_QUEUE.send(message);
-    const now = new Date().toISOString();
-    await env.EVENTS_DB.batch([
-      env.EVENTS_DB.prepare(
-        "update outbox set published_at = ? where id = ? and published_at is null",
-      ).bind(now, row.id),
-      env.EVENTS_DB.prepare(
-        "update deliveries set status = 'queued', updated_at = ? where id = ? and status = 'accepted'",
-      ).bind(now, message.deliveryId),
-    ]);
-    published += 1;
   }
+  if (firstFailure) throw firstFailure.error;
   return published;
 }
 
@@ -474,7 +519,9 @@ export async function reconcileDeliveries(env: Env, limit = 100): Promise<number
       payload_checksum: string;
     }>();
   let reconciled = 0;
-  for (const row of stale.results) {
+  let firstFailure: { error: unknown } | undefined;
+  // Answers whether the row was settled or sent again.
+  const repair = async (row: (typeof stale.results)[number]): Promise<boolean> => {
     const body: IngestMessage = {
       deliveryId: row.id,
       workspaceId: row.workspace_id,
@@ -483,28 +530,17 @@ export async function reconcileDeliveries(env: Env, limit = 100): Promise<number
       correlationId: row.correlation_id,
     };
     const installation = await verifiedInstallationById(env, row.installation_id, row.provider);
-    if (!installation || installation.workspace_id !== row.workspace_id) {
-      if (await quarantine(env, body, "workspace_deleted", now)) reconciled += 1;
-      continue;
-    }
+    if (!installation || installation.workspace_id !== row.workspace_id)
+      return quarantine(env, body, "workspace_deleted", now);
     if (installation.status !== "active") {
       const reason =
         installation.status === "deleted" ? "workspace_deleted" : "workspace_suspended";
-      if (await quarantine(env, body, reason, now)) reconciled += 1;
-      continue;
+      return quarantine(env, body, reason, now);
     }
     const payload = await env.PAYLOADS.head(row.payload_ref);
-    if (!payload) {
-      if (await quarantine(env, body, "payload_unavailable", now)) reconciled += 1;
-      continue;
-    }
-    if (
-      payload.customMetadata?.checksum !== row.payload_checksum ||
-      !payload.customMetadata?.nonce
-    ) {
-      if (await quarantine(env, body, "payload_corrupt", now)) reconciled += 1;
-      continue;
-    }
+    if (!payload) return quarantine(env, body, "payload_unavailable", now);
+    if (payload.customMetadata?.checksum !== row.payload_checksum || !payload.customMetadata?.nonce)
+      return quarantine(env, body, "payload_corrupt", now);
     const next = retryState({
       attempts: Number(row.attempts_count),
       firstAttemptAt: row.first_attempt_at ? Date.parse(row.first_attempt_at) : undefined,
@@ -514,8 +550,7 @@ export async function reconcileDeliveries(env: Env, limit = 100): Promise<number
     });
     if (next.state === "quarantined") {
       await quarantine(env, body, next.reason, now);
-      reconciled += 1;
-      continue;
+      return true;
     }
     const timestamp = now.toISOString();
     const transition = await env.EVENTS_DB.prepare(
@@ -523,7 +558,7 @@ export async function reconcileDeliveries(env: Env, limit = 100): Promise<number
     )
       .bind(timestamp, row.id, row.workspace_id, staleBefore, timestamp, timestamp)
       .run();
-    if (Number(transition.meta.changes ?? 0) === 0) continue;
+    if (Number(transition.meta.changes ?? 0) === 0) return false;
     if (row.status === "processing") {
       await env.EVENTS_DB.prepare(
         "update delivery_attempts set status = 'failed', safe_reason = 'reconciliation', finished_at = ?, lease_expires_at = null where workspace_id = ? and delivery_id = ? and status = 'processing'",
@@ -532,8 +567,24 @@ export async function reconcileDeliveries(env: Env, limit = 100): Promise<number
         .run();
     }
     await env.INGEST_QUEUE.send(body);
-    reconciled += 1;
+    return true;
+  };
+  for (const row of stale.results) {
+    try {
+      if (await repair(row)) reconciled += 1;
+    } catch (error) {
+      // The other rows are still repaired; the run reports the first failure.
+      firstFailure ??= { error };
+      console.error(
+        JSON.stringify({
+          event: "delivery_reconciliation_failed",
+          deliveryId: row.id,
+          workspaceId: row.workspace_id,
+        }),
+      );
+    }
   }
+  if (firstFailure) throw firstFailure.error;
   return reconciled;
 }
 
@@ -563,21 +614,21 @@ async function ingestCanary(request: Request, env: Env): Promise<Response> {
     return problem(403, "WORKSPACE_INACTIVE", "Workspace is not active for delivery processing.");
   const checksum = await sha256(raw);
   const idempotencyKey = `canary:${deliveryId}`;
-  const existing = await env.EVENTS_DB.prepare(
-    "select id from deliveries where workspace_id = ? and provider = ? and provider_delivery_id = ?",
-  )
-    .bind(installation.workspace_id, "custom", deliveryId)
-    .first<{ id: string }>();
-  if (existing) {
+  const accepted = () =>
+    env.EVENTS_DB.prepare(
+      "select id from deliveries where workspace_id = ? and provider = ? and provider_delivery_id = ?",
+    )
+      .bind(installation.workspace_id, "custom", deliveryId)
+      .first<{ id: string }>();
+  const duplicateOf = async (id: string) => {
     await publishOutboxBestEffort(env, {
-      deliveryId: existing.id,
+      deliveryId: id,
       workspaceId: installation.workspace_id,
     });
-    return Response.json(
-      { accepted: true, duplicate: true, eventId: existing.id },
-      { status: 202 },
-    );
-  }
+    return Response.json({ accepted: true, duplicate: true, eventId: id }, { status: 202 });
+  };
+  const existing = await accepted();
+  if (existing) return duplicateOf(existing.id);
   const eventId = crypto.randomUUID();
   const outboxId = crypto.randomUUID();
   const payloadRef = `${installation.workspace_id}/${eventId}`;
@@ -631,8 +682,15 @@ async function ingestCanary(request: Request, env: Env): Promise<Response> {
       ),
     ]);
   } catch (error) {
-    await env.PAYLOADS.delete(payloadRef);
-    throw error;
+    // The same delivery can be accepted by another request between the lookup and
+    // this write. If the lookup fails too, the write counts as not made.
+    const winner = await accepted().catch(() => null);
+    // A row with this id means the write did land, so its payload stays.
+    if (winner?.id !== eventId) {
+      await env.PAYLOADS.delete(payloadRef);
+      if (!winner) throw error;
+      return duplicateOf(winner.id);
+    }
   }
   // Durable receipt is acknowledged even when the asynchronous publisher is unavailable.
   // The cron publisher will retry the committed outbox record after restart.
@@ -723,17 +781,29 @@ export default {
           continue;
         }
         const delivery = await env.EVENTS_DB.prepare(
-          "select attempts_count, first_attempt_at, status, payload_ref, payload_checksum from deliveries where id = ? and workspace_id = ? and installation_id = ?",
+          "select attempts_count, first_attempt_at, next_retry_at, status, payload_ref, payload_checksum from deliveries where id = ? and workspace_id = ? and installation_id = ?",
         )
           .bind(body.deliveryId, body.workspaceId, body.installationId)
           .first<{
             attempts_count: number;
             first_attempt_at: string | null;
+            next_retry_at: string | null;
             status: string;
             payload_ref: string;
             payload_checksum: string;
           }>();
         if (!delivery || ["completed", "quarantined", "rejected"].includes(delivery.status)) {
+          message.ack();
+          continue;
+        }
+        // An extra copy of a message does not shorten the wait. Nothing is lost by
+        // dropping it: the retry has its own message, and reconciliation sends the
+        // delivery again once it is due.
+        if (
+          delivery.status === "retrying" &&
+          delivery.next_retry_at &&
+          Date.parse(delivery.next_retry_at) > now.getTime()
+        ) {
           message.ack();
           continue;
         }
@@ -755,7 +825,7 @@ export default {
         const timestamp = now.toISOString();
         const lease = new Date(now.getTime() + DELIVERY_LEASE_MS).toISOString();
         const claim = await env.EVENTS_DB.prepare(
-          "update deliveries set status = 'processing', attempts_count = attempts_count + 1, first_attempt_at = coalesce(first_attempt_at, ?), lease_expires_at = ?, updated_at = ? where id = ? and workspace_id = ? and installation_id = ? and attempts_count = ? and (status in ('accepted','queued','retrying') or (status = 'processing' and lease_expires_at <= ?))",
+          "update deliveries set status = 'processing', attempts_count = attempts_count + 1, first_attempt_at = coalesce(first_attempt_at, ?), lease_expires_at = ?, updated_at = ? where id = ? and workspace_id = ? and installation_id = ? and attempts_count = ? and (status in ('accepted','queued') or (status = 'retrying' and (next_retry_at is null or next_retry_at <= ?)) or (status = 'processing' and lease_expires_at <= ?))",
         )
           .bind(
             timestamp,
@@ -765,6 +835,7 @@ export default {
             body.workspaceId,
             body.installationId,
             delivery.attempts_count,
+            timestamp,
             timestamp,
           )
           .run();
@@ -867,19 +938,17 @@ export default {
     }
   },
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    const delivery = Promise.all([publishOutbox(env), reconcileDeliveries(env)]);
+    const tasks: Promise<unknown>[] = [publishOutbox(env), reconcileDeliveries(env)];
     const retention = retentionMode(env);
-    if (!retention) {
-      ctx.waitUntil(delivery.then(() => undefined));
-      return;
-    }
-    // Both are waited for, so a queue failure cannot cut the cleanup short.
+    if (retention) tasks.push(runRetention(env, retention, controller.scheduledTime));
+    // All are waited for, so one failure cannot cut the others short.
     ctx.waitUntil(
-      Promise.allSettled([delivery, runRetention(env, retention, controller.scheduledTime)]).then(
-        ([queued]) => {
-          if (queued.status === "rejected") throw queued.reason;
-        },
-      ),
+      Promise.allSettled(tasks).then((results) => {
+        const failed = results.find(
+          (result): result is PromiseRejectedResult => result.status === "rejected",
+        );
+        if (failed) throw failed.reason;
+      }),
     );
   },
 } satisfies ExportedHandler<Env, IngestMessage>;

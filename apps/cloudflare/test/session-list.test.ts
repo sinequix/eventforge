@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { handleAuth } from "../src/auth-routes.js";
 import { clearedSessionCookie, sessionCookieValue, type AuthEnv } from "../src/auth.js";
-import { authorityObjectName } from "../src/session-authority.js";
+import { authorityObjectName, sessionHandle } from "../src/session-authority.js";
 import { authorityStorage } from "./session-storage.js";
 import { sqliteD1 } from "./sqlite-d1.js";
 
@@ -67,10 +67,15 @@ async function setup() {
   } as unknown as AuthEnv;
 
   function call(
-    route: "sessions" | "sessions/revoke-all",
-    { identity = ANA, token = ANA_TOKEN, headers = {} as Record<string, string> } = {},
+    route: "sessions" | "sessions/revoke-all" | "sessions/revoke",
+    {
+      identity = ANA,
+      token = ANA_TOKEN,
+      headers = {} as Record<string, string>,
+      body = undefined as unknown,
+    } = {},
   ) {
-    const post = route === "sessions/revoke-all";
+    const post = route !== "sessions";
     const url = new URL(`https://api.eventforge.dev/api/auth/${route}`);
     return handleAuth(
       new Request(url, {
@@ -81,6 +86,7 @@ async function setup() {
           ...(post ? { "content-type": "application/json" } : {}),
           ...headers,
         },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       }),
       env,
       url,
@@ -107,8 +113,20 @@ describe("GET /api/auth/sessions", () => {
     const text = await response.text();
     expect(JSON.parse(text)).toEqual({
       sessions: [
-        { current: true, createdAt: ago(60_000), lastUsedAt: ago(0), device: "desktop" },
-        { current: false, createdAt: ago(3_600_000), lastUsedAt: ago(3_600_000), device: "mobile" },
+        {
+          handle: await sessionHandle(ANA_HERE),
+          current: true,
+          createdAt: ago(60_000),
+          lastUsedAt: ago(0),
+          device: "desktop",
+        },
+        {
+          handle: await sessionHandle(ANA_PHONE),
+          current: false,
+          createdAt: ago(3_600_000),
+          lastUsedAt: ago(3_600_000),
+          device: "mobile",
+        },
       ],
     });
     for (const secret of [ANA_HERE, ANA_PHONE, BEN_HERE, "token", "request"])
@@ -148,6 +166,53 @@ describe("POST /api/auth/sessions/revoke-all", () => {
     const { call, ids } = await setup();
 
     const response = await call("sessions/revoke-all", { headers });
+
+    expect(response.status).toBe(status);
+    expect(ids(ANA)).toHaveLength(2);
+  });
+});
+
+describe("POST /api/auth/sessions/revoke", () => {
+  const revoke = async (id: string) => ({ body: { handle: await sessionHandle(id) } });
+
+  it("closes the named session only, and keeps the cookie", async () => {
+    const { call, ids } = await setup();
+
+    const response = await call("sessions/revoke", await revoke(ANA_PHONE));
+
+    expect(await response.json()).toEqual({ ok: true, revoked: 1, current: false });
+    expect(response.headers.get("set-cookie")).toBeNull();
+    expect(ids(ANA)).toEqual([ANA_HERE]);
+  });
+
+  it("signs out when the named session is the one in use", async () => {
+    const { call } = await setup();
+
+    const response = await call("sessions/revoke", await revoke(ANA_HERE));
+
+    expect(await response.json()).toEqual({ ok: true, revoked: 1, current: true });
+    expect(response.headers.get("set-cookie")).toBe(clearedSessionCookie);
+  });
+
+  it("cannot reach another member's session", async () => {
+    const { call, ids } = await setup();
+
+    const response = await call("sessions/revoke", await revoke(BEN_HERE));
+
+    expect(await response.json()).toEqual({ ok: true, revoked: 0, current: false });
+    expect(ids(BEN)).toEqual([BEN_HERE]);
+  });
+
+  it.each([
+    ["a session id", { body: { handle: ANA_PHONE } }, 400],
+    ["no handle", { body: {} }, 400],
+    ["a foreign origin", { headers: { origin: "https://attacker.example" } }, 403],
+    ["no JSON content type", { headers: { "content-type": "text/plain" } }, 415],
+    ["a wrong request token", { token: "guess" }, 401],
+  ])("is refused with %s", async (_name, options, status) => {
+    const { call, ids } = await setup();
+
+    const response = await call("sessions/revoke", options);
 
     expect(response.status).toBe(status);
     expect(ids(ANA)).toHaveLength(2);
