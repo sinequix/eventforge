@@ -83,7 +83,7 @@ Every tool with side effects asks first. The read-only tools never prompt. Each 
 - `/eventforge events` lists recent events.
 - `/eventforge pending` lists action proposals and validated connector drafts that wait for a decision.
 - `/eventforge runs` lists the newest agent runs of the configured workspace, including queued ones and ones that never started.
-- `/eventforge show <id>` prints one action, run, or connector draft. These commands only read, show at most 10 rows per list, and clean and quote provider text.
+- `/eventforge show <id>` prints one action, run, or connector draft. These commands only read, show at most 10 rows per list, and clean and quote provider text inside code spans so no link or mention in it is live. The results of `ef_list_workflows`, `ef_spawn_subagent` and both decision tools are summaries, cleaned, cut and marked untrusted; a decided connector draft comes back without its source.
 - `/eventforge show <id> files [page]` prints the generated files of a connector draft with its validation result and digest, in pages. Hidden characters are written as `\uXXXX`, and every page can be read.
 - `/eventforge match <event-id>` lists the enabled workflows that fit an event, using the same rules as the control plane, which still decides what runs. The `ef_spawn_subagent` prompt names the workflow and the event's repository.
 - `/eventforge replay <id>` prints one stored event and related audit lines. It does not re-run a workflow. Provider text and the payload are cleaned, quoted and put in a code span, with mentions replaced and links broken.

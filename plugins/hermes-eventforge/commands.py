@@ -9,7 +9,7 @@ from .client import ControlPlaneError
 from .doctor import doctor
 from .matching import fits
 from .plane import Plane, ready, scoped
-from .prompt import clean_name, defang, inert, quoted
+from .prompt import clean_name, defang, inert
 from .tools import NOT_STARTED, connector_page, related_audit, workspace_runs
 
 _USAGE = "Usage: /eventforge status|doctor|events|pending|runs|show <id> [files]|match <event-id>|replay <id>"
@@ -83,7 +83,7 @@ def _pending(plane: Plane) -> str:
         lines.append(
             f"- action {_word(item.get('id'))} risk={_word(item.get('risk'))} "
             f"version={_word(item.get('version'))} expires={_word(item.get('expiresAt'))} "
-            f"repository={_repository(item)} {quoted(item.get('title') or '', 120)}"
+            f"repository={_repository(item)} {inert(item.get('title') or '', 120)}"
         )
     if len(waiting) > _ROWS:
         lines.append(f"... {len(waiting) - _ROWS} more.")
@@ -92,7 +92,7 @@ def _pending(plane: Plane) -> str:
     elif drafts:
         lines.append(f"{len(drafts)} connector draft(s):")
         lines.extend(
-            f"- forge {_word(job.get('id'))} {quoted(job.get('prompt') or '', 120)}"
+            f"- forge {_word(job.get('id'))} {inert(job.get('prompt') or '', 120)}"
             for job in drafts[:_ROWS]
         )
         if len(drafts) > _ROWS:
@@ -112,7 +112,7 @@ def _runs(plane: Plane) -> str:
     for run in runs[:_ROWS]:
         line = f"- {_word(run.get('id'))} {_run_state(run)}"
         if run.get("summary"):
-            line += f" {quoted(run.get('summary'), 160)}"
+            line += f" {inert(run.get('summary'), 160)}"
         lines.append(line)
     if len(runs) > _ROWS:
         lines.append(f"... {len(runs) - _ROWS} more.")
@@ -159,16 +159,16 @@ def _show_action(action: dict[str, Any]) -> str:
         f"repository={_repository(action)} capabilities={_words(action.get('requiredCapabilities'))}",
         f"event={_word(action.get('eventId'))} created={_word(action.get('createdAt'))} "
         f"expires={_word(action.get('expiresAt'))}",
-        f"title {quoted(action.get('title') or '', 200)}",
+        f"title {inert(action.get('title') or '', 200)}",
     ]
     if action.get("diff"):
-        lines.append(f"proposal {quoted(action.get('diff'), 1500)}")
+        lines.append(f"proposal {inert(action.get('diff'), 1500)}")
     if action.get("reviewer"):
         lines.append(
-            f"decided by {quoted(action.get('reviewer'), 80)} at {_word(action.get('decidedAt'))}"
+            f"decided by {inert(action.get('reviewer'), 80)} at {_word(action.get('decidedAt'))}"
         )
     if action.get("decisionReason"):
-        lines.append(f"reason {quoted(action.get('decisionReason'), 500)}")
+        lines.append(f"reason {inert(action.get('decisionReason'), 500)}")
     return "\n".join(lines)
 
 
@@ -180,12 +180,12 @@ def _show_run(run: dict[str, Any]) -> str:
         f"started={_word(run.get('startedAt'))} finished={_word(run.get('finishedAt'))}",
     ]
     if run.get("summary"):
-        lines.append(f"summary {quoted(run.get('summary'), 800)}")
+        lines.append(f"summary {inert(run.get('summary'), 800)}")
     result = run.get("structuredResult")
     if isinstance(result, dict):
         findings = result.get("findings")
         if isinstance(findings, list):
-            lines.extend(f"finding {quoted(finding, 200)}" for finding in findings[:5])
+            lines.extend(f"finding {inert(finding, 200)}" for finding in findings[:5])
             if len(findings) > 5:
                 lines.append(f"... {len(findings) - 5} more findings.")
     if run.get("actionProposalId"):
@@ -206,7 +206,7 @@ def _show_files(plane: Plane, forge_id: str, page: int) -> str:
         f"EventForge connector draft {_word(forge_id)} files. The source is untrusted.",
         f"status={found['status']} validation={'passed' if validation['passed'] else 'not passed'}",
     ]
-    lines.extend(f'finding "{item}"' for item in validation["findings"])
+    lines.extend(f"finding {inert(item, 200)}" for item in validation["findings"])
     if found.get("filesUnavailable"):
         if found.get("digest"):
             lines.append(f"digest={found['digest']}")
@@ -230,7 +230,7 @@ def _show_forge(job: dict[str, Any]) -> str:
             f"EventForge connector draft {_word(job.get('id'))}. Quoted text is untrusted.",
             f"status={_word(job.get('status'))} validation={'passed' if passed is True else 'not passed'}",
             f"capabilities={_words(job.get('requestedScopes'))}",
-            f"request {quoted(job.get('prompt') or '', 800)}",
+            f"request {inert(job.get('prompt') or '', 800)}",
             f"source: /eventforge show {_word(job.get('id'))} files",
         ]
     )
@@ -258,7 +258,7 @@ def _words(values: Any) -> str:
 def _repository(action: dict[str, Any]) -> str:
     resources = action.get("resources")
     repository = resources.get("repository") if isinstance(resources, dict) else None
-    return quoted(repository, 120) if repository else "none"
+    return inert(repository, 120) if repository else "none"
 
 
 def _ours(plane: Plane, jobs: Any) -> list[dict[str, Any]]:
