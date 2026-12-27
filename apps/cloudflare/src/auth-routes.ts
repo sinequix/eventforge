@@ -140,7 +140,8 @@ export async function handleAuth(
     } catch {
       return fault(400, "INVALID_BODY", "Expected a JSON body.");
     }
-    if (typeof body.email !== "string" || typeof body.password !== "string")
+    // A body of `null` parses, so it has to be tolerated here.
+    if (typeof body?.email !== "string" || typeof body.password !== "string")
       return fault(400, "INVALID_BODY", "Email and password are required.");
 
     // The captcha is checked before any credential work, so a bot cannot use the
