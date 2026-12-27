@@ -302,6 +302,27 @@ function secretFor(provider: Provider): string | undefined {
   return undefined;
 }
 
+/** A policy change states every field: an omitted one would be filled with a default. */
+const POLICY_FIELDS = [
+  "approvalMode",
+  "allowedCapabilities",
+  "allowedRepositories",
+  "allowedPaths",
+  "allowedDomains",
+  "allowedProviders",
+] as const;
+
+function parsePolicyChange(
+  body: unknown,
+): { policy: WorkflowDefinition["policy"] } | { error: unknown; missing?: string[] } {
+  const given = body && typeof body === "object" ? (body as Record<string, unknown>) : {};
+  const missing = POLICY_FIELDS.filter((field) => given[field] === undefined);
+  if (missing.length)
+    return { error: `Missing policy fields: ${missing.join(", ")}.`, missing: [...missing] };
+  const parsed = ExecutionPolicySchema.safeParse(body);
+  return parsed.success ? { policy: parsed.data } : { error: parsed.error.flatten() };
+}
+
 const SUPPORTED_HOSTED_GITHUB_EVENTS = new Set(["check_run", "issues", "pull_request"]);
 
 function headSha(event: EventEnvelope): string | undefined {
@@ -1121,18 +1142,18 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
   });
   app.patch("/workflows/:id/policy", async (request, reply) => {
     const workflow = store.workflowById((request.params as { id: string }).id);
-    const parsed = ExecutionPolicySchema.safeParse(request.body);
+    const parsed = parsePolicyChange(request.body);
     if (!workflow) return reply.status(404).send({ error: "Workflow not found" });
     if (!ownsWorkspace(request, workflow.workspaceId))
       return reply.status(403).send({ error: "Cannot change another workspace policy." });
     if (runtime.mode === "remote" && authFor(request, workflow.workspaceId).role !== "owner")
       return reply.status(403).send({ error: "Owner role required." });
-    if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() });
+    if (!("policy" in parsed)) return reply.status(400).send(parsed);
     // The server numbers policy versions; the one in the request is ignored.
     const { version } = workflow.policy;
-    if (isDeepStrictEqual(workflow.policy, { ...parsed.data, version })) return workflow;
+    if (isDeepStrictEqual(workflow.policy, { ...parsed.policy, version })) return workflow;
     const updated = store.updateWorkflowPolicy(workflow.id, {
-      ...parsed.data,
+      ...parsed.policy,
       version: version + 1,
     });
     store.audit(
