@@ -71,8 +71,10 @@ it("adds a script policy without analytics hosts to console documents only", asy
       "default-src 'self', script-src 'self' https://challenges.cloudflare.com",
     );
     expect(response.headers.get("referrer-policy")).toBe("strict-origin");
+    expect(response.headers.get("x-robots-tag")).toBe("noindex, nofollow");
   }
   const landing = await get("/");
+  expect(landing.headers.has("x-robots-tag")).toBe(false);
   expect(landing.headers.get("content-security-policy")).toBe("default-src 'self'");
 });
 
@@ -247,10 +249,10 @@ it("lists the AI Info page in the public sitemap", async () => {
 });
 
 describe("unknown paths and trailing slashes", () => {
-  // Like the binding with no fallback: only the home document exists.
+  // Like the binding with no fallback: only the built documents exist.
   const assets = {
     fetch: async (request: Request) =>
-      new URL(request.url).pathname === "/"
+      ["/", "/features", "/waitlist"].includes(new URL(request.url).pathname)
         ? new Response("<html>shell</html>", { headers: { "content-type": "text/html" } })
         : new Response(null, { status: 404 }),
   };

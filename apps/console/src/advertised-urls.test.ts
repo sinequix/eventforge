@@ -6,8 +6,8 @@ import { describe, expect, it } from "vitest";
 import worker from "./worker.js";
 
 const publicDir = resolve("public");
-// The two documents the build writes.
-const documents = new Set(["/", "/ai-info/"]);
+// The documents the build writes, as the assets binding addresses them.
+const documents = new Set(["/", "/ai-info/", "/features", "/waitlist"]);
 // What the hosted API really answers, checked against apps/cloudflare/src/index.ts.
 const apiPaths = new Set(["/health", "/mcp"]);
 const retired = [

@@ -22,5 +22,8 @@ await build({
   build: values.outDir ? { outDir: values.outDir } : {},
 });
 
-// The desktop shell loads only index.html, so it has no use for the prerendered page.
-if (values.mode !== "desktop") await import("./prerender-ai-info.mjs");
+// The desktop shell loads only index.html, so it has no use for the other documents.
+if (values.mode !== "desktop") {
+  await import("./prerender-ai-info.mjs");
+  await import("./prerender-route-heads.mjs");
+}

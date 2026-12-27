@@ -198,10 +198,7 @@ async function withoutAnalyticsTag(request: Request, env: Env): Promise<Response
   });
 }
 
-// Pages without a file of their own: index.html renders them. Ask for "/",
-// because the assets binding redirects /index.html there.
-const appPages = new Set(["/features", "/waitlist"]);
-
+// Ask for "/", because the assets binding redirects /index.html there.
 function appShell(url: URL, request: Request): Request {
   return new Request(new URL("/", url), request);
 }
@@ -263,6 +260,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     const headers = withHsts(new Headers(response.headers));
     headers.append("content-security-policy", consoleScriptPolicy);
     headers.set("referrer-policy", "strict-origin");
+    headers.set("x-robots-tag", "noindex, nofollow");
     return new Response(response.body, {
       status: response.status,
       statusText: response.statusText,
@@ -308,9 +306,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     return markdownResponse();
   }
 
-  const response = await env.ASSETS.fetch(
-    appPages.has(url.pathname) ? appShell(url, request) : request,
-  );
+  const response = await env.ASSETS.fetch(request);
   if (response.status === 404) return notFound(request);
   const headers = withHsts(new Headers(response.headers));
   if (url.pathname === "/") headers.set("link", homepageLinks);
