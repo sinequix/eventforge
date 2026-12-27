@@ -1,4 +1,5 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import cors from "@fastify/cors";
 import rawBody from "fastify-raw-body";
 import Fastify, { type FastifyInstance } from "fastify";
@@ -1008,7 +1009,20 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() });
     if (!ownsWorkspace(request, parsed.data.workspaceId))
       return reply.status(403).send({ error: "Cannot create a workflow in another workspace." });
-    return reply.status(201).send(store.addWorkflow(parsed.data));
+    // Replacing a workflow would change its policy without the policy route's checks and audit.
+    if (store.workflowById(parsed.data.id))
+      return reply.status(409).send({ error: "A workflow with this id already exists." });
+    const workflow = store.addWorkflow({
+      ...parsed.data,
+      policy: { ...parsed.data.policy, version: 1 },
+    });
+    store.audit(
+      workflow.workspaceId,
+      "workflow",
+      workflow.id,
+      `${actor.actorId} created the workflow.`,
+    );
+    return reply.status(201).send(workflow);
   });
   app.patch("/workflows/:id/policy", async (request, reply) => {
     const workflow = store.workflowById((request.params as { id: string }).id);
@@ -1019,7 +1033,20 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     if (runtime.mode === "remote" && authFor(request, workflow.workspaceId).role !== "owner")
       return reply.status(403).send({ error: "Owner role required." });
     if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() });
-    return store.updateWorkflowPolicy(workflow.id, parsed.data);
+    // The server numbers policy versions; the one in the request is ignored.
+    const { version } = workflow.policy;
+    if (isDeepStrictEqual(workflow.policy, { ...parsed.data, version })) return workflow;
+    const updated = store.updateWorkflowPolicy(workflow.id, {
+      ...parsed.data,
+      version: version + 1,
+    });
+    store.audit(
+      workflow.workspaceId,
+      "workflow",
+      workflow.id,
+      `${authFor(request, workflow.workspaceId).actorId} changed the policy to version ${version + 1}.`,
+    );
+    return updated;
   });
 
   app.post("/webhooks/:provider", { config: { rawBody: true } }, async (request, reply) => {
