@@ -137,6 +137,8 @@ export default function WalkthroughPage() {
         <div className="ef-footer-links">
           <a href="/">Overview</a>
           <a href="/#pricing">Pricing</a>
+          <a href="/walkthrough">Walkthrough</a>
+          <a href="/ai-info">AI Info</a>
           <a href={GITHUB_REPOSITORY} rel="noreferrer noopener" target="_blank">
             GitHub
           </a>

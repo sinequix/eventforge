@@ -1017,6 +1017,8 @@ export default function LandingPage() {
         <span>Open source. Made by Sinequix in Tandil, Argentina.</span>
         <div className="ef-footer-links">
           <a href="#waitlist">Waitlist</a>
+          <a href="/walkthrough">Walkthrough</a>
+          <a href="/ai-info">AI Info</a>
           <a href={CONFIGURATION_GUIDE} target="_blank" rel="noreferrer">
             Docs
           </a>
