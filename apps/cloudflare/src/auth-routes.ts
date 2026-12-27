@@ -310,7 +310,11 @@ export async function handleAuth(
     // Not 401 for a wrong password: the session itself is still good.
     switch (result.reason) {
       case "current_required":
-        return fault(400, "CURRENT_PASSWORD_REQUIRED", "Enter your current password.");
+        return fault(
+          400,
+          "CURRENT_PASSWORD_REQUIRED",
+          "Enter your current password, or sign in again with an emailed link to replace it.",
+        );
       case "current_invalid":
         return fault(403, "INVALID_CURRENT_PASSWORD", "The current password was not accepted.");
       case "sign_in_again":

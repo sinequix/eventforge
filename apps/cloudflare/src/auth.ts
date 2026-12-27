@@ -334,7 +334,9 @@ export async function verifySignIn(
   // to scope a session to, so no session is minted.
   if (memberships.length === 0) return { ok: false, reason: "no_membership" };
 
-  const sessionId = crypto.randomUUID();
+  // The session takes the id of the link that opened it. That is what later shows
+  // it came from an emailed link: see `signedInByEmailLink`.
+  const sessionId = challenge.id;
   const requestToken = randomToken();
   const session: AuthoritySession = {
     id: sessionId,
@@ -501,12 +503,28 @@ async function reserveSignInAttempt(
 }
 
 /**
- * How recently an account without a password must have signed in to set one.
- * Sessions are not extended by use, so their creation time is the sign-in time,
- * and without a password that sign-in was an emailed link. An older session, or a
- * copied one, cannot add a credential that outlives it.
+ * How recently the caller must have signed in to set a password without giving the
+ * current one. Sessions are not extended by use, so their creation time is the
+ * sign-in time. An older session, or a copied one, cannot add a credential that
+ * outlives it.
  */
 const RECENT_SIGN_IN_MS = 10 * 60_000;
+
+/**
+ * Whether this very session was opened by an emailed link. Only `verifySignIn`
+ * gives a session the id of a sign-in challenge; a password session draws a random
+ * one, so no timing can make it match. `used_at` alone would not do: changing a
+ * password stamps every unused link with the time of the change.
+ */
+async function signedInByEmailLink(db: D1Database, caller: AuthenticatedCaller): Promise<boolean> {
+  const link = await db
+    .prepare(
+      "select 1 as found from email_challenges where id = ? and identity_id = ? and used_at = ?",
+    )
+    .bind(caller.session.id, caller.identity.id, caller.session.createdAt)
+    .first<{ found: number }>();
+  return Boolean(link);
+}
 
 export type PasswordChange =
   | { ok: true; otherSessionsClosed: boolean }
@@ -518,7 +536,8 @@ export type PasswordChange =
 /**
  * Sets or replaces the caller's password, which the route has already held to
  * the password rules. Replacing one needs the current password, counted against
- * the same lockout as sign-in.
+ * the same lockout as sign-in, unless it is left out by a session that came from
+ * an emailed link moments ago: that is how a forgotten password is replaced.
  */
 export async function changePassword(
   env: AuthEnv,
@@ -536,8 +555,12 @@ export async function changePassword(
     .bind(identityId)
     .first<PasswordRecord>();
 
-  if (existing) {
-    if (currentPassword === undefined) return { ok: false, reason: "current_required" };
+  const recent = now.getTime() - Date.parse(caller.session.createdAt) < RECENT_SIGN_IN_MS;
+  if (existing && currentPassword === undefined) {
+    if (!recent || !(await signedInByEmailLink(db, caller)))
+      return { ok: false, reason: "current_required" };
+  } else if (existing && currentPassword !== undefined) {
+    // A password that is sent is always checked, however the caller signed in.
     const reserved = await reserveSignInAttempt(db, identityId, now.getTime());
     // A locked account does the same work and gets the same answer as a wrong guess.
     const matched = await verifyPassword(
@@ -545,7 +568,7 @@ export async function changePassword(
       reserved ? existing : DECOY_PASSWORD_RECORD,
     );
     if (!reserved || !matched) return { ok: false, reason: "current_invalid" };
-  } else if (!(now.getTime() - Date.parse(caller.session.createdAt) < RECENT_SIGN_IN_MS)) {
+  } else if (!recent) {
     return { ok: false, reason: "sign_in_again" };
   }
 

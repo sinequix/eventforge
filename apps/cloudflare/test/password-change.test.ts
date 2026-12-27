@@ -304,6 +304,68 @@ describe("changing a password", () => {
   });
 });
 
+describe("replacing a forgotten password", () => {
+  const used = new Date(NOW.getTime() - MINUTE).toISOString();
+
+  /** Signs ANA in with their emailed link and returns that session's headers. */
+  async function byLink(t: Awaited<ReturnType<typeof setup>>, at = used) {
+    const id = "66666666-6666-4666-8666-666666666666";
+    t.db.sqlite.exec(`update email_challenges set id = '${id}' where identity_id = '${ANA}'`);
+    vi.setSystemTime(new Date(at));
+    const response = await t.send("verify", JSON.stringify({ token: t.links[ANA] }));
+    vi.setSystemTime(NOW);
+    const { requestToken } = (await response.json()) as { requestToken: string };
+    return {
+      cookie: response.headers.get("set-cookie")!.split(";")[0]!,
+      "x-eventforge-request-token": requestToken,
+    };
+  }
+
+  it("needs no current password just after an emailed link, and closes other sessions", async () => {
+    const t = await setup();
+    const headers = await byLink(t);
+
+    const result = await t.change({ newPassword: NEW }, headers);
+
+    expect(result.status).toBe(200);
+    await expect(verifyPassword(NEW, t.stored()!)).resolves.toBe(true);
+    expect(t.sessions()).toHaveLength(1);
+  });
+
+  it("needs the current password once that sign-in is ten minutes old", async () => {
+    const t = await setup();
+    const headers = await byLink(t, ago(10 * MINUTE));
+
+    const result = await t.change({ newPassword: NEW }, headers);
+
+    expect(result.body.code).toBe("CURRENT_PASSWORD_REQUIRED");
+  });
+
+  it("still checks a current password that is sent", async () => {
+    const t = await setup();
+    const headers = await byLink(t);
+
+    const result = await t.change(
+      { currentPassword: "not the passphrase", newPassword: NEW },
+      headers,
+    );
+
+    expect(result.body.code).toBe("INVALID_CURRENT_PASSWORD");
+  });
+
+  it("is not opened by a password session that shares a link's time of use", async () => {
+    const t = await setup();
+    // HERE is not a link session; a link stamped with its creation time changes nothing.
+    t.db.sqlite.exec(
+      `update email_challenges set used_at = '${used}' where identity_id = '${ANA}'`,
+    );
+
+    const result = await t.change({ newPassword: NEW });
+
+    expect(result.body.code).toBe("CURRENT_PASSWORD_REQUIRED");
+  });
+});
+
 describe("setting a first password", () => {
   it("is allowed just after signing in", async () => {
     const t = await setup({ password: false, signedInAt: ago(10 * MINUTE - 1_000) });
