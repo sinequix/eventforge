@@ -407,3 +407,57 @@ Reusable pattern: block `challenges.cloudflare.com` to see the bot-check alert, 
 - To check on a hosted sign-in: **Account** lists sessions, **Sign out other
   sessions** asks first and keeps this one, and saving a password clears both
   fields. The button is absent on localhost and in the desktop app.
+
+## 2026-12-27 — panel states and demo notices (not yet run)
+
+- Decide every proposal: the approval queue shows its empty text.
+- Stop the control plane before loading: connectors, runs and audit say they
+  could not load.
+- With the agent queue or quota full, a demo event notice says the run is queued
+  or was not started instead of asking to review a proposal.
+
+## 2026-12-27 — hosted console page (not yet run)
+
+- Sign in on a hosted origin: the page says hosted data is not available and how
+  to run locally; the network log shows no control-plane requests.
+- "Account" opens account security; "Sign out" returns to the sign-in form.
+- On localhost and in the desktop app the full console still loads.
+
+## 2026-12-27 — readability and times (not yet run)
+
+- Both themes: small dim text (audit details, metric captions) is easier to read.
+- Old events and audit entries show hours or days, not thousands of minutes.
+- Desktop build: the logo shows in the header.
+
+## 2026-12-27 — event inspector (not yet run)
+
+- Click an event in the feed: a dialog shows its details, redacted payload as
+  text, and the runs, actions and audit entries that belong to it.
+- An unverified event is marked in the feed and warned about in the dialog.
+- Escape closes the dialog and focus returns to the event.
+
+## 2026-12-27 — audit search and export (not yet run)
+
+- In "Audit trail", search by text and filter by kind; "View all" lists every
+  entry in a scrolling area.
+- "Export JSON" downloads the entries that match, in the browser and in the
+  desktop app.
+
+## 2026-12-27 — workflows and policy (not yet run)
+
+- "Workflows & policy" lists every workflow with its trigger and approval mode;
+  opening one shows its allowlists. Nothing there can be edited.
+
+## 2026-12-27 — memory search (not yet run)
+
+- In "Project memory", search for words from an earlier event: results show
+  their origin, time and tags; unverified ones are marked.
+- The same search with spaces or a backslash works in the desktop app.
+- The fourth metric now counts enabled workflows.
+
+## 2026-12-27 — runtime and relay status (not yet run)
+
+- "Runtime & relay" shows health, runtime, agent runner and store, and the
+  relay state with its public URL once started.
+- Against a remote control plane, or one without a relay, it says the relay is
+  unavailable and the connection badge stays online.

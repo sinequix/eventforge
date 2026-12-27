@@ -241,6 +241,11 @@ const parseEvent: Parser<EventItem> = (value) => {
     signatureStatus: string(item.signatureStatus, "event.signatureStatus"),
     receivedAt: string(item.receivedAt, "event.receivedAt"),
     payload: record(item.payload, "event.payload"),
+    repository: optionalString(item.repository, "event.repository"),
+    occurredAt: optionalString(item.occurredAt, "event.occurredAt"),
+    providerDeliveryId: optionalString(item.providerDeliveryId, "event.providerDeliveryId"),
+    redactions:
+      item.redactions === undefined ? undefined : strings(item.redactions, "event.redactions"),
   };
 };
 const parseAction: Parser<ActionItem> = (value) => {
@@ -257,6 +262,7 @@ const parseAction: Parser<ActionItem> = (value) => {
     policyVersion: optionalNumber(item.policyVersion, "action.policyVersion"),
     expiresAt: optionalString(item.expiresAt, "action.expiresAt"),
     resources: item.resources === undefined ? undefined : parseResources(item.resources),
+    eventId: optionalString(item.eventId, "action.eventId"),
   };
 };
 const parseResources: Parser<NonNullable<ActionItem["resources"]>> = (value) => {
@@ -274,6 +280,83 @@ const parseRun: Parser<RunItem> = (value) => {
     summary: optionalString(item.summary, "run.summary"),
     startedAt: string(item.startedAt, "run.startedAt"),
     threadId: optionalString(item.threadId, "run.threadId"),
+    eventId: optionalString(item.eventId, "run.eventId"),
+  };
+};
+const parseHealth: Parser<HealthItem> = (value) => {
+  const item = record(value, "health");
+  const store = record(item.store, "health.store");
+  return {
+    ok: item.ok === true,
+    runtime: string(item.runtime, "health.runtime"),
+    runner: string(item.runner, "health.runner"),
+    storeMode: string(store.mode, "health.store.mode"),
+  };
+};
+const parseRelay: Parser<RelayItem> = (value) => {
+  const item = record(value, "relay");
+  return {
+    state: string(item.state, "relay.state"),
+    provider: optionalString(item.provider, "relay.provider"),
+    endpoint: optionalString(item.endpoint, "relay.endpoint"),
+    publicUrl: optionalString(item.publicUrl, "relay.publicUrl"),
+    tunnelName: optionalString(item.tunnelName, "relay.tunnelName"),
+    error: optionalString(item.error, "relay.error"),
+  };
+};
+
+/** 409 and 503 mean this control plane has no relay to report, which is not a failure. */
+async function relayStatus(signal?: AbortSignal): Promise<RelayItem> {
+  try {
+    return await request("/relay", parseRelay, { signal });
+  } catch (error) {
+    if (!(error instanceof ApiError) || (error.status !== 409 && error.status !== 503)) throw error;
+    let detail: unknown;
+    try {
+      detail = JSON.parse(error.message).error;
+    } catch {
+      // Not a JSON body; the status alone decides the wording.
+    }
+    return {
+      state: "unavailable",
+      error: typeof detail === "string" ? detail : "This control plane has no relay.",
+    };
+  }
+}
+const parseWorkflow: Parser<WorkflowItem> = (value) => {
+  const item = record(value, "workflow");
+  const trigger = record(item.trigger, "workflow.trigger");
+  const policy = record(item.policy, "workflow.policy");
+  if (typeof item.enabled !== "boolean")
+    throw new ApiError("Invalid response field: workflow.enabled.");
+  const list = (field: string) => strings(policy[field], `workflow.policy.${field}`);
+  return {
+    id: string(item.id, "workflow.id"),
+    name: string(item.name, "workflow.name"),
+    enabled: item.enabled,
+    trigger: {
+      provider: string(trigger.provider, "workflow.trigger.provider"),
+      topic: string(trigger.topic, "workflow.trigger.topic"),
+    },
+    filters: record(item.filters, "workflow.filters"),
+    agentProfile: string(item.agentProfile, "workflow.agentProfile"),
+    memoryScope: string(item.memoryScope, "workflow.memoryScope"),
+    policy: {
+      version: optionalNumber(policy.version, "workflow.policy.version"),
+      approvalMode: string(policy.approvalMode, "workflow.policy.approvalMode"),
+      allowedCapabilities: list("allowedCapabilities"),
+      allowedRepositories: list("allowedRepositories"),
+      allowedPaths: list("allowedPaths"),
+      allowedDomains: list("allowedDomains"),
+      allowedProviders: list("allowedProviders"),
+    },
+  };
+};
+const parseIngest: Parser<IngestResult> = (value) => {
+  const item = record(value, "event intake");
+  return {
+    duplicate: item.duplicate === true,
+    runs: item.runs === undefined ? undefined : array(parseRun, "runs")(item.runs),
   };
 };
 const parseAudit: Parser<AuditItem> = (value) => {
@@ -283,6 +366,7 @@ const parseAudit: Parser<AuditItem> = (value) => {
     kind: string(item.kind, "audit.kind"),
     message: string(item.message, "audit.message"),
     createdAt: string(item.createdAt, "audit.createdAt"),
+    subjectId: optionalString(item.subjectId, "audit.subjectId"),
   };
 };
 const parseMemory: Parser<MemoryItem> = (value) => {
@@ -292,6 +376,7 @@ const parseMemory: Parser<MemoryItem> = (value) => {
     text: string(item.text, "memory.text"),
     tags: strings(item.tags, "memory.tags"),
     createdAt: string(item.createdAt, "memory.createdAt"),
+    origin: optionalString(item.origin, "memory.origin"),
   };
 };
 const parseConnector: Parser<ConnectorItem> = (value) => {
@@ -349,13 +434,18 @@ export const api = {
   actions: (signal?: AbortSignal) => request("/actions", array(parseAction, "actions"), { signal }),
   runs: (signal?: AbortSignal) => request("/runs", array(parseRun, "runs"), { signal }),
   audit: (signal?: AbortSignal) => request("/audit", array(parseAudit, "audit"), { signal }),
-  memory: (signal?: AbortSignal) =>
-    request("/memory?q=CI", array(parseMemory, "memory"), { signal }),
+  health: (signal?: AbortSignal) => request("/health", parseHealth, { signal }),
+  relay: relayStatus,
+  workflows: (signal?: AbortSignal) =>
+    request("/workflows", array(parseWorkflow, "workflows"), { signal }),
+  // Encoded, because the desktop bridge refuses spaces, control characters and backslashes.
+  memory: (query: string, signal?: AbortSignal) =>
+    request(`/memory?q=${encodeURIComponent(query)}`, array(parseMemory, "memory"), { signal }),
   connectors: (signal?: AbortSignal) =>
     request("/connectors", array(parseConnector, "connectors"), { signal }),
   forges: (signal?: AbortSignal) => request("/forge", array(parseForge, "forge jobs"), { signal }),
   demo: (provider: "github" | "linear" | "sentry", signal?: AbortSignal) =>
-    request("/events/demo", passThrough, {
+    request("/events/demo", parseIngest, {
       method: "POST",
       body: JSON.stringify({ provider }),
       signal,
@@ -401,6 +491,10 @@ export type EventItem = {
   signatureStatus: string;
   receivedAt: string;
   payload: Record<string, unknown>;
+  repository?: string;
+  occurredAt?: string;
+  providerDeliveryId?: string;
+  redactions?: string[];
 };
 export type ActionItem = {
   id: string;
@@ -413,6 +507,7 @@ export type ActionItem = {
   version?: number;
   policyVersion?: number;
   expiresAt?: string;
+  eventId?: string;
   resources?: { provider?: string; repository?: string };
 };
 export type RunItem = {
@@ -421,9 +516,50 @@ export type RunItem = {
   summary?: string;
   startedAt: string;
   threadId?: string;
+  eventId?: string;
 };
-export type AuditItem = { id: string; kind: string; message: string; createdAt: string };
-export type MemoryItem = { id: string; text: string; tags: string[]; createdAt: string };
+export type IngestResult = { duplicate: boolean; runs?: RunItem[] };
+export type HealthItem = { ok: boolean; runtime: string; runner: string; storeMode: string };
+export type RelayItem = {
+  state: string;
+  provider?: string;
+  endpoint?: string;
+  publicUrl?: string;
+  tunnelName?: string;
+  error?: string;
+};
+export type WorkflowItem = {
+  id: string;
+  name: string;
+  enabled: boolean;
+  trigger: { provider: string; topic: string };
+  filters: Record<string, unknown>;
+  agentProfile: string;
+  memoryScope: string;
+  policy: {
+    version?: number;
+    approvalMode: string;
+    allowedCapabilities: string[];
+    allowedRepositories: string[];
+    allowedPaths: string[];
+    allowedDomains: string[];
+    allowedProviders: string[];
+  };
+};
+export type AuditItem = {
+  id: string;
+  kind: string;
+  message: string;
+  createdAt: string;
+  subjectId?: string;
+};
+export type MemoryItem = {
+  id: string;
+  text: string;
+  tags: string[];
+  createdAt: string;
+  origin?: string;
+};
 export type ConnectorItem = { provider: string; status: string; capabilities: string[] };
 export type ForgeItem = {
   id: string;

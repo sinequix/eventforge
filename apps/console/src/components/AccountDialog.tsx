@@ -2,12 +2,9 @@ import { X } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { useDialog } from "../use-dialog";
 import { accountApi, type AccountSession } from "./account-api";
+import { formatDate } from "./format";
 
 const DEVICES: Record<string, string> = { desktop: "Desktop", mobile: "Mobile" };
-
-function when(value: string): string {
-  return new Date(value).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" });
-}
 
 export function AccountDialog({ onClose }: { onClose: () => void }) {
   const [sessions, setSessions] = useState<AccountSession[]>();
@@ -113,7 +110,8 @@ export function AccountDialog({ onClose }: { onClose: () => void }) {
                 {session.current && <span className="warning-label ml-2">This session</span>}
               </p>
               <p className="muted-text mt-1 text-xs">
-                Signed in {when(session.createdAt)} · Last used {when(session.lastUsedAt)}
+                Signed in {formatDate(session.createdAt)} · Last used{" "}
+                {formatDate(session.lastUsedAt)}
               </p>
             </li>
           ))}

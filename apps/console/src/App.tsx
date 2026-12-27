@@ -5,32 +5,32 @@ import {
   Braces,
   ChevronRight,
   CircleAlert,
-  Clock3,
   FileCode2,
-  MemoryStick,
-  Moon,
   Play,
   ShieldCheck,
-  Sun,
+  Workflow,
 } from "lucide-react";
 import {
   api,
   explainDecisionError,
   type ActionItem,
   type DecisionFailure,
+  type EventItem,
   type ForgeItem,
 } from "./api";
-import { AccountDialog } from "./components/AccountDialog";
+import { AuditPanel } from "./components/AuditPanel";
+import { Brand } from "./components/Brand";
 import { ApprovalDialog, ForgeReviewDialog } from "./components/Dialogs";
-import { applyTheme, getInitialTheme, persistTheme, type Theme } from "./theme";
-import { type ConnectionStatus, type Resource, useDashboard } from "./use-dashboard";
+import { demoNotice } from "./components/demo-notice";
+import { EventInspector } from "./components/EventInspector";
+import { relativeTime } from "./components/format";
+import { MemoryPanel } from "./components/MemoryPanel";
+import { RuntimePanel } from "./components/RuntimePanel";
+import { ThemeControl } from "./components/ThemeControl";
+import { Panel, ResourceBoundary } from "./components/ui";
+import { WorkflowsPanel } from "./components/WorkflowsPanel";
+import { type ConnectionStatus, useDashboard } from "./use-dashboard";
 
-function relative(value: string): string {
-  return new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(
-    Math.round((new Date(value).getTime() - Date.now()) / 60_000),
-    "minute",
-  );
-}
 function providerColor(provider: string): string {
   return provider === "github"
     ? "provider-github"
@@ -39,9 +39,8 @@ function providerColor(provider: string): string {
       : "provider-sentry";
 }
 
-/** `hosted` means a hosted sign-in, which alone has an account to manage. */
-export default function App({ hosted = false }: { hosted?: boolean }) {
-  const [accountOpen, setAccountOpen] = useState(false);
+/** The operations console, for a local or desktop control plane. */
+export default function App() {
   const { resources, status, refreshing, refresh } = useDashboard();
   const state = useMemo(
     () => ({
@@ -49,7 +48,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
       actions: resources.actions.data,
       runs: resources.runs.data,
       audit: resources.audit.data,
-      memory: resources.memory.data,
+      workflows: resources.workflows.data,
       connectors: resources.connectors.data,
       forges: resources.forges.data,
     }),
@@ -65,8 +64,8 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   const [decisionFailure, setDecisionFailure] = useState<DecisionFailure>();
   const [selectedForge, setSelectedForge] = useState<ForgeItem>();
   const [selectedForgeFile, setSelectedForgeFile] = useState<string>();
-  const [theme, setTheme] = useState<Theme>(getInitialTheme);
   const [blockedDraft, setBlockedDraft] = useState<ForgeItem>();
+  const [inspected, setInspected] = useState<EventItem>();
 
   // A refresh that was already running when the draft was blocked does not include it.
   const forges =
@@ -92,11 +91,9 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   const runDemo = (provider: "github" | "linear" | "sentry") =>
     void perform(`demo:${provider}`, async () => {
       setNotice(`Receiving ${provider} event…`);
-      await api.demo(provider);
+      const result = await api.demo(provider);
       await refresh();
-      setNotice(
-        `${provider.charAt(0).toUpperCase()}${provider.slice(1)} event processed. Review the pending proposal.`,
-      );
+      setNotice(demoNotice(provider, result));
     });
   const decideAction = (approved: boolean, reason?: string) => {
     if (!selectedAction) return;
@@ -146,37 +143,14 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
           : "Connector draft rejected.",
       );
     });
-  const changeTheme = (nextTheme: Theme) => {
-    applyTheme(nextTheme);
-    persistTheme(nextTheme);
-    setTheme(nextTheme);
-  };
-
   return (
     <main className="console-shell min-h-screen">
       <div className="console-ambient fixed inset-0 -z-10" />
       <header className="mx-auto flex max-w-[1540px] items-center justify-between px-6 py-5 lg:px-10">
-        <div className="flex items-center gap-3">
-          <div className="brand-mark grid h-10 w-10 place-items-center rounded-xl">
-            <img className="h-7 w-7" src="/eventforge-mark.svg" alt="" aria-hidden="true" />
-          </div>
-          <div>
-            <h1 className="font-semibold tracking-tight">EventForge</h1>
-            <p className="brand-subtitle text-xs">Autonomous engineering operations</p>
-          </div>
-        </div>
+        <Brand />
         <div className="flex shrink-0 items-center gap-2 text-sm sm:gap-3">
           <ConnectionBadge status={status} />
-          <ThemeControl theme={theme} onChange={changeTheme} />
-          {hosted && (
-            <button
-              type="button"
-              className="quiet-button refresh-button"
-              onClick={() => setAccountOpen(true)}
-            >
-              Account
-            </button>
-          )}
+          <ThemeControl />
           <button
             className="quiet-button refresh-button hidden sm:inline-flex"
             disabled={refreshing}
@@ -262,10 +236,10 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
             color="amber"
           />
           <Metric
-            icon={<MemoryStick />}
-            label="Scoped memories"
-            value={state.memory.length}
-            detail="project-private context"
+            icon={<Workflow />}
+            label="Enabled workflows"
+            value={state.workflows.filter((workflow) => workflow.enabled).length}
+            detail={`${state.workflows.length} defined`}
             color="emerald"
           />
         </section>
@@ -281,48 +255,64 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
             >
               <div className="feed-list divide-y">
                 {state.events.slice(0, 7).map((event) => (
-                  <div key={event.id} className="flex items-center gap-3 py-3.5">
+                  <button
+                    type="button"
+                    key={event.id}
+                    className="flex w-full items-center gap-3 py-3.5 text-left"
+                    aria-haspopup="dialog"
+                    onClick={() => setInspected(event)}
+                  >
                     <span
                       className={`provider-badge rounded-md px-2 py-1 text-xs font-medium ${providerColor(event.provider)}`}
                     >
                       {event.provider}
                     </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium">
                         {event.topic}{" "}
-                        <span className="muted-text font-normal">· {event.signatureStatus}</span>
-                      </p>
-                      <p className="muted-text mt-0.5 text-xs">
+                        <span
+                          className={
+                            event.signatureStatus === "verified" || event.signatureStatus === "demo"
+                              ? "muted-text font-normal"
+                              : "validation-fail font-semibold"
+                          }
+                        >
+                          · {event.signatureStatus}
+                        </span>
+                      </span>
+                      <span className="muted-text mt-0.5 block text-xs">
                         {Object.keys(event.payload).length} normalized fields · secrets redacted
-                      </p>
-                    </div>
-                    <span className="muted-text text-xs">{relative(event.receivedAt)}</span>
-                  </div>
+                      </span>
+                    </span>
+                    <span className="muted-text text-xs">{relativeTime(event.receivedAt)}</span>
+                  </button>
                 ))}
               </div>
             </ResourceBoundary>
           </Panel>
           <Panel title="Connector health" icon={<Braces size={17} />}>
-            <div className="space-y-2.5">
-              {state.connectors.map((connector) => (
-                <div
-                  key={connector.provider}
-                  className="soft-card flex items-center justify-between rounded-lg px-3.5 py-3"
-                >
-                  <div>
-                    <p className="text-sm capitalize">{connector.provider}</p>
-                    <p className="muted-text mt-0.5 text-xs">
-                      {connector.capabilities.join(" · ")}
-                    </p>
-                  </div>
-                  <span
-                    className={`status-pill ${connector.status === "configured" ? "status-ready" : "status-demo"}`}
+            <ResourceBoundary resource={resources.connectors} empty="No connectors reported.">
+              <div className="space-y-2.5">
+                {state.connectors.map((connector) => (
+                  <div
+                    key={connector.provider}
+                    className="soft-card flex items-center justify-between rounded-lg px-3.5 py-3"
                   >
-                    {connector.status}
-                  </span>
-                </div>
-              ))}
-            </div>
+                    <div>
+                      <p className="text-sm capitalize">{connector.provider}</p>
+                      <p className="muted-text mt-0.5 text-xs">
+                        {connector.capabilities.join(" · ")}
+                      </p>
+                    </div>
+                    <span
+                      className={`status-pill ${connector.status === "configured" ? "status-ready" : "status-demo"}`}
+                    >
+                      {connector.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </ResourceBoundary>
           </Panel>
         </section>
         <section className="mt-5 grid gap-5 xl:grid-cols-[1.2fr_1fr]">
@@ -332,7 +322,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
             action={<span className="warning-label text-xs">Default: approval required</span>}
           >
             <ResourceBoundary
-              resource={resources.actions}
+              resource={{ ...resources.actions, data: pending }}
               empty="No pending writes. EventForge will never auto-approve a new workflow."
             >
               <div className="space-y-3">
@@ -360,29 +350,34 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
             </ResourceBoundary>
           </Panel>
           <Panel title="Agent run log" icon={<Bot size={17} />}>
-            <div className="space-y-3">
-              {state.runs.length === 0 && (
-                <Empty text="Investigations will appear here with resumable Codex thread IDs." />
-              )}
-              {state.runs.slice(0, 4).map((run) => (
-                <div key={run.id} className="soft-card rounded-lg p-3.5">
-                  <div className="mb-2 flex items-center justify-between">
-                    <span className="status-pill status-demo">
-                      {run.status.replaceAll("_", " ")}
-                    </span>
-                    <span className="muted-text text-xs">{relative(run.startedAt)}</span>
-                  </div>
-                  <p className="secondary-text line-clamp-2 text-sm leading-5">
-                    {run.summary ?? "Starting investigation…"}
-                  </p>
-                  {run.threadId && (
-                    <p className="thread-id mt-2 truncate font-mono text-[11px]">
-                      Codex thread · {run.threadId}
+            <ResourceBoundary
+              resource={resources.runs}
+              empty="Investigations will appear here with resumable Codex thread IDs."
+            >
+              <div className="space-y-3">
+                {state.runs.slice(0, 4).map((run) => (
+                  <div key={run.id} className="soft-card rounded-lg p-3.5">
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="status-pill status-demo">
+                        {run.status.replaceAll("_", " ")}
+                      </span>
+                      <span className="muted-text text-xs">{relativeTime(run.startedAt)}</span>
+                    </div>
+                    <p className="secondary-text line-clamp-2 text-sm leading-5">
+                      {run.summary ??
+                        (run.status === "queued"
+                          ? "Waiting for a free agent slot."
+                          : "Starting investigation…")}
                     </p>
-                  )}
-                </div>
-              ))}
-            </div>
+                    {run.threadId && (
+                      <p className="thread-id mt-2 truncate font-mono text-[11px]">
+                        Codex thread · {run.threadId}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </ResourceBoundary>
           </Panel>
         </section>
         <section className="mt-5 grid gap-5 xl:grid-cols-[1.15fr_.85fr]">
@@ -453,24 +448,12 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
               ))}
             </div>
           </Panel>
-          <Panel title="Memory & audit trail" icon={<Clock3 size={17} />}>
-            <div className="space-y-3">
-              {state.audit.length === 0 && (
-                <Empty text="Audit entries appear for every event, run, forge, and approval." />
-              )}
-              {state.audit.slice(0, 5).map((entry) => (
-                <div key={entry.id} className="flex gap-3">
-                  <div className="audit-dot mt-1.5 h-2 w-2 shrink-0 rounded-full" />
-                  <div>
-                    <p className="secondary-text text-sm leading-5">{entry.message}</p>
-                    <p className="dim-text mt-1 text-xs">
-                      {entry.kind.replaceAll("_", " ")} · {relative(entry.createdAt)}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </Panel>
+          <AuditPanel resource={resources.audit} />
+        </section>
+        <section className="mt-5 grid items-start gap-5 xl:grid-cols-2">
+          <WorkflowsPanel resource={resources.workflows} />
+          <MemoryPanel />
+          <RuntimePanel health={resources.health} relay={resources.relay} />
         </section>
       </section>
       {selectedAction && (
@@ -482,7 +465,15 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
           onDecide={decideAction}
         />
       )}
-      {accountOpen && <AccountDialog onClose={() => setAccountOpen(false)} />}
+      {inspected && (
+        <EventInspector
+          event={inspected}
+          runs={state.runs}
+          actions={state.actions}
+          audit={state.audit}
+          onClose={() => setInspected(undefined)}
+        />
+      )}
       {selectedForge && (
         <ForgeReviewDialog
           forge={selectedForge}
@@ -497,32 +488,6 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   );
 }
 
-function ThemeControl({ theme, onChange }: { theme: Theme; onChange: (theme: Theme) => void }) {
-  return (
-    <div className="theme-control" role="group" aria-label="Color theme">
-      <button
-        type="button"
-        className="theme-choice"
-        aria-label="Use light theme"
-        aria-pressed={theme === "light"}
-        onClick={() => onChange("light")}
-      >
-        <Sun size={15} />
-        <span className="hidden sm:inline">Light</span>
-      </button>
-      <button
-        type="button"
-        className="theme-choice"
-        aria-label="Use dark theme"
-        aria-pressed={theme === "dark"}
-        onClick={() => onChange("dark")}
-      >
-        <Moon size={15} />
-        <span className="hidden sm:inline">Dark</span>
-      </button>
-    </div>
-  );
-}
 function Metric({
   icon,
   label,
@@ -545,33 +510,6 @@ function Metric({
     </div>
   );
 }
-function Panel({
-  title,
-  icon,
-  action,
-  children,
-}: {
-  title: string;
-  icon: React.ReactNode;
-  action?: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="panel rounded-2xl p-5">
-      <div className="mb-4 flex items-center justify-between">
-        <h3 className="panel-title flex items-center gap-2 text-sm font-medium">
-          {icon}
-          {title}
-        </h3>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
-function Empty({ text }: { text: string }) {
-  return <div className="empty-state rounded-lg px-4 py-7 text-center text-sm">{text}</div>;
-}
 function ConnectionBadge({ status }: { status: ConnectionStatus }) {
   return (
     <span
@@ -579,34 +517,5 @@ function ConnectionBadge({ status }: { status: ConnectionStatus }) {
     >
       <span className="connection-indicator h-1.5 w-1.5 rounded-full" /> Control plane {status}
     </span>
-  );
-}
-function ResourceBoundary<T>({
-  resource,
-  empty,
-  children,
-}: {
-  resource: Resource<T[]>;
-  empty: string;
-  children: React.ReactNode;
-}) {
-  if (resource.loading && resource.data.length === 0)
-    return <Empty text="Loading control plane…" />;
-  if (resource.error && resource.data.length === 0)
-    return (
-      <div className="resource-error rounded-lg px-4 py-5 text-sm" role="alert">
-        Unable to load this panel: {resource.error}
-      </div>
-    );
-  if (resource.data.length === 0) return <Empty text={empty} />;
-  return (
-    <>
-      {resource.error && (
-        <p className="resource-warning mb-3 text-xs" role="status">
-          Showing cached data · refresh failed
-        </p>
-      )}
-      {children}
-    </>
   );
 }

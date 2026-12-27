@@ -57,6 +57,9 @@ async function call(path: string, body?: object): Promise<unknown> {
 }
 
 export const accountApi = {
+  async signOut(): Promise<void> {
+    await call("/api/auth/logout", {});
+  },
   async sessions(): Promise<AccountSession[]> {
     const { sessions } = (await call("/api/auth/sessions")) as { sessions?: unknown };
     if (!Array.isArray(sessions))

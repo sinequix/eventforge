@@ -2,8 +2,9 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 
-vi.mock("./App", () => ({
-  default: ({ hosted }: { hosted?: boolean }) => <p>{hosted ? "hosted" : "local"}</p>,
+vi.mock("./App", () => ({ default: () => <p>local</p> }));
+vi.mock("./components/HostedConsole", () => ({
+  HostedConsole: () => <p>hosted</p>,
 }));
 vi.mock("./SignInPage", () => ({
   default: ({ onSignedIn }: { onSignedIn: (session: object) => void }) => (
@@ -18,7 +19,7 @@ declare const jsdom: { reconfigure: (options: { url: string }) => void };
 it.each([
   ["http://localhost:5173/", "local"],
   ["https://eventforge.dev/console", "hosted"],
-])("offers account settings only after a hosted sign-in: %s", (url, expected) => {
+])("shows the gated page only after a hosted sign-in: %s", (url, expected) => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   jsdom.reconfigure({ url });
   const container = document.createElement("div");

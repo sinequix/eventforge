@@ -6,8 +6,10 @@ import {
   type ConnectorItem,
   type EventItem,
   type ForgeItem,
-  type MemoryItem,
+  type HealthItem,
+  type RelayItem,
   type RunItem,
+  type WorkflowItem,
 } from "./api";
 
 export type Resource<T> = {
@@ -22,9 +24,11 @@ type DashboardResources = {
   actions: Resource<ActionItem[]>;
   runs: Resource<RunItem[]>;
   audit: Resource<AuditItem[]>;
-  memory: Resource<MemoryItem[]>;
   connectors: Resource<ConnectorItem[]>;
   forges: Resource<ForgeItem[]>;
+  workflows: Resource<WorkflowItem[]>;
+  health: Resource<HealthItem | undefined>;
+  relay: Resource<RelayItem | undefined>;
 };
 
 type ResourceKey = keyof DashboardResources;
@@ -47,9 +51,11 @@ const initial: DashboardResources = {
   actions: empty<ActionItem[]>([]),
   runs: empty<RunItem[]>([]),
   audit: empty<AuditItem[]>([]),
-  memory: empty<MemoryItem[]>([]),
   connectors: empty<ConnectorItem[]>([]),
   forges: empty<ForgeItem[]>([]),
+  workflows: empty<WorkflowItem[]>([]),
+  health: empty<HealthItem | undefined>(undefined),
+  relay: empty<RelayItem | undefined>(undefined),
 };
 
 const loaders = {
@@ -57,12 +63,19 @@ const loaders = {
   actions: api.actions,
   runs: api.runs,
   audit: api.audit,
-  memory: api.memory,
   connectors: api.connectors,
   forges: api.forges,
+  workflows: api.workflows,
+  health: api.health,
+  relay: api.relay,
 } satisfies {
   [K in ResourceKey]: (signal?: AbortSignal) => Promise<DashboardResources[K]["data"]>;
 };
+
+// These change rarely. Polling them less keeps one console under a remote control
+// plane's limit of 120 requests a minute.
+const SLOW: ReadonlySet<ResourceKey> = new Set(["workflows", "health", "relay"]);
+const SLOW_INTERVAL_MS = 30_000;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Request failed.";
@@ -73,10 +86,12 @@ export function useDashboard(pollInterval = 5_000) {
   const [refreshing, setRefreshing] = useState(false);
   const inFlight = useRef<Promise<void> | undefined>(undefined);
   const controller = useRef<AbortController | undefined>(undefined);
+  const slowFetchedAt = useRef(0);
 
   // Replaces any fetch already running: its answers may predate a change, and
   // aborting it keeps them from overwriting newer ones.
-  const refresh = useCallback((): Promise<void> => {
+  const load = useCallback((includeSlow: boolean): Promise<void> => {
+    if (includeSlow) slowFetchedAt.current = Date.now();
     controller.current?.abort();
     const nextController = new AbortController();
     controller.current = nextController;
@@ -85,6 +100,7 @@ export function useDashboard(pollInterval = 5_000) {
     const operation = Promise.all(
       Object.entries(loaders).map(async ([untypedKey, loader]) => {
         const key = untypedKey as ResourceKey;
+        if (!includeSlow && SLOW.has(key)) return;
         try {
           const data = await loader(nextController.signal);
           if (nextController.signal.aborted) return;
@@ -113,6 +129,9 @@ export function useDashboard(pollInterval = 5_000) {
     return operation;
   }, []);
 
+  /** Fetches everything, as after a change or on request. */
+  const refresh = useCallback(() => load(true), [load]);
+
   useEffect(() => {
     let timer: number | undefined;
     // A hidden tab does not poll; returning to it fetches at once.
@@ -122,7 +141,7 @@ export function useDashboard(pollInterval = 5_000) {
       void refresh();
       // The timer waits for a slow fetch instead of replacing it.
       timer = window.setInterval(() => {
-        if (!inFlight.current) void refresh();
+        if (!inFlight.current) void load(Date.now() - slowFetchedAt.current >= SLOW_INTERVAL_MS);
       }, pollInterval);
     };
     follow();
@@ -134,10 +153,16 @@ export function useDashboard(pollInterval = 5_000) {
       controller.current = undefined;
       inFlight.current = undefined;
     };
-  }, [pollInterval, refresh]);
+  }, [pollInterval, refresh, load]);
 
   const status = useMemo<ConnectionStatus>(() => {
-    return getConnectionStatus(Object.values(resources));
+    // The slow ones report their own failures in their panels, and their answers
+    // are too old to say whether the control plane is reachable now.
+    return getConnectionStatus(
+      Object.entries(resources)
+        .filter(([key]) => !SLOW.has(key as ResourceKey))
+        .map(([, resource]) => resource),
+    );
   }, [resources]);
 
   return { resources, status, refreshing, refresh };

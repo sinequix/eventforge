@@ -2,6 +2,7 @@ import { Check, FileCode2, X } from "lucide-react";
 import { useCallback, useState } from "react";
 import type { ActionItem, DecisionFailure, ForgeItem } from "../api";
 import { useDialog } from "../use-dialog";
+import { formatDate } from "./format";
 
 type DecisionProps = {
   busy: boolean;
@@ -10,8 +11,7 @@ type DecisionProps = {
 };
 
 function expiry(value: string | undefined): string {
-  if (!value) return "No expiry set";
-  return new Date(value).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" });
+  return value ? formatDate(value) : "No expiry set";
 }
 
 type ApprovalProps = Omit<DecisionProps, "onDecide"> & {

@@ -7,7 +7,9 @@ const mockApi = vi.hoisted(() => ({
   actions: vi.fn(),
   runs: vi.fn(),
   audit: vi.fn(),
-  memory: vi.fn(),
+  workflows: vi.fn(),
+  health: vi.fn(),
+  relay: vi.fn(),
   connectors: vi.fn(),
   forges: vi.fn(),
 }));
@@ -63,6 +65,15 @@ describe("dashboard polling", () => {
     for (const mock of Object.values(mockApi)) mock.mockResolvedValue([]);
     await advance(1_000);
     expect(dashboard.status).toBe("online");
+  });
+
+  it("polls workflows and status less often than activity", async () => {
+    await mount();
+    await advance(5_000);
+    expect(mockApi.events).toHaveBeenCalledTimes(6);
+    expect(mockApi.health).toHaveBeenCalledTimes(1);
+    await advance(25_000);
+    expect(mockApi.health).toHaveBeenCalledTimes(2);
   });
 
   it("does not poll a hidden tab and refreshes when it returns", async () => {
