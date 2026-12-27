@@ -1,4 +1,4 @@
-import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type {
   EventEnvelope,
   Provider,
@@ -135,6 +135,8 @@ export function normalizeEvent(input: {
     dedupeKey: dedupeFor(input.provider, input.payload, input.deliveryId),
     providerDeliveryId: input.deliveryId,
     payloadStorage: "inline",
+    // Taken before redaction, so payloads that differ only in a redacted value stay distinct.
+    payloadChecksum: createHash("sha256").update(JSON.stringify(input.payload)).digest("hex"),
     payload: redacted.value as Record<string, unknown>,
     redactions: redacted.paths,
   };

@@ -1521,7 +1521,8 @@ describe("memory provenance", () => {
       });
     const verified = async () => {
       const expected = calls.length + 1;
-      const payload = JSON.stringify(failure);
+      // Each delivery is a new event: an identical body would be treated as a replay.
+      const payload = JSON.stringify({ ...failure, delivery: expected });
       const response = await app.inject({
         method: "POST",
         url: "/webhooks/github",

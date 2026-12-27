@@ -47,6 +47,16 @@ export type DecisionResult<T> = {
   message?: string;
 };
 
+/**
+ * The delivery id is a header the provider signature does not cover, so a signed
+ * delivery is also identified by its content.
+ */
+function dedupeKeys(event: EventEnvelope): string[] {
+  return event.signatureStatus === "verified" && event.payloadChecksum
+    ? [event.dedupeKey, `content:${event.provider}:${event.workspaceId}:${event.payloadChecksum}`]
+    : [event.dedupeKey];
+}
+
 export class EventForgeStore {
   readonly memory = new ScopedMemory();
   #events: EventEnvelope[] = [];
@@ -76,7 +86,7 @@ export class EventForgeStore {
   hydrate(snapshot: StateSnapshot): void {
     const newestFirst = <T>(items: T[] | undefined) => [...(items ?? [])].reverse();
     this.#events = newestFirst(snapshot.events);
-    this.#dedupe = new Set(this.#events.map((event) => event.dedupeKey));
+    this.#dedupe = new Set(this.#events.flatMap(dedupeKeys));
     this.#workflows = newestFirst(snapshot.workflows);
     this.#actions = newestFirst(snapshot.actions);
     this.#runs = newestFirst(snapshot.runs);
@@ -114,12 +124,14 @@ export class EventForgeStore {
   }
 
   appendEvent(event: EventEnvelope): { created: boolean; event: EventEnvelope } {
-    if (this.#dedupe.has(event.dedupeKey))
+    const keys = dedupeKeys(event);
+    const seen = keys.find((key) => this.#dedupe.has(key));
+    if (seen)
       return {
         created: false,
-        event: this.#events.find((item) => item.dedupeKey === event.dedupeKey) ?? event,
+        event: this.#events.find((item) => dedupeKeys(item).includes(seen)) ?? event,
       };
-    this.#dedupe.add(event.dedupeKey);
+    for (const key of keys) this.#dedupe.add(key);
     this.#events.unshift(event);
     this.#emit("events", event.id, event.workspaceId, event);
     this.audit(

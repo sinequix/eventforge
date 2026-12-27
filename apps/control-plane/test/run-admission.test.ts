@@ -26,8 +26,10 @@ async function heldApp(store = new EventForgeStore()) {
         }),
     },
   });
+  let sequence = 0;
   const webhook = (topic: string, body: Record<string, unknown>) => {
-    const payload = JSON.stringify(body);
+    // Each call is a new delivery: an identical body would be treated as a replay.
+    const payload = JSON.stringify({ ...body, sequence: (sequence += 1) });
     return app.inject({
       method: "POST",
       url: "/webhooks/github",
