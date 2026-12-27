@@ -435,3 +435,10 @@ Reusable pattern: block `challenges.cloudflare.com` to see the bot-check alert, 
   text, and the runs, actions and audit entries that belong to it.
 - An unverified event is marked in the feed and warned about in the dialog.
 - Escape closes the dialog and focus returns to the event.
+
+## 2026-12-27 — audit search and export (not yet run)
+
+- In "Audit trail", search by text and filter by kind; "View all" lists every
+  entry in a scrolling area.
+- "Export JSON" downloads the entries that match, in the browser and in the
+  desktop app.

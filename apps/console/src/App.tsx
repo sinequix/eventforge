@@ -5,7 +5,6 @@ import {
   Braces,
   ChevronRight,
   CircleAlert,
-  Clock3,
   FileCode2,
   MemoryStick,
   Play,
@@ -19,6 +18,7 @@ import {
   type EventItem,
   type ForgeItem,
 } from "./api";
+import { AuditPanel } from "./components/AuditPanel";
 import { Brand } from "./components/Brand";
 import { ApprovalDialog, ForgeReviewDialog } from "./components/Dialogs";
 import { demoNotice } from "./components/demo-notice";
@@ -445,26 +445,7 @@ export default function App() {
               ))}
             </div>
           </Panel>
-          <Panel title="Memory & audit trail" icon={<Clock3 size={17} />}>
-            <ResourceBoundary
-              resource={resources.audit}
-              empty="Audit entries appear for every event, run, forge, and approval."
-            >
-              <div className="space-y-3">
-                {state.audit.slice(0, 5).map((entry) => (
-                  <div key={entry.id} className="flex gap-3">
-                    <div className="audit-dot mt-1.5 h-2 w-2 shrink-0 rounded-full" />
-                    <div>
-                      <p className="secondary-text text-sm leading-5">{entry.message}</p>
-                      <p className="dim-text mt-1 text-xs">
-                        {entry.kind.replaceAll("_", " ")} · {relativeTime(entry.createdAt)}
-                      </p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </ResourceBoundary>
-          </Panel>
+          <AuditPanel resource={resources.audit} />
         </section>
       </section>
       {selectedAction && (
