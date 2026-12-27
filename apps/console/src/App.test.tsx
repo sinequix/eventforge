@@ -172,6 +172,14 @@ describe("operations console", () => {
     expect(container.querySelector('[role="dialog"]')).toBeNull();
   });
 
+  it("shows the account button only for a hosted sign-in", async () => {
+    act(() => root.render(<App />));
+    await flush();
+    expect(() => button("Account")).toThrow();
+    act(() => root.render(<App hosted />));
+    expect(button("Account")).toBeDefined();
+  });
+
   it("reports partial failures as degraded instead of hiding them", async () => {
     mockApi.audit.mockRejectedValue(new Error("audit unavailable"));
     act(() => root.render(<App />));

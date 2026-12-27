@@ -390,3 +390,10 @@ Reusable pattern: on `/console`, expect no Ahrefs, PostHog or GA requests; on `h
 - To check: stop the control plane. The badge turns `offline` and returns to
   `online` once it restarts, without reloading. Hide the tab and confirm the
   requests stop, then return and confirm one refresh runs at once.
+
+## 2026-12-27 — account security panel
+
+- Not yet run in a browser; covered by jsdom tests only.
+- To check on a hosted sign-in: **Account** lists sessions, **Sign out other
+  sessions** asks first and keeps this one, and saving a password clears both
+  fields. The button is absent on localhost and in the desktop app.

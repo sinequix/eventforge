@@ -20,6 +20,7 @@ import {
   type DecisionFailure,
   type ForgeItem,
 } from "./api";
+import { AccountDialog } from "./components/AccountDialog";
 import { ApprovalDialog, ForgeReviewDialog } from "./components/Dialogs";
 import { applyTheme, getInitialTheme, persistTheme, type Theme } from "./theme";
 import { type ConnectionStatus, type Resource, useDashboard } from "./use-dashboard";
@@ -38,7 +39,9 @@ function providerColor(provider: string): string {
       : "provider-sentry";
 }
 
-export default function App() {
+/** `hosted` means a hosted sign-in, which alone has an account to manage. */
+export default function App({ hosted = false }: { hosted?: boolean }) {
+  const [accountOpen, setAccountOpen] = useState(false);
   const { resources, status, refreshing, refresh } = useDashboard();
   const state = useMemo(
     () => ({
@@ -165,6 +168,15 @@ export default function App() {
         <div className="flex shrink-0 items-center gap-2 text-sm sm:gap-3">
           <ConnectionBadge status={status} />
           <ThemeControl theme={theme} onChange={changeTheme} />
+          {hosted && (
+            <button
+              type="button"
+              className="quiet-button refresh-button"
+              onClick={() => setAccountOpen(true)}
+            >
+              Account
+            </button>
+          )}
           <button
             className="quiet-button refresh-button hidden sm:inline-flex"
             disabled={refreshing}
@@ -470,6 +482,7 @@ export default function App() {
           onDecide={decideAction}
         />
       )}
+      {accountOpen && <AccountDialog onClose={() => setAccountOpen(false)} />}
       {selectedForge && (
         <ForgeReviewDialog
           forge={selectedForge}
