@@ -29,6 +29,7 @@ import {
   type Provider,
   type WorkflowDefinition,
 } from "@eventforge/core";
+import { reconcileBuiltinWorkflows } from "./builtin-workflows.js";
 import { createRunner, type AgentResult, type AgentRunner } from "./runner.js";
 import { RunQueue } from "./run-queue.js";
 import { proposalContent } from "./proposal.js";
@@ -355,15 +356,23 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
   const apiToken = runtime.mode === "remote" ? undefined : process.env.EVENTFORGE_API_TOKEN;
   const notifier =
     options.notifier === undefined ? createNotifierFromEnv(process.env, app.log) : options.notifier;
-  // Built-ins are defined by configuration: stable ids, and the current config replaces
-  // any persisted copy on startup (policy edits to a built-in last until restart).
-  const builtin = (key: string, workflow: WorkflowDefinition) =>
-    store.addWorkflow({ ...workflow, id: builtinWorkflowId(workflow.workspaceId, key) });
-  builtin("ci-check-run", createDefaultWorkflow(allowedRepositories));
-  builtin("ci-workflow-run", createWorkflowRunFailureWorkflow(allowedRepositories));
-  builtin("issues", createIssueReviewWorkflow("issues", allowedRepositories));
-  builtin("issue-comments", createIssueReviewWorkflow("issue_comment", allowedRepositories));
-  builtin("pull-requests", createPullRequestReviewWorkflow(allowedRepositories));
+  // Built-ins have stable ids; stored policy edits and enabled flags survive restarts.
+  const builtin = (key: string, workflow: WorkflowDefinition) => ({
+    ...workflow,
+    id: builtinWorkflowId(workflow.workspaceId, key),
+  });
+  reconcileBuiltinWorkflows(
+    store,
+    [
+      builtin("ci-check-run", createDefaultWorkflow(allowedRepositories)),
+      builtin("ci-workflow-run", createWorkflowRunFailureWorkflow(allowedRepositories)),
+      builtin("issues", createIssueReviewWorkflow("issues", allowedRepositories)),
+      builtin("issue-comments", createIssueReviewWorkflow("issue_comment", allowedRepositories)),
+      builtin("pull-requests", createPullRequestReviewWorkflow(allowedRepositories)),
+    ],
+    process.env.EVENTFORGE_ALLOWED_REPOS?.trim() ? allowedRepositories : undefined,
+    app.log,
+  );
 
   await app.register(cors, {
     origin: (origin, callback) =>
