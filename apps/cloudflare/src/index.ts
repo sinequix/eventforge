@@ -309,18 +309,36 @@ export function safeReason(error: unknown): SafeDeliveryReason {
   return "internal_error";
 }
 
+/** A queue consumer's claim: the attempt it took and the lease it wrote. */
+type Claim = { attempt: number; lease: string };
+
+/**
+ * True only while a claim is current and the delivery has not reached a terminal
+ * state. Binds: delivery id, workspace id, attempt, lease.
+ */
+const OWNED_DELIVERY =
+  "id = ? and workspace_id = ? and status = 'processing' and attempts_count = ? and lease_expires_at = ?";
+
 async function quarantine(
   env: Env,
   delivery: IngestMessage,
   reason: SafeDeliveryReason,
   now = new Date(),
+  claimed?: Claim,
 ): Promise<boolean> {
   const timestamp = now.toISOString();
   const retainUntil = new Date(now.getTime() + 30 * 24 * 60 * 60_000).toISOString();
   const results = await env.EVENTS_DB.batch([
     env.EVENTS_DB.prepare(
-      "update deliveries set status = 'quarantined', safe_reason = ?, quarantined_at = ?, updated_at = ?, lease_expires_at = null where id = ? and workspace_id = ? and status not in ('completed','quarantined','rejected')",
-    ).bind(reason, timestamp, timestamp, delivery.deliveryId, delivery.workspaceId),
+      `update deliveries set status = 'quarantined', safe_reason = ?, quarantined_at = ?, updated_at = ?, lease_expires_at = null where ${claimed ? OWNED_DELIVERY : "id = ? and workspace_id = ? and status not in ('completed','quarantined','rejected')"}`,
+    ).bind(
+      reason,
+      timestamp,
+      timestamp,
+      delivery.deliveryId,
+      delivery.workspaceId,
+      ...(claimed ? [claimed.attempt, claimed.lease] : []),
+    ),
     env.EVENTS_DB.prepare(
       "insert into delivery_dlq (delivery_id,workspace_id,safe_reason,correlation_id,attempts_count,quarantined_at,retain_until) select id,workspace_id,?,?,attempts_count,?,? from deliveries where id = ? and workspace_id = ? and status = 'quarantined' and safe_reason = ? on conflict(delivery_id) do nothing",
     ).bind(
@@ -582,6 +600,9 @@ export default {
     for (const message of batch.messages) {
       const now = new Date();
       const body = message.body;
+      // Set once this consumer's claim lands. From then on every write about this
+      // delivery requires that the claim is still the current one.
+      let claimed: Claim | undefined;
       try {
         const installation = await verifiedInstallationById(
           env,
@@ -654,8 +675,9 @@ export default {
           message.ack();
           continue;
         }
+        claimed = { attempt, lease };
         await env.EVENTS_DB.prepare(
-          "insert into delivery_attempts (id,workspace_id,delivery_id,attempt_number,operation,status,billing_effect,lease_expires_at,started_at) values (?,?,?,?,?,'processing','none',?,?)",
+          "insert into delivery_attempts(id,workspace_id,delivery_id,attempt_number,operation,status,billing_effect,lease_expires_at,started_at) values (?,?,?,?,?,'processing','none',?,?)",
         )
           .bind(
             crypto.randomUUID(),
@@ -675,20 +697,26 @@ export default {
         )
           throw new DeliveryFailure("payload_corrupt");
         const outcomeKey = deliveryIdempotencyKey(body.workspaceId, body.deliveryId);
+        const fence = [body.deliveryId, body.workspaceId, attempt, lease] as const;
+        // One transaction. A conditional update that matches nothing does not stop
+        // later statements, so each write carries the fence itself. The delivery
+        // update goes last because it is what makes the fence false.
         await env.EVENTS_DB.batch([
           env.EVENTS_DB.prepare(
-            "insert into delivery_outcomes (id,workspace_id,delivery_id,idempotency_key,created_at) values (?,?,?,?,?) on conflict(workspace_id,idempotency_key) do nothing",
-          ).bind(crypto.randomUUID(), body.workspaceId, body.deliveryId, outcomeKey, timestamp),
+            `insert into delivery_outcomes (id,workspace_id,delivery_id,idempotency_key,created_at) select ?,workspace_id,id,?,? from deliveries where ${OWNED_DELIVERY} on conflict(workspace_id,idempotency_key) do nothing`,
+          ).bind(crypto.randomUUID(), outcomeKey, timestamp, ...fence),
           env.EVENTS_DB.prepare(
-            "insert into delivery_usage_records (id,workspace_id,delivery_id,idempotency_key,created_at) values (?,?,?,?,?) on conflict(workspace_id,idempotency_key) do nothing",
-          ).bind(crypto.randomUUID(), body.workspaceId, body.deliveryId, outcomeKey, timestamp),
+            `insert into delivery_usage_records (id,workspace_id,delivery_id,idempotency_key,created_at) select ?,workspace_id,id,?,? from deliveries where ${OWNED_DELIVERY} on conflict(workspace_id,idempotency_key) do nothing`,
+          ).bind(crypto.randomUUID(), outcomeKey, timestamp, ...fence),
           env.EVENTS_DB.prepare(
-            "update delivery_attempts set status = 'completed', finished_at = ?, lease_expires_at = null where workspace_id = ? and delivery_id = ? and attempt_number = ?",
-          ).bind(timestamp, body.workspaceId, body.deliveryId, attempt),
+            `update delivery_attempts set status = 'completed', finished_at = ?, lease_expires_at = null where workspace_id = ? and delivery_id = ? and attempt_number = ? and exists (select 1 from deliveries where ${OWNED_DELIVERY})`,
+          ).bind(timestamp, body.workspaceId, body.deliveryId, attempt, ...fence),
           env.EVENTS_DB.prepare(
-            "update deliveries set status = 'completed', completed_at = ?, lease_expires_at = null, updated_at = ? where id = ? and workspace_id = ?",
-          ).bind(timestamp, timestamp, body.deliveryId, body.workspaceId),
+            `update deliveries set status = 'completed', completed_at = ?, lease_expires_at = null, updated_at = ? where ${OWNED_DELIVERY}`,
+          ).bind(timestamp, timestamp, ...fence),
         ]);
+        // Acked either way: if the claim was lost, whoever took the delivery over
+        // has already settled it or holds its own queue message.
         message.ack();
       } catch (error) {
         const reason = safeReason(error);
@@ -707,11 +735,12 @@ export default {
           jitterKey: body.deliveryId,
         });
         if (next.state === "quarantined") {
-          await quarantine(env, body, next.reason, now);
+          await quarantine(env, body, next.reason, now, claimed);
           message.ack();
         } else {
-          await env.EVENTS_DB.prepare(
-            "update deliveries set status = 'retrying', safe_reason = ?, next_retry_at = ?, lease_expires_at = null, updated_at = ? where id = ? and workspace_id = ?",
+          // Without a claim, only a delivery nobody is processing may be moved.
+          const transition = await env.EVENTS_DB.prepare(
+            `update deliveries set status = 'retrying', safe_reason = ?, next_retry_at = ?, lease_expires_at = null, updated_at = ? where ${claimed ? OWNED_DELIVERY : "id = ? and workspace_id = ? and status in ('accepted','queued','retrying')"}`,
           )
             .bind(
               reason,
@@ -719,9 +748,11 @@ export default {
               now.toISOString(),
               body.deliveryId,
               body.workspaceId,
+              ...(claimed ? [claimed.attempt, claimed.lease] : []),
             )
             .run();
-          message.retry({ delaySeconds: next.delaySeconds });
+          if (claimed && Number(transition.meta.changes ?? 0) === 0) message.ack();
+          else message.retry({ delaySeconds: next.delaySeconds });
         }
       }
     }

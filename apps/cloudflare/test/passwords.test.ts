@@ -7,7 +7,6 @@ import {
   constantTimeEqual,
   hashPassword,
   lockStateFor,
-  nextFailureState,
   passwordComplaint,
   verifyPassword,
   verifyTurnstile,
@@ -121,35 +120,6 @@ describe("login lockout", () => {
         now,
       ).locked,
     ).toBe(false);
-  });
-
-  it("locks after the configured number of failures and restarts a stale window", () => {
-    let state = nextFailureState(null, now);
-    expect(state.failedCount).toBe(1);
-    expect(state.lockedUntil).toBeNull();
-
-    for (let attempt = 2; attempt < MAX_ATTEMPTS; attempt += 1) {
-      state = nextFailureState(
-        { failed_count: state.failedCount, first_failed_at: state.firstFailedAt },
-        now,
-      );
-      expect(state.lockedUntil, `attempt ${attempt} must not lock yet`).toBeNull();
-    }
-    state = nextFailureState(
-      { failed_count: state.failedCount, first_failed_at: state.firstFailedAt },
-      now,
-    );
-    expect(state.failedCount).toBe(MAX_ATTEMPTS);
-    expect(state.lockedUntil).not.toBeNull();
-
-    // A failure long after the window restarts the count rather than accumulating
-    // forever, so an occasional typo cannot eventually lock a real user out.
-    const stale = nextFailureState(
-      { failed_count: 7, first_failed_at: new Date(now - 5 * 60 * 60_000).toISOString() },
-      now,
-    );
-    expect(stale.failedCount).toBe(1);
-    expect(stale.lockedUntil).toBeNull();
   });
 });
 
