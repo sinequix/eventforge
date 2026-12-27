@@ -4,6 +4,7 @@ import ConsoleGate from "./ConsoleGate";
 import AiInfoPage from "./AiInfoPage";
 import FeaturesPage from "./FeaturesPage";
 import LandingPage from "./LandingPage";
+import { captureSignInToken } from "./SignInPage";
 import WaitlistPage from "./WaitlistPage";
 import { initializeAnalytics } from "./analytics";
 import "./styles.css";
@@ -45,6 +46,7 @@ const isWaitlistRoute = window.location.pathname === "/waitlist";
 const isFeaturesRoute = window.location.pathname === "/features";
 const isAiInfoRoute =
   window.location.pathname === "/ai-info" || window.location.pathname === "/ai-info/";
+captureSignInToken();
 applyTheme(getInitialTheme());
 void initializeAnalytics();
 registerWebMcpTool();

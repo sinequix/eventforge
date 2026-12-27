@@ -54,6 +54,28 @@ it("serves the console SPA on production instead of a sign-in gate", async () =>
   expect(await response.text()).toContain("console");
 });
 
+it("adds a script policy without analytics hosts to console documents only", async () => {
+  const assets = {
+    fetch: async () =>
+      new Response("<html></html>", {
+        headers: { "content-security-policy": "default-src 'self'" },
+      }),
+  };
+  const get = (path: string) =>
+    worker.fetch(new Request(`https://eventforge.dev${path}`), { ASSETS: assets });
+
+  for (const path of ["/console", "/console/settings"]) {
+    const response = await get(path);
+    // A second policy only narrows the first: browsers enforce both.
+    expect(response.headers.get("content-security-policy")).toBe(
+      "default-src 'self', script-src 'self' https://challenges.cloudflare.com",
+    );
+    expect(response.headers.get("referrer-policy")).toBe("strict-origin");
+  }
+  const landing = await get("/");
+  expect(landing.headers.get("content-security-policy")).toBe("default-src 'self'");
+});
+
 it("proxies /api on production so the session cookie can stay SameSite=Strict", async () => {
   const originalFetch = globalThis.fetch;
   const fetchMock = vi.fn(

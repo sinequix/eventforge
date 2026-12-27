@@ -1,4 +1,9 @@
+// @vitest-environment-options {"url": "https://eventforge.dev/"}
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const indexHtml = readFileSync(resolve("index.html"), "utf8");
 
 type AnalyticsWindow = Window & {
   dataLayer?: unknown[];
@@ -40,7 +45,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.resetModules();
-  document.querySelectorAll("script[data-eventforge-ga]").forEach((script) => script.remove());
+  document.querySelectorAll("script").forEach((script) => script.remove());
   delete (window as AnalyticsWindow).dataLayer;
   delete (window as AnalyticsWindow).gtag;
 });
@@ -167,4 +172,61 @@ describe("captureEvent attribution", () => {
       $initial_referring_domain: "$direct",
     });
   });
+
+  it("removes sign-in tokens from the page URL, referrer and stored first touch", async () => {
+    Object.defineProperty(document, "referrer", {
+      configurable: true,
+      value: "https://eventforge.dev/console?token=in-referrer",
+    });
+    window.history.pushState({}, "", "/waitlist?token=in-address&utm_source=hn");
+    memoryStorage.set(
+      "eventforge-first-touch",
+      JSON.stringify({ $initial_referrer: "https://eventforge.dev/console?token=stored" }),
+    );
+
+    const payload = await capturePayload("page_view");
+
+    expect(JSON.stringify(payload)).not.toContain("token=");
+    expect(payload.properties.$referrer).toBe("https://eventforge.dev/console");
+    expect(payload.properties.$current_url).toBe("https://eventforge.dev/waitlist?utm_source=hn");
+    expect(payload.properties.$set_once).toEqual({
+      $initial_referrer: "https://eventforge.dev/console",
+    });
+  });
+});
+
+describe("analytics routes", () => {
+  it("loads the Ahrefs script from code on a public page", async () => {
+    window.history.pushState({}, "", "/");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("runtime config unavailable")));
+    const { initializeAnalytics } = await loadAnalytics();
+
+    await initializeAnalytics();
+
+    const script = document.querySelector<HTMLScriptElement>(
+      'script[src="https://analytics.ahrefs.com/analytics.js"]',
+    );
+    expect(script?.dataset.key).toBeTruthy();
+  });
+
+  it("loads and sends nothing on the console, also after client-side navigation", async () => {
+    vi.stubEnv("VITE_POSTHOG_KEY", "phc_test");
+    vi.stubEnv("VITE_GA_MEASUREMENT_ID", "G-TEST123456");
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 404 }));
+    vi.stubGlobal("fetch", fetchMock);
+    window.history.pushState({}, "", "/console");
+    const { captureEvent, initializeAnalytics } = await loadAnalytics();
+
+    await initializeAnalytics();
+    window.history.pushState({}, "", "/console/settings");
+    captureEvent("page_view");
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(document.querySelectorAll("script")).toHaveLength(0);
+  });
+});
+
+it("loads no third-party script from the HTML document", () => {
+  const document = new DOMParser().parseFromString(indexHtml, "text/html");
+  expect(document.querySelectorAll('script[src^="http"]')).toHaveLength(0);
 });

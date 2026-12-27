@@ -45,6 +45,24 @@ export type Session = {
 };
 
 let requestToken: string | undefined;
+let signInToken: string | undefined;
+
+// Called by main.tsx before anything else runs: moves a one-time link token from
+// the address bar into memory, so no script, referrer or history entry sees it.
+export function captureSignInToken(): void {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has("token")) return;
+  signInToken = url.searchParams.get("token") || undefined;
+  url.searchParams.delete("token");
+  window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+}
+
+// Hands the token out once, so StrictMode's repeated effect cannot submit it twice.
+function takeSignInToken(): string | undefined {
+  const token = signInToken;
+  signInToken = undefined;
+  return token;
+}
 
 export function getRequestToken(): string | undefined {
   return requestToken;
@@ -140,9 +158,9 @@ export default function SignInPage({ onSignedIn }: { onSignedIn: (session: Sessi
     })();
   }, []);
 
-  // A token in the URL means the operator followed a one-time link.
+  // A captured token means the operator followed a one-time link.
   useEffect(() => {
-    const token = new URLSearchParams(window.location.search).get("token");
+    const token = takeSignInToken();
     if (!token) return;
     void (async () => {
       setVerifying(true);
@@ -159,8 +177,6 @@ export default function SignInPage({ onSignedIn }: { onSignedIn: (session: Sessi
       }
       const body = (await response.json()) as { requestToken: string };
       requestToken = body.requestToken;
-      // Strip the token so it is not left in browser history.
-      window.history.replaceState({}, "", "/console");
       const session = await fetchSession();
       setVerifying(false);
       if (session) onSignedIn(session);

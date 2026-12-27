@@ -26,6 +26,36 @@ const ANONYMOUS_ID_KEY = "eventforge-anonymous-id";
 const FIRST_TOUCH_KEY = "eventforge-first-touch";
 const UTM_KEYS = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"] as const;
 const DIRECT = "$direct";
+const AHREFS_SRC = "https://analytics.ahrefs.com/analytics.js";
+const AHREFS_KEY = "Tx2cmkaEeIcHdmDK4+P9Pw";
+
+// No analytics on the signed-in console, in the desktop shell or on a developer
+// machine. Checked at every send so a later route change is covered too.
+export function isAnalyticsAllowed(
+  location: Pick<Location, "hostname" | "pathname"> = window.location,
+): boolean {
+  if (window.eventforgeDesktop) return false;
+  const { hostname, pathname } = location;
+  if (
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    hostname === "[::1]" ||
+    /^127(\.\d{1,3}){3}$/.test(hostname)
+  )
+    return false;
+  return pathname !== "/console" && !pathname.startsWith("/console/");
+}
+
+function withoutSignInToken(value: string): string {
+  try {
+    const url = new URL(value);
+    if (!url.searchParams.has("token")) return value;
+    url.searchParams.delete("token");
+    return url.toString();
+  } catch {
+    return value;
+  }
+}
 
 type FirstTouchProperties = {
   $initial_referrer?: string;
@@ -85,7 +115,8 @@ function readStoredFirstTouch(): FirstTouchProperties | undefined {
     ];
     for (const key of keys) {
       const value = record[key];
-      if (typeof value === "string" && value) stored[key] = value;
+      // Values stored by earlier releases may still carry a token.
+      if (typeof value === "string" && value) stored[key] = withoutSignInToken(value);
     }
     return Object.keys(stored).length > 0 ? stored : undefined;
   } catch {
@@ -117,11 +148,11 @@ function firstTouchProperties(
 }
 
 function attributionProperties(): Record<string, unknown> {
-  const referrer = document.referrer.trim() || DIRECT;
+  const referrer = withoutSignInToken(document.referrer.trim()) || DIRECT;
   const domain = referrer === DIRECT ? DIRECT : (referringDomain(referrer) ?? DIRECT);
   const utm = utmFromSearch(window.location.search);
   return {
-    $current_url: window.location.href,
+    $current_url: withoutSignInToken(window.location.href),
     $host: window.location.host,
     product: "eventforge",
     $referrer: referrer,
@@ -156,7 +187,18 @@ function initializeGoogleAnalytics(): void {
   document.head.append(script);
 }
 
+// Injected here, not written in index.html, so it only exists where analytics is allowed.
+function initializeAhrefs(): void {
+  if (document.querySelector(`script[src="${AHREFS_SRC}"]`)) return;
+  const script = document.createElement("script");
+  script.async = true;
+  script.dataset.key = AHREFS_KEY;
+  script.src = AHREFS_SRC;
+  document.head.append(script);
+}
+
 export function captureEvent(event: string, properties: AnalyticsProperties = {}): void {
+  if (!isAnalyticsAllowed()) return;
   const payload = {
     api_key: analyticsConfig.posthogKey,
     event,
@@ -180,7 +222,8 @@ export function captureEvent(event: string, properties: AnalyticsProperties = {}
 }
 
 export function initializeAnalytics(): Promise<void> {
-  if (typeof window === "undefined") return Promise.resolve();
+  if (typeof window === "undefined" || !isAnalyticsAllowed()) return Promise.resolve();
+  initializeAhrefs();
   return fetch("/analytics-config.json", { cache: "no-store" })
     .then((response) => (response.ok ? response.json() : undefined))
     .then((config: PublicAnalyticsConfig | undefined) => {
@@ -197,6 +240,7 @@ export function initializeAnalytics(): Promise<void> {
     })
     .catch(() => undefined)
     .finally(() => {
+      if (!isAnalyticsAllowed()) return;
       initializeGoogleAnalytics();
       captureEvent("page_view");
     });

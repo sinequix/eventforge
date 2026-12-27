@@ -22,6 +22,11 @@ const securityHeaders = {
   "x-frame-options": "DENY",
 };
 
+// Added next to the policy from _headers, and browsers enforce both, so this can
+// only narrow it: no analytics script may run on the console, including one the
+// edge injects into the HTML.
+const consoleScriptPolicy = "script-src 'self' https://challenges.cloudflare.com";
+
 function withHsts(headers: Headers): Headers {
   if (!headers.has("strict-transport-security")) {
     headers.set("strict-transport-security", HSTS_HEADER);
@@ -199,7 +204,15 @@ export default {
       // Pass the original request: `not_found_handling: single-page-application`
       // serves index.html for /console. Fetching /index.html directly would be
       // redirected to / by the assets binding.
-      return env.ASSETS.fetch(request);
+      const response = await env.ASSETS.fetch(request);
+      const headers = withHsts(new Headers(response.headers));
+      headers.append("content-security-policy", consoleScriptPolicy);
+      headers.set("referrer-policy", "strict-origin");
+      return new Response(response.body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers,
+      });
     }
 
     // Serve the prerendered document at the canonical path. The assets binding
