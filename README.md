@@ -150,7 +150,7 @@ See the [Codex plugin installation](plugins/eventforge/README.md) and [Electron 
 
 ## Test a real GitHub webhook through Cloudflare locally
 
-GitHub cannot deliver a webhook directly to `localhost`, so EventForge starts a local Cloudflare relay. Starting GitHub mode creates a random local webhook secret in the ignored `.env`, creates (or reuses) exactly one webhook subscribed to `check_run`, `issues`, `pull_request`, `pull_request_review`, and `issue_comment` through the authenticated `gh` CLI, and patches that webhook to the active public URL on every launch. The tunnel forwards signed deliveries to the control plane, which acknowledges them before running Codex work in the background.
+GitHub cannot deliver a webhook directly to `localhost`, so EventForge starts a local Cloudflare relay. Starting GitHub mode creates a random local webhook secret in the ignored `.env`, creates (or reuses) exactly one webhook subscribed to `check_run`, `workflow_run`, `push`, `issues`, `pull_request`, `pull_request_review`, and `issue_comment` through the authenticated `gh` CLI, and patches that webhook to the active public URL on every launch. The tunnel forwards signed deliveries to the control plane, which acknowledges them before doing any work in the background. Built-in workflows act on failed `check_run` and `workflow_run` deliveries, on `issues` and `issue_comment`, and on opened, reopened, or updated pull requests. `push` and `pull_request_review` deliveries are recorded but start nothing.
 
 In the first terminal:
 
@@ -182,9 +182,9 @@ gh workflow run "EventForge CI failure demo" --repo OWNER/REPOSITORY
 
 The workflow fails intentionally. Once GitHub finishes it, the console shows a verified GitHub event, a read-only agent investigation, and an approval-gated remediation proposal. You can inspect the raw local event stream with `curl http://127.0.0.1:4310/events`. The public webhook endpoint and webhook id are stored in ignored `.eventforge/github-local-webhook.json`; remove the corresponding repository webhook in GitHub when you are done. Quick Tunnels are for local testing only, never production traffic.
 
-## Review a new GitHub issue in Codex
+## Review a new GitHub issue
 
-Local GitHub mode also subscribes to `issues` events. Opening an issue creates a fresh Codex SDK thread in read-only mode, scoped to this repository. Its thread ID and review summary appear in the EventForge **Agent run log** for the lifetime of the local process; issue reviews never create a GitHub comment, branch, or pull request automatically.
+Local GitHub mode also subscribes to `issues` and `issue_comment` events. EventForge assesses them with a fixed, review-only step: it starts **no Codex thread** and calls no model, because issue text cannot authorize anything. The run in the **Agent run log** carries a shortened copy of the title and text and has no thread ID. Issue reviews never create a proposal, comment, branch, or pull request.
 
 ```bash
 gh issue create --repo OWNER/REPOSITORY \
@@ -192,7 +192,7 @@ gh issue create --repo OWNER/REPOSITORY \
   --body "Describe the problem, expected behavior, and relevant context."
 ```
 
-`pnpm dev:github` runs the Codex-backed runner. Keep the process running until the issue appears in the dashboard as a completed run; the issue text is treated as untrusted input and the Codex thread is configured read-only. GitHub receives `202 Accepted` immediately, while the review continues in a thread whose ID is retained for the current process.
+Keep `pnpm dev:github` running until the issue appears in the dashboard as a completed run. GitHub receives `202 Accepted` immediately and the assessment finishes in the background.
 
 ## Review a pull request in Codex
 
