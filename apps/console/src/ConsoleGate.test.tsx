@@ -1,5 +1,34 @@
-import { expect, it } from "vitest";
-import { isLocalDevOrigin } from "./ConsoleGate";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, it, vi } from "vitest";
+
+vi.mock("./App", () => ({ default: () => <p>local</p> }));
+vi.mock("./components/HostedConsole", () => ({
+  HostedConsole: () => <p>hosted</p>,
+}));
+vi.mock("./SignInPage", () => ({
+  default: ({ onSignedIn }: { onSignedIn: (session: object) => void }) => (
+    <button onClick={() => onSignedIn({})}>Sign in</button>
+  ),
+}));
+
+import ConsoleGate, { isLocalDevOrigin } from "./ConsoleGate";
+
+declare const jsdom: { reconfigure: (options: { url: string }) => void };
+
+it.each([
+  ["http://localhost:5173/", "local"],
+  ["https://eventforge.dev/console", "hosted"],
+])("shows the gated page only after a hosted sign-in: %s", (url, expected) => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  jsdom.reconfigure({ url });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  act(() => root.render(<ConsoleGate />));
+  act(() => container.querySelector("button")?.click());
+  expect(container.textContent).toBe(expected);
+  act(() => root.unmount());
+});
 
 // Regression: adding hosted sign-in gated the local dev console behind a session
 // it could never obtain, because /api/auth/* is served by the deployed Worker and

@@ -69,9 +69,9 @@ codex mcp list
 ```
 
 The launcher downloads a self-contained bundle, starts an embedded API at
-`http://127.0.0.1:4310` if one is not already healthy, and exposes the nine
-EventForge tools over stdio. No repository checkout, database, Cloudflare
-account, or provider credential is required for the demo path.
+`http://127.0.0.1:4310` if one is not already healthy, and exposes the
+[EventForge tools](#verification-checklist) over stdio. No repository checkout,
+database, Cloudflare account, or provider credential is required for the demo path.
 
 To use an existing local API instead of starting one automatically:
 
@@ -124,7 +124,8 @@ codex plugin add eventforge@eventforge-local
 
 The plugin's MCP registration uses the bundled self-starting launcher, so a
 separate `pnpm dev` process is optional. Review and trust the optional
-health-only session hook separately. To point the plugin at an existing API,
+session hook separately: it reads health and counts pending approvals, sending
+`EVENTFORGE_API_TOKEN` for those counts when it is set. To point the plugin at an existing API,
 set `EVENTFORGE_API_URL` and `EVENTFORGE_AUTO_START=false` in the plugin
 environment, then restart Codex.
 
@@ -249,13 +250,33 @@ visible deployment blocker, not a zero-tax fallback.
 | `EVENTFORGE_API_URL`   | `http://127.0.0.1:4310` | Control plane the desktop app talks to: `http` or `https`, no credentials |
 | `EVENTFORGE_API_TOKEN` | Empty                   | Bearer token for a local plane that requires one, see the table below     |
 
-The desktop main process sends the token to the `EVENTFORGE_API_URL` origin only
-and does not hand it to the console. With a token set, plain `http` is accepted
-only for a loopback host (`localhost`, `127.0.0.0/8` or `[::1]`): any other host
-needs `https`, or the app shows an error and does not start. The app does not
-follow redirects. Both variables
-are read from the environment that launches the app, so set them there; an app
-opened from the Finder or a desktop launcher does not see your shell profile.
+The desktop main process sends the token to the control-plane origin only and does
+not hand it to the console. With a token set, plain `http` is accepted only for a
+loopback host (`localhost`, `127.0.0.0/8` or `[::1]`): any other host needs
+`https`, or the app opens the settings window and sends nothing. The app does not
+follow redirects.
+
+Set the connection in **Connection Settings…** (app menu on macOS, File elsewhere;
+`Cmd/Ctrl+,`). The window shows whether the control plane is connected,
+unreachable or unauthorized, and opens by itself when the plane refuses the token
+or the settings cannot be used. The URL is saved in `connection.json` in the app's
+user-data folder, and the token in the same file, encrypted with Electron
+`safeStorage`. When the system cannot encrypt (including Linux without a keyring),
+the token is not saved: it is used until you quit. Changing the address removes
+the saved token unless you enter one in the same save.
+
+If `EVENTFORGE_API_URL` or `EVENTFORGE_API_TOKEN` is set in the environment that
+launches the app, both values come from the environment and the saved settings are
+ignored. An app opened from the Finder or a desktop launcher does not see your
+shell profile.
+
+The app also serves its local memory at `http://127.0.0.1:4311`. If that port is
+taken, the app opens with a warning and without that service.
+
+While it runs, the app asks the control plane for pending approvals every 15
+seconds, shows their number on the dock badge, and notifies you of new ones with
+their title. Clicking the notification shows the window and asks the console to
+open that proposal; it approves nothing.
 
 ### Local control plane and console
 
@@ -272,6 +293,37 @@ opened from the Finder or a desktop launcher does not see your shell profile.
 | `VITE_POSTHOG_KEY`           | Public PostHog project API key for anonymous product events                                     |
 | `VITE_POSTHOG_HOST`          | PostHog capture host; default `https://us.i.posthog.com`                                        |
 | `VITE_GA_MEASUREMENT_ID`     | GA4 web stream Measurement ID, normally `G-XXXXXXXXXX`                                          |
+
+### Control-plane limits and process settings
+
+| Variable                               | Default                          | Meaning                                                                                                                                                              |
+| -------------------------------------- | -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EVENTFORGE_HOST`                      | `127.0.0.1`                      | Bind address. Local mode accepts only `127.0.0.1`, `localhost` or `::1`                                                                                              |
+| `EVENTFORGE_BODY_LIMIT`                | `1048576`                        | Largest accepted request body, in bytes                                                                                                                              |
+| `EVENTFORGE_RATE_LIMIT_PER_MINUTE`     | `600` local, `120` remote        | Requests per minute per client address                                                                                                                               |
+| `EVENTFORGE_AGENT_RUNS_PER_HOUR`       | `20`                             | Agent runs each workspace may start per hour                                                                                                                         |
+| `EVENTFORGE_AGENT_CONCURRENCY`         | `2`                              | Agent runs that execute at the same time. In remote mode one workspace uses at most one less than this, and at least 1. An empty or non-positive value stops startup |
+| `EVENTFORGE_AGENT_QUEUE_LIMIT`         | `50`                             | Agent runs that may wait, per workspace. An empty or non-positive value stops startup                                                                                |
+| `EVENTFORGE_WEBHOOK_RUNS_PER_HOUR`     | `EVENTFORGE_AGENT_RUNS_PER_HOUR` | Runs that webhooks and events may start per hour and workspace, counted apart from the runs an operator starts                                                       |
+| `EVENTFORGE_AGENT_RUN_TIMEOUT_SECONDS` | `900`                            | Time after which an agent run is stopped and its slot released                                                                                                       |
+| `EVENTFORGE_EXPIRY_WARNING_MINUTES`    | `60`                             | Minutes before a proposal expires when a warning notification is sent. `0` turns the warning off; the notice after expiry is still sent                              |
+| `EVENTFORGE_EXIT_WITH_PARENT`          | `true`                           | Self-started MCP servers exit when their parent process does. Only `false` turns this off                                                                            |
+| `EVENTFORGE_GITHUB_LOCAL_WEBHOOK`      | `false`                          | `true` starts the GitHub relay with the control plane, as `pnpm dev:github` does                                                                                     |
+| `EVENTFORGE_LOCAL_TUNNEL_ORIGIN`       | `http://127.0.0.1:<PORT>`        | Local address the relay tunnel forwards to                                                                                                                           |
+| `EVENTFORGE_CLOUDFLARED_CONFIG`        | An empty configuration file      | `cloudflared` configuration used for Quick and named tunnels                                                                                                         |
+| `EVENTFORGE_DATABASE_URL`              | `DATABASE_URL`                   | Postgres connection string for the `migrate` command only                                                                                                            |
+| `EVENTFORGE_TUNNEL_BASE_DOMAIN`        | `eventforge.dev`                 | Hosted only: domain for managed tunnel hostnames                                                                                                                     |
+
+`pnpm docs:env` lists every `EVENTFORGE_*` name the code reads that this guide
+does not mention, and fails if there is one.
+
+### Hosted API switches
+
+Two variables of the hosted API Worker are unset, and therefore off:
+
+- `SECURITY_NOTIFICATION_EMAILS`: only the exact value `true` sends an email after a password change.
+- `RETENTION_CLEANUP`: `report` counts expired rows and `delete` removes them. See
+  [the delivery runbook](DURABLE_DELIVERY_RUNBOOK.md).
 
 ### Concealed waitlist and analytics
 
@@ -323,23 +375,23 @@ Provider secrets are only needed for live provider traffic. Demo events do not
 need them. For GitHub relay development, `gh` must be authenticated and
 `cloudflared` must be installed.
 
-| Variable                                                                      | Meaning                                                                                                                                                                                                                           |
-| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GITHUB_WEBHOOK_SECRET`                                                       | GitHub signature verification secret                                                                                                                                                                                              |
-| `LINEAR_WEBHOOK_SECRET`                                                       | Linear signature verification secret                                                                                                                                                                                              |
-| `SENTRY_WEBHOOK_SECRET`                                                       | Sentry signature verification secret                                                                                                                                                                                              |
-| `EVENTFORGE_GITHUB_REPOSITORY`                                                | Explicit `OWNER/REPOSITORY` when auto-detection is ambiguous                                                                                                                                                                      |
-| `EVENTFORGE_ALLOWED_REPOS`                                                    | Comma-separated `OWNER/REPOSITORY` list the built-in GitHub workflows may propose writes for. Defaults to `EVENTFORGE_GITHUB_REPOSITORY`, then the demo repository. Evaluated against the repository in the HMAC-verified payload |
-| `EVENTFORGE_CI_WORKFLOWS`                                                     | Optional comma-separated GitHub Actions workflow names; when set, only failed `workflow_run` deliveries for these names start an investigation                                                                                    |
-| `EVENTFORGE_API_TOKEN`                                                        | Optional local bearer token. When set, every route except `/health` and `/webhooks/*` requires `Authorization: Bearer <token>` (the Hermes plugin sends it from its secret store)                                                 |
-| `EVENTFORGE_NOTIFY_URL` / `EVENTFORGE_NOTIFY_SECRET`                          | Pair for the signed outbound run notification sink, see `NOTIFICATION_SINKS.md`                                                                                                                                                   |
-| `EVENTFORGE_STORE`                                                            | `memory` (default) or `cloudflare`: persist plane state in the `eventforge-state` Worker, see `DURABLE_STATE.md`                                                                                                                  |
-| `EVENTFORGE_STATE_URL` / `EVENTFORGE_STATE_TOKEN`                             | Worker URL (https) and its bearer token, required with `EVENTFORGE_STORE=cloudflare`                                                                                                                                              |
-| `EVENTFORGE_STATE_SPOOL`                                                      | Optional local JSONL file that holds unacknowledged writes across crashes and outages                                                                                                                                             |
-| `EVENTFORGE_STATE_HYDRATE_TIMEOUT_MS`                                         | How long startup retries loading state before exiting (default 60000)                                                                                                                                                             |
-| `EVENTFORGE_CLOUDFLARED_BIN`                                                  | Cloudflared executable path                                                                                                                                                                                                       |
-| `EVENTFORGE_CLOUDFLARED_TUNNEL` / `EVENTFORGE_CLOUDFLARED_PUBLIC_URL`         | Pair for a pre-created named tunnel                                                                                                                                                                                               |
-| `EVENTFORGE_TUNNEL_PROVISIONING_URL` / `EVENTFORGE_TUNNEL_PROVISIONING_TOKEN` | Pair for authenticated hosted tunnel provisioning                                                                                                                                                                                 |
+| Variable                                                                      | Meaning                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GITHUB_WEBHOOK_SECRET`                                                       | GitHub signature verification secret                                                                                                                                                                                                                                                                                                                                                                     |
+| `LINEAR_WEBHOOK_SECRET`                                                       | Linear signature verification secret                                                                                                                                                                                                                                                                                                                                                                     |
+| `SENTRY_WEBHOOK_SECRET`                                                       | Sentry signature verification secret                                                                                                                                                                                                                                                                                                                                                                     |
+| `EVENTFORGE_GITHUB_REPOSITORY`                                                | Explicit `OWNER/REPOSITORY` when auto-detection is ambiguous                                                                                                                                                                                                                                                                                                                                             |
+| `EVENTFORGE_ALLOWED_REPOS`                                                    | Comma-separated `OWNER/REPOSITORY` list the built-in GitHub workflows may propose writes for. Defaults to `EVENTFORGE_GITHUB_REPOSITORY`, then the demo repository. Evaluated against the repository in the HMAC-verified payload. When set, it narrows stored built-in policies at startup, never adds repositories to them, and a policy change that names a repository outside it is refused with 400 |
+| `EVENTFORGE_CI_WORKFLOWS`                                                     | Optional comma-separated GitHub Actions workflow names; when set, only failed `workflow_run` deliveries for these names start an investigation                                                                                                                                                                                                                                                           |
+| `EVENTFORGE_API_TOKEN`                                                        | Optional local bearer token. When set, every route except `/health` and `/webhooks/*` requires `Authorization: Bearer <token>` (the Hermes plugin sends it from its secret store)                                                                                                                                                                                                                        |
+| `EVENTFORGE_NOTIFY_URL` / `EVENTFORGE_NOTIFY_SECRET`                          | Pair for the signed outbound run notification sink, see `NOTIFICATION_SINKS.md`                                                                                                                                                                                                                                                                                                                          |
+| `EVENTFORGE_STORE`                                                            | `memory` (default) or `cloudflare`: persist plane state in the `eventforge-state` Worker, see `DURABLE_STATE.md`                                                                                                                                                                                                                                                                                         |
+| `EVENTFORGE_STATE_URL` / `EVENTFORGE_STATE_TOKEN`                             | Worker URL (https) and its bearer token, required with `EVENTFORGE_STORE=cloudflare`                                                                                                                                                                                                                                                                                                                     |
+| `EVENTFORGE_STATE_SPOOL`                                                      | Optional local JSONL file that holds unacknowledged writes across crashes and outages                                                                                                                                                                                                                                                                                                                    |
+| `EVENTFORGE_STATE_HYDRATE_TIMEOUT_MS`                                         | How long startup retries loading state before exiting (default 60000)                                                                                                                                                                                                                                                                                                                                    |
+| `EVENTFORGE_CLOUDFLARED_BIN`                                                  | Cloudflared executable path                                                                                                                                                                                                                                                                                                                                                                              |
+| `EVENTFORGE_CLOUDFLARED_TUNNEL` / `EVENTFORGE_CLOUDFLARED_PUBLIC_URL`         | Pair for a pre-created named tunnel                                                                                                                                                                                                                                                                                                                                                                      |
+| `EVENTFORGE_TUNNEL_PROVISIONING_URL` / `EVENTFORGE_TUNNEL_PROVISIONING_TOKEN` | Pair for authenticated hosted tunnel provisioning                                                                                                                                                                                                                                                                                                                                                        |
 
 Cloudflare account credentials (`CLOUDFLARE_ACCOUNT_ID`,
 `CLOUDFLARE_ZONE_ID`, `CLOUDFLARE_API_TOKEN`, and
@@ -374,11 +426,13 @@ For a release-quality verification from a clean checkout, run:
 pnpm quality
 ```
 
-A successful MCP connection must expose these tools:
+A successful MCP connection exposes every tool named in `EVENTFORGE_TOOL_NAMES`,
+in [`packages/mcp-server/src/server.ts`](../packages/mcp-server/src/server.ts).
+That list is the current one; it reads today:
 
 `listen_for_webhook`, `emit_event`, `query_memory`, `spawn_subagent`,
-`approve_action`, `forge_mcp`, `approve_forge`, `list_events`, and
-`list_workflows`.
+`approve_action`, `forge_mcp`, `approve_forge`, `list_events`, `list_workflows`,
+`list_runs`, `list_pending_actions`, and `list_audit_entries`.
 
 ## Remove or reset a configuration
 
@@ -388,5 +442,5 @@ codex mcp remove eventforge
 
 Then remove any matching `mcp_servers.eventforge` block from
 `~/.codex/config.toml`. Removing the MCP registration does not delete local
-EventForge data or provider webhooks; clean those up separately when using the
-GitHub relay.
+EventForge data or provider webhooks. In a checkout that used the GitHub relay,
+`pnpm relay:cleanup` removes the recorded webhook after showing it and asking.

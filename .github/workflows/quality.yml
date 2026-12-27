@@ -37,6 +37,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm quality
+      - name: End-to-end smoke of the local control plane
+        timeout-minutes: 5
+        run: pnpm smoke
       - name: Verify committed plugin bundle is current
         run: git diff --exit-code -- plugins/eventforge/server/eventforge-mcp.mjs plugins/eventforge/server/eventforge-standalone.cjs plugins/eventforge/server/eventforge-mcp-http.cjs
       # The lockfile already fails this gate: transitive high and critical
@@ -88,6 +91,20 @@ jobs:
       - run: docker compose --profile cloudflare-tunnel config --quiet
       - run: helm lint deploy/helm/eventforge
       - run: helm template eventforge deploy/helm/eventforge > /dev/null
+      - name: Reject duplicate keys in rendered manifests
+        # bash sets pipefail, so a failed render fails the step.
+        shell: bash
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_*.py'
+          helm template eventforge deploy/helm/eventforge | python3 scripts/check-yaml-keys.py
+          helm template eventforge deploy/helm/eventforge \
+            --set replicaCount=2,ingress.enabled=true,ingress.clusterIssuer=issuer \
+            --set networkPolicy.enabled=true,cloudflareTunnel.enabled=true \
+            --set 'networkPolicy.cloudflareTunnelEgress[0].ports[0].port=7844' \
+            --set providerSecrets.github.webhookEnabled=true,providerSecrets.github.appCredentialsEnabled=true \
+            --set providerSecrets.linear.webhookEnabled=true,providerSecrets.linear.oauthEnabled=true \
+            --set providerSecrets.sentry.webhookEnabled=true,providerSecrets.sentry.authTokenEnabled=true \
+            | python3 scripts/check-yaml-keys.py
       - name: Verify private-edge remains fail-closed without portable adapters
         run: |
           helm template eventforge deploy/helm/eventforge --set privateEdge.enabled=true 2>&1 | grep -q 'privateEdge.enabled is blocked'
@@ -105,6 +122,15 @@ jobs:
   hermes-plugin:
     name: Hermes plugin tests
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test EventForge Hermes tools and hooks
+        run: python3 -m unittest discover -s plugins/hermes-eventforge/tests -v
+
+  hermes-plugin-macos:
+    name: Hermes plugin tests (macOS)
+    runs-on: macos-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4

@@ -1,4 +1,6 @@
 import { isLoopbackHost, removeAhrefsTag } from "../scripts/analytics-rules.mjs";
+import { CODEX_INSTALL_COMMAND } from "../scripts/install-command.mjs";
+import { robotsTxt, sitemapXml } from "../scripts/site-routes.mjs";
 
 interface AssetsBinding {
   fetch(request: Request): Promise<Response>;
@@ -56,105 +58,16 @@ EventForge is the operational control plane for every hook, from receipt to veri
 
 ## Operating surfaces
 
-EventForge provides a local, credential-free MCP server for development and a hosted API for authenticated production operations. The local launcher is installed with:
+EventForge provides a local, credential-free MCP server. The hosted MCP endpoint is a read-only demo with sample data, and hosted customer operations are gated. The local launcher is installed with:
 
-codex mcp add eventforge -- npx -y --package github:sinequix/eventforge eventforge-mcp
+${CODEX_INSTALL_COMMAND}
 
-The hosted console and remote MCP transport are intentionally sign-in gated. Public pages and discovery metadata contain no customer payloads or secrets.
+The hosted console is sign-in gated. Public pages and discovery metadata contain no customer payloads or secrets.
 `;
-
-const robotsTxt = `User-agent: *
-Allow: /
-Disallow: /console
-Disallow: /api
-
-User-agent: GPTBot
-Allow: /
-Disallow: /console
-Disallow: /api
-
-User-agent: OAI-SearchBot
-Allow: /
-Disallow: /console
-Disallow: /api
-
-User-agent: Claude-Web
-Allow: /
-Disallow: /console
-Disallow: /api
-
-User-agent: Google-Extended
-Allow: /
-Disallow: /console
-Disallow: /api
-
-Content-Signal: ai-train=no, search=yes, ai-input=yes
-Sitemap: https://eventforge.dev/sitemap.xml
-`;
-
-const sitemapXml = `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url>
-    <loc>https://eventforge.dev/</loc>
-    <changefreq>weekly</changefreq>
-  </url>
-  <url>
-    <loc>https://eventforge.dev/features</loc>
-    <changefreq>weekly</changefreq>
-  </url>
-  <url>
-    <loc>https://eventforge.dev/waitlist</loc>
-    <changefreq>weekly</changefreq>
-  </url>
-  <url>
-    <loc>https://eventforge.dev/ai-info</loc>
-    <changefreq>weekly</changefreq>
-  </url>
-</urlset>
-`;
-
-const oauthAuthorizationServer = JSON.stringify({
-  issuer: "https://eventforge.dev",
-  authorization_endpoint: "https://api.eventforge.dev/oauth/authorize",
-  token_endpoint: "https://api.eventforge.dev/oauth/token",
-  jwks_uri: "https://api.eventforge.dev/.well-known/jwks.json",
-  grant_types_supported: ["authorization_code", "refresh_token"],
-  response_types_supported: ["code"],
-  code_challenge_methods_supported: ["S256"],
-  scopes_supported: ["eventforge:read", "eventforge:operate", "eventforge:approve"],
-  agent_auth: {
-    skill: "https://eventforge.dev/auth.md",
-    register_uri: "https://api.eventforge.dev/oauth/register",
-    identity_types_supported: ["user", "service", "anonymous"],
-    credential_types_supported: ["oauth2-bearer", "api-key"],
-    claims_supported: ["sub", "workspace_id", "scopes"],
-    claim_uri: "https://api.eventforge.dev/oauth/claims",
-    revocation_uri: "https://api.eventforge.dev/oauth/revoke",
-    anonymous: {
-      credential_types_supported: ["api-key"],
-      claim_uri: "https://api.eventforge.dev/oauth/claims",
-    },
-    registration_methods: [
-      {
-        type: "oauth2-authorization-code",
-        register_uri: "https://api.eventforge.dev/oauth/register",
-        identity_type: "service",
-        credential_type: "oauth2-bearer",
-        token_endpoint: "https://api.eventforge.dev/oauth/token",
-      },
-      {
-        type: "api-key",
-        register_uri: "https://api.eventforge.dev/oauth/register",
-        identity_type: "service",
-        credential_type: "api-key",
-      },
-    ],
-  },
-});
 
 const homepageLinks = [
   '<https://eventforge.dev/sitemap.xml>; rel="sitemap"',
-  '<https://eventforge.dev/.well-known/api-catalog>; rel="service-desc"; type="application/linkset+json"',
+  '<https://eventforge.dev/.well-known/api-catalog>; rel="api-catalog"; type="application/linkset+json"',
   '<https://github.com/sinequix/eventforge/blob/master/workfiles/CONFIGURATION.md>; rel="service-doc"; type="text/markdown"',
   '<https://api.eventforge.dev/health>; rel="status"',
 ].join(", ");
@@ -166,6 +79,7 @@ function markdownResponse(): Response {
       "cache-control": "public, max-age=300",
       "content-type": "text/markdown; charset=utf-8",
       link: homepageLinks,
+      vary: "Accept",
     },
   });
 }
@@ -182,6 +96,40 @@ const disabledAnalyticsConfig = JSON.stringify({
   posthogHost: "",
   gaMeasurementId: "",
 });
+
+const UPSTREAM_TIMEOUT_MS = 15_000;
+
+function badGateway(): Response {
+  return new Response(
+    JSON.stringify({
+      type: "about:blank",
+      title: "Bad Gateway",
+      status: 502,
+      code: "UPSTREAM_UNAVAILABLE",
+      detail: "The service is temporarily unavailable. Try again shortly.",
+    }),
+    {
+      status: 502,
+      headers: { ...securityHeaders, "content-type": "application/problem+json; charset=utf-8" },
+    },
+  );
+}
+
+// One attempt only: most of these requests are not safe to repeat.
+async function fetchUpstream(request: Request): Promise<Response> {
+  const abort = new AbortController();
+  // Covers the wait for a response, not the time to stream its body.
+  const timer = setTimeout(() => abort.abort(), UPSTREAM_TIMEOUT_MS);
+  try {
+    const response = await fetch(request, { signal: abort.signal });
+    // 520 to 530 are the edge's own error pages for an unreachable origin.
+    return response.status >= 520 && response.status <= 530 ? badGateway() : response;
+  } catch {
+    return badGateway();
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 // The static HTML carries the Ahrefs tag for its crawler. The console and
 // loopback hosts get the document without it.
@@ -203,8 +151,59 @@ async function withoutAnalyticsTag(request: Request, env: Env): Promise<Response
   });
 }
 
+// The build names everything under /assets/ by its content, so it never changes.
+// HTML is never cached this way.
+function isHashedAsset(pathname: string, response: Response): boolean {
+  return (
+    pathname.startsWith("/assets/") &&
+    (response.status === 200 || response.status === 304) &&
+    !response.headers.get("content-type")?.includes("text/html")
+  );
+}
+
+// The console's own empty document: "/" carries the prerendered home page. Ask
+// for "/console", because the assets binding redirects /console.html there.
+function appShell(url: URL, request: Request): Request {
+  return new Request(new URL("/console", url), {
+    method: request.method,
+    headers: request.headers,
+  });
+}
+
+const notFoundDocument = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Page not found · EventForge</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-content:center;gap:12px;padding:24px;background:#10151a;color:#f4efe4;font:16px/1.5 system-ui,sans-serif;text-align:center}a{color:#b9f7d0}</style></head>
+<body><h1>Page not found</h1><p>There is nothing at this address.</p><p><a href="/">Go to the EventForge home page</a></p></body>
+</html>
+`;
+
+function notFound(request: Request): Response {
+  return new Response(request.method === "HEAD" ? null : notFoundDocument, {
+    status: 404,
+    headers: { ...securityHeaders, "content-type": "text/html; charset=utf-8" },
+  });
+}
+
+// The console and the API keep their paths as written.
+function trailingSlashRedirect(request: Request, url: URL): Response | undefined {
+  const { pathname } = url;
+  if (pathname === "/" || !pathname.endsWith("/")) return;
+  if (request.method !== "GET" && request.method !== "HEAD") return;
+  if (pathname.startsWith("/console/") || pathname.startsWith("/api/")) return;
+  // Setting the path on the full URL keeps the host, so "//host/" stays local.
+  const target = new URL(url);
+  target.pathname = pathname.replace(/\/+$/, "") || "/";
+  return new Response(null, {
+    status: 301,
+    headers: { ...securityHeaders, location: target.href },
+  });
+}
+
 async function route(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
+  const redirect = trailingSlashRedirect(request, url);
+  if (redirect) return redirect;
 
   // Same-origin proxy for the auth/API surface. Keeping this on the console
   // origin is what lets the session cookie be SameSite=Strict instead of a
@@ -218,17 +217,17 @@ async function route(request: Request, env: Env): Promise<Response> {
       redirect: "manual",
     });
     proxied.headers.set("x-forwarded-host", url.hostname);
-    return fetch(proxied);
+    return fetchUpstream(proxied);
   }
 
   if (isConsolePath(url.pathname)) {
-    // Pass the original request: `not_found_handling: single-page-application`
-    // serves index.html for /console. Fetching /index.html directly would be
-    // redirected to / by the assets binding.
-    const response = await env.ASSETS.fetch(request);
+    // Every console route is the same document, rendered on the client. The
+    // address bar keeps the deep link.
+    const response = await env.ASSETS.fetch(appShell(url, request));
     const headers = withHsts(new Headers(response.headers));
     headers.append("content-security-policy", consoleScriptPolicy);
     headers.set("referrer-policy", "strict-origin");
+    headers.set("x-robots-tag", "noindex, nofollow");
     return new Response(response.body, {
       status: response.status,
       statusText: response.statusText,
@@ -253,7 +252,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   }
 
   if (url.pathname === "/robots.txt") {
-    return new Response(robotsTxt, {
+    return new Response(robotsTxt(), {
       headers: {
         ...securityHeaders,
         "cache-control": "public, max-age=300",
@@ -262,7 +261,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     });
   }
   if (["/sitemap.xml", "/sitemap-index.xml", "/sitemap_index.xml"].includes(url.pathname)) {
-    return new Response(sitemapXml, {
+    return new Response(sitemapXml(), {
       headers: {
         ...securityHeaders,
         "cache-control": "public, max-age=300",
@@ -270,49 +269,23 @@ async function route(request: Request, env: Env): Promise<Response> {
       },
     });
   }
-  if (url.pathname === "/.well-known/oauth-authorization-server") {
-    return new Response(oauthAuthorizationServer, {
-      headers: {
-        ...securityHeaders,
-        "cache-control": "public, max-age=300",
-        "content-type": "application/json; charset=utf-8",
-      },
-    });
-  }
-
   if (url.pathname === "/" && request.headers.get("accept")?.includes("text/markdown")) {
     return markdownResponse();
   }
 
   const response = await env.ASSETS.fetch(request);
-  if (
-    url.pathname !== "/" &&
-    url.pathname !== "/.well-known/api-catalog" &&
-    url.pathname !== "/.well-known/openid-configuration" &&
-    url.pathname !== "/.well-known/oauth-authorization-server" &&
-    url.pathname !== "/.well-known/oauth-protected-resource" &&
-    url.pathname !== "/waitlist"
-  ) {
-    return new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers: withHsts(new Headers(response.headers)),
-    });
-  }
-
+  if (response.status === 404) return notFound(request);
   const headers = withHsts(new Headers(response.headers));
-  if (url.pathname === "/") headers.set("link", homepageLinks);
+  if (url.pathname === "/") {
+    headers.set("link", homepageLinks);
+    // The same address also answers in Markdown.
+    headers.append("vary", "Accept");
+  }
+  if (isHashedAsset(url.pathname, response)) {
+    headers.set("cache-control", "public, max-age=31536000, immutable");
+  }
   if (url.pathname === "/.well-known/api-catalog") {
     headers.set("content-type", "application/linkset+json; charset=utf-8");
-  }
-  if (url.pathname === "/.well-known/oauth-protected-resource") {
-    headers.set("content-type", "application/json; charset=utf-8");
-  }
-  if (url.pathname === "/.well-known/openid-configuration") {
-    headers.set("content-type", "application/json; charset=utf-8");
-  }
-  if (url.pathname === "/.well-known/oauth-authorization-server") {
-    headers.set("content-type", "application/json; charset=utf-8");
   }
   return new Response(response.body, {
     status: response.status,

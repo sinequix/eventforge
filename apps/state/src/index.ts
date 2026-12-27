@@ -8,6 +8,8 @@ import {
   WORKSPACE_PATTERN,
   parseChanges,
   readBounded,
+  refused,
+  writeFailure,
   type Change,
   type Collection,
   type StoredRecord,
@@ -224,12 +226,18 @@ export default {
       }
       const changes = parseChanges(body);
       if (typeof changes === "string") return json({ error: changes }, 400);
+      // Checked here so this answer never depends on what a thrown error carries.
+      for (const change of changes) {
+        let length: number;
+        try {
+          length = JSON.stringify(change.body).length;
+        } catch {
+          return refused("RECORD_UNSERIALIZABLE", `Record ${change.id} cannot be serialized.`);
+        }
+        if (length > MAX_RECORD_BYTES)
+          return refused("RECORD_TOO_LARGE", `Record ${change.id} is too large.`);
+      }
       try {
-        // Checked here so this message never depends on what a thrown error carries.
-        const tooLarge = changes.find(
-          (change) => JSON.stringify(change.body).length > MAX_RECORD_BYTES,
-        );
-        if (tooLarge) return json({ error: `Record ${tooLarge.id} is too large.` }, 422);
         const result = await stub.apply(changes);
         // Register on every write that created the workspace's first records; `add` is idempotent.
         if (result.firstWrite || url.searchParams.get("register") === "1")
@@ -237,7 +245,7 @@ export default {
         return json(result);
       } catch (error) {
         console.error("State write failed", error);
-        return json({ error: "Write failed." }, 422);
+        return writeFailure(error);
       }
     }
     if (match[2] === "records" && request.method === "GET") {

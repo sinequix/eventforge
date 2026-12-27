@@ -1,52 +1,49 @@
 import { useMemo, useState } from "react";
-import {
-  Activity,
-  Bot,
-  Braces,
-  ChevronRight,
-  CircleAlert,
-  Clock3,
-  FileCode2,
-  MemoryStick,
-  Moon,
-  Play,
-  ShieldCheck,
-  Sun,
-} from "lucide-react";
+import { Activity, Bot, Braces, FileCode2, Play, ShieldCheck, Workflow } from "lucide-react";
 import {
   api,
   explainDecisionError,
   type ActionItem,
   type DecisionFailure,
+  type EventItem,
   type ForgeItem,
+  type RunItem,
 } from "./api";
+import { ApprovalQueue } from "./components/ApprovalQueue";
+import { AuditPanel } from "./components/AuditPanel";
+import { Brand } from "./components/Brand";
+import { DecisionHistory } from "./components/DecisionHistory";
 import { ApprovalDialog, ForgeReviewDialog } from "./components/Dialogs";
-import { applyTheme, getInitialTheme, persistTheme, type Theme } from "./theme";
-import { type ConnectionStatus, type Resource, useDashboard } from "./use-dashboard";
+import { demoNotice } from "./components/demo-notice";
+import { EventFeed } from "./components/EventFeed";
+import { EventInspector } from "./components/EventInspector";
+import { MemoryPanel } from "./components/MemoryPanel";
+import { RunDialog } from "./components/RunDialog";
+import { RunLog } from "./components/RunLog";
+import { RuntimePanel } from "./components/RuntimePanel";
+import { ThemeControl } from "./components/ThemeControl";
+import { needsApiToken, TokenRequired } from "./components/TokenRequired";
+import { Panel, ResourceBoundary, ViewAll } from "./components/ui";
+import { WorkflowsPanel } from "./components/WorkflowsPanel";
+import { type ConnectionStatus, useDashboard } from "./use-dashboard";
+import { useOpenProposal } from "./use-open-proposal";
+import { useOperations } from "./use-operations";
+import { useTitleCount } from "./use-title-count";
 
-function relative(value: string): string {
-  return new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(
-    Math.round((new Date(value).getTime() - Date.now()) / 60_000),
-    "minute",
-  );
-}
-function providerColor(provider: string): string {
-  return provider === "github"
-    ? "provider-github"
-    : provider === "linear"
-      ? "provider-linear"
-      : "provider-sentry";
-}
+const FORGE_PREVIEW = 2;
+// `POST /forge` refuses anything shorter.
+const MIN_PROMPT = 8;
 
+/** The operations console, for a local or desktop control plane. */
 export default function App() {
-  const { resources, status, refreshing, refresh } = useDashboard();
+  const { resources, status, refreshing, refresh, refreshOnRequest } = useDashboard();
   const state = useMemo(
     () => ({
       events: resources.events.data,
       actions: resources.actions.data,
       runs: resources.runs.data,
       audit: resources.audit.data,
-      memory: resources.memory.data,
+      workflows: resources.workflows.data,
       connectors: resources.connectors.data,
       forges: resources.forges.data,
     }),
@@ -54,16 +51,26 @@ export default function App() {
   );
   const [notice, setNotice] = useState<string>();
   const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState<string>();
+  const { isBusy, run: runOperation } = useOperations();
   const [forgePrompt, setForgePrompt] = useState(
     "Connect Linear to GitHub and prepare a pull request when a high-priority issue is ready.",
   );
-  const [selectedAction, setSelectedAction] = useState<ActionItem>();
+  // What was opened, as the reviewer first saw it. Dialogs render the current copy.
+  const [openedAction, setOpenedAction] = useState<ActionItem>();
   const [decisionFailure, setDecisionFailure] = useState<DecisionFailure>();
-  const [selectedForge, setSelectedForge] = useState<ForgeItem>();
+  const [openedForge, setOpenedForge] = useState<ForgeItem>();
+  const [forgeFailure, setForgeFailure] = useState<string>();
   const [selectedForgeFile, setSelectedForgeFile] = useState<string>();
-  const [theme, setTheme] = useState<Theme>(getInitialTheme);
   const [blockedDraft, setBlockedDraft] = useState<ForgeItem>();
+  const [inspected, setInspected] = useState<EventItem>();
+  const [allForges, setAllForges] = useState(false);
+  const [openedRun, setOpenedRun] = useState<RunItem>();
+  const [retryFailure, setRetryFailure] = useState<string>();
+  const [retryNote, setRetryNote] = useState<string>();
+  const [cancelFailure, setCancelFailure] = useState<string>();
+
+  const locked = needsApiToken(Object.values(resources));
+  const promptTooShort = forgePrompt.trim().length < MIN_PROMPT;
 
   // A refresh that was already running when the draft was blocked does not include it.
   const forges =
@@ -74,41 +81,116 @@ export default function App() {
     () => state.actions.filter((action) => action.status === "pending"),
     [state.actions],
   );
-  const perform = async (key: string, operation: () => Promise<void>) => {
-    if (busy) return;
-    setBusy(key);
-    setError(undefined);
-    try {
-      await operation();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Operation failed.");
-    } finally {
-      setBusy(undefined);
-    }
+  useTitleCount(pending.length);
+  const currentAction =
+    openedAction && state.actions.find((action) => action.id === openedAction.id);
+  const currentForge = openedForge && forges.find((job) => job.id === openedForge.id);
+  const currentEvent =
+    inspected && (state.events.find((event) => event.id === inspected.id) ?? inspected);
+  const listedRun = openedRun && state.runs.find((run) => run.id === openedRun.id);
+  // A cancellation the list does not show yet, because the refresh after it failed, still counts.
+  const currentRun =
+    openedRun?.cancelledAt && !listedRun?.cancelledAt ? openedRun : (listedRun ?? openedRun);
+  const openRun = (run: RunItem) => {
+    setRetryFailure(undefined);
+    setRetryNote(undefined);
+    setCancelFailure(undefined);
+    setOpenedRun(run);
   };
+  const cancelTarget =
+    currentRun?.status === "queued" || currentRun?.status === "running" ? currentRun.id : undefined;
+  const cancelRun = (reason?: string) => {
+    if (!cancelTarget) return;
+    void perform(`cancel:${cancelTarget}`, async () => {
+      setCancelFailure(undefined);
+      let run: RunItem;
+      try {
+        run = await api.cancelRun(cancelTarget, reason);
+      } catch (caught) {
+        setCancelFailure(caught instanceof Error ? caught.message : "Operation failed.");
+        // A refusal means the run moved on, so show where it is now.
+        await refresh();
+        return;
+      }
+      setRetryNote("The run was cancelled.");
+      // The dialog may have been closed meanwhile, with another one open now.
+      setOpenedRun((open) => (open?.id === run.id ? run : open));
+      await refresh();
+    });
+  };
+  const retryTarget =
+    currentRun?.status === "failed" && currentRun.workflowId && currentRun.eventId
+      ? { workflowId: currentRun.workflowId, eventId: currentRun.eventId }
+      : undefined;
+  const retryKey = retryTarget && `retry:${retryTarget.workflowId}:${retryTarget.eventId}`;
+  const retry = () => {
+    if (!retryTarget || !retryKey) return;
+    void perform(retryKey, async () => {
+      setRetryFailure(undefined);
+      let run: RunItem;
+      try {
+        run = await api.retryRun(retryTarget.workflowId, retryTarget.eventId);
+      } catch (caught) {
+        // Shown in the dialog: the page banner is behind its backdrop.
+        setRetryFailure(caught instanceof Error ? caught.message : "Operation failed.");
+        return;
+      }
+      await refresh();
+      setRetryNote(
+        run.status === "queued"
+          ? "The retry is queued and has not started. It runs when an agent slot is free."
+          : "The retry was accepted.",
+      );
+      setOpenedRun(run);
+    });
+  };
+  const openAction = (action: ActionItem) => {
+    setDecisionFailure(undefined);
+    setOpenedAction(action);
+  };
+  // Opens the proposal to be read. Nothing is decided, and the dialog starts on its close button.
+  useOpenProposal(refresh, (proposalId) => {
+    if (openedAction?.id === proposalId) return;
+    const action = state.actions.find((item) => item.id === proposalId);
+    if (resources.actions.error)
+      setNotice(`The notified proposal could not be checked. ${resources.actions.error}`);
+    else if (!action) setNotice("The notified proposal is no longer there.");
+    else if (action.status !== "pending")
+      setNotice(`The notified proposal is already ${action.status}: ${action.title}`);
+    else if (openedAction || currentRun || currentEvent || openedForge)
+      setNotice(`Another proposal is waiting in the approval queue: ${action.title}`);
+    else openAction(action);
+  });
+  const perform = (key: string, operation: () => Promise<void>) =>
+    runOperation(key, async () => {
+      setError(undefined);
+      try {
+        await operation();
+      } catch (caught) {
+        setError(caught instanceof Error ? caught.message : "Operation failed.");
+      }
+    });
   const runDemo = (provider: "github" | "linear" | "sentry") =>
     void perform(`demo:${provider}`, async () => {
       setNotice(`Receiving ${provider} event…`);
-      await api.demo(provider);
+      const result = await api.demo(provider);
       await refresh();
-      setNotice(
-        `${provider.charAt(0).toUpperCase()}${provider.slice(1)} event processed. Review the pending proposal.`,
-      );
+      setNotice(demoNotice(provider, result));
     });
   const decideAction = (approved: boolean, reason?: string) => {
-    if (!selectedAction) return;
-    void perform(`action:${selectedAction.id}`, async () => {
+    if (!openedAction) return;
+    void perform(`action:${openedAction.id}`, async () => {
       setDecisionFailure(undefined);
       try {
         // The version the reviewer saw, so a proposal that moved on is refused.
-        const details = { version: selectedAction.version, reason };
-        await api.decideAction(selectedAction.id, approved, details);
+        const details = { version: openedAction.version, reason };
+        await api.decideAction(openedAction.id, approved, details);
       } catch (caught) {
         setDecisionFailure(explainDecisionError(caught));
         await refresh();
         return;
       }
-      setSelectedAction(undefined);
+      setOpenedAction(undefined);
       await refresh();
       setNotice(
         approved
@@ -129,13 +211,22 @@ export default function App() {
       );
     });
   const reviewForge = (forge: ForgeItem) => {
-    setSelectedForge(forge);
+    setForgeFailure(undefined);
+    setOpenedForge(forge);
     setSelectedForgeFile(forge.generatedFiles[0]?.path);
   };
   const decideForge = (id: string, approved: boolean) =>
     void perform(`forge:${id}`, async () => {
-      await api.decideForge(id, approved);
-      setSelectedForge(undefined);
+      setForgeFailure(undefined);
+      try {
+        await api.decideForge(id, approved);
+      } catch (caught) {
+        // Shown in the dialog: the page banner is behind its backdrop.
+        setForgeFailure(caught instanceof Error ? caught.message : "Operation failed.");
+        await refresh();
+        return;
+      }
+      setOpenedForge(undefined);
       await refresh();
       setNotice(
         approved
@@ -143,38 +234,30 @@ export default function App() {
           : "Connector draft rejected.",
       );
     });
-  const changeTheme = (nextTheme: Theme) => {
-    applyTheme(nextTheme);
-    persistTheme(nextTheme);
-    setTheme(nextTheme);
-  };
-
   return (
     <main className="console-shell min-h-screen">
       <div className="console-ambient fixed inset-0 -z-10" />
       <header className="mx-auto flex max-w-[1540px] items-center justify-between px-6 py-5 lg:px-10">
-        <div className="flex items-center gap-3">
-          <div className="brand-mark grid h-10 w-10 place-items-center rounded-xl">
-            <img className="h-7 w-7" src="/eventforge-mark.svg" alt="" aria-hidden="true" />
-          </div>
-          <div>
-            <h1 className="font-semibold tracking-tight">EventForge</h1>
-            <p className="brand-subtitle text-xs">Autonomous engineering operations</p>
-          </div>
-        </div>
+        <Brand />
         <div className="flex shrink-0 items-center gap-2 text-sm sm:gap-3">
-          <ConnectionBadge status={status} />
-          <ThemeControl theme={theme} onChange={changeTheme} />
+          {!locked && <ConnectionBadge status={status} />}
+          <ThemeControl />
           <button
             className="quiet-button refresh-button hidden sm:inline-flex"
             disabled={refreshing}
-            onClick={() => void refresh()}
+            onClick={() => void refreshOnRequest()}
           >
             {refreshing ? "Refreshing…" : "Refresh"}
           </button>
         </div>
       </header>
-      <section className="mx-auto max-w-[1540px] px-6 pb-10 lg:px-10">
+      {locked && (
+        <section className="mx-auto max-w-3xl px-6 pb-10">
+          <TokenRequired desktop={Boolean(window.eventforgeDesktop)} />
+        </section>
+      )}
+      {/* Hidden rather than removed, so a typed prompt or search survives. */}
+      <section className="mx-auto max-w-[1540px] px-6 pb-10 lg:px-10" hidden={locked}>
         <div className="hero-panel mb-6 flex flex-col gap-4 rounded-2xl p-5 md:flex-row md:items-end md:justify-between">
           <div>
             <p className="eyebrow mb-1 text-xs font-medium uppercase tracking-[.18em]">
@@ -187,21 +270,21 @@ export default function App() {
           <div className="flex flex-wrap gap-2">
             <button
               className="action-button"
-              disabled={Boolean(busy)}
+              disabled={isBusy("demo:github")}
               onClick={() => runDemo("github")}
             >
-              <Play size={15} /> {busy === "demo:github" ? "Running…" : "Run GitHub CI demo"}
+              <Play size={15} /> {isBusy("demo:github") ? "Running…" : "Run GitHub CI demo"}
             </button>
             <button
               className="quiet-button"
-              disabled={Boolean(busy)}
+              disabled={isBusy("demo:linear")}
               onClick={() => runDemo("linear")}
             >
               Linear event
             </button>
             <button
               className="quiet-button"
-              disabled={Boolean(busy)}
+              disabled={isBusy("demo:sentry")}
               onClick={() => runDemo("sentry")}
             >
               Sentry alert
@@ -250,128 +333,43 @@ export default function App() {
             color="amber"
           />
           <Metric
-            icon={<MemoryStick />}
-            label="Scoped memories"
-            value={state.memory.length}
-            detail="project-private context"
+            icon={<Workflow />}
+            label="Enabled workflows"
+            value={state.workflows.filter((workflow) => workflow.enabled).length}
+            detail={`${state.workflows.length} defined`}
             color="emerald"
           />
         </section>
         <section className="mt-5 grid gap-5 xl:grid-cols-[1.4fr_.9fr]">
-          <Panel
-            title="Live event feed"
-            icon={<Activity size={17} />}
-            action={<span className="muted-text text-xs">Auto-refreshes every 5s</span>}
-          >
-            <ResourceBoundary
-              resource={resources.events}
-              empty="No events yet — run a demo to begin."
-            >
-              <div className="feed-list divide-y">
-                {state.events.slice(0, 7).map((event) => (
-                  <div key={event.id} className="flex items-center gap-3 py-3.5">
-                    <span
-                      className={`provider-badge rounded-md px-2 py-1 text-xs font-medium ${providerColor(event.provider)}`}
-                    >
-                      {event.provider}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">
-                        {event.topic}{" "}
-                        <span className="muted-text font-normal">· {event.signatureStatus}</span>
-                      </p>
+          <EventFeed resource={resources.events} onOpen={setInspected} />
+          <Panel title="Connector health" icon={<Braces size={17} />}>
+            <ResourceBoundary resource={resources.connectors} empty="No connectors reported.">
+              <div className="space-y-2.5">
+                {state.connectors.map((connector) => (
+                  <div
+                    key={connector.provider}
+                    className="soft-card flex items-center justify-between rounded-lg px-3.5 py-3"
+                  >
+                    <div>
+                      <p className="text-sm capitalize">{connector.provider}</p>
                       <p className="muted-text mt-0.5 text-xs">
-                        {Object.keys(event.payload).length} normalized fields · secrets redacted
+                        {connector.capabilities.join(" · ")}
                       </p>
                     </div>
-                    <span className="muted-text text-xs">{relative(event.receivedAt)}</span>
+                    <span
+                      className={`status-pill ${connector.status === "configured" ? "status-ready" : "status-demo"}`}
+                    >
+                      {connector.status}
+                    </span>
                   </div>
                 ))}
               </div>
             </ResourceBoundary>
-          </Panel>
-          <Panel title="Connector health" icon={<Braces size={17} />}>
-            <div className="space-y-2.5">
-              {state.connectors.map((connector) => (
-                <div
-                  key={connector.provider}
-                  className="soft-card flex items-center justify-between rounded-lg px-3.5 py-3"
-                >
-                  <div>
-                    <p className="text-sm capitalize">{connector.provider}</p>
-                    <p className="muted-text mt-0.5 text-xs">
-                      {connector.capabilities.join(" · ")}
-                    </p>
-                  </div>
-                  <span
-                    className={`status-pill ${connector.status === "configured" ? "status-ready" : "status-demo"}`}
-                  >
-                    {connector.status}
-                  </span>
-                </div>
-              ))}
-            </div>
           </Panel>
         </section>
         <section className="mt-5 grid gap-5 xl:grid-cols-[1.2fr_1fr]">
-          <Panel
-            title="Approval queue"
-            icon={<ShieldCheck size={17} />}
-            action={<span className="warning-label text-xs">Default: approval required</span>}
-          >
-            <ResourceBoundary
-              resource={resources.actions}
-              empty="No pending writes. EventForge will never auto-approve a new workflow."
-            >
-              <div className="space-y-3">
-                {pending.map((action) => (
-                  <button
-                    key={action.id}
-                    className="approval-row group flex w-full items-center gap-3 rounded-xl p-4 text-left"
-                    onClick={() => {
-                      setDecisionFailure(undefined);
-                      setSelectedAction(action);
-                    }}
-                  >
-                    <CircleAlert size={19} className="shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium">{action.title}</p>
-                      <p className="muted-text mt-1 text-xs">
-                        {action.type.replaceAll("_", " ")} ·{" "}
-                        {action.requiredCapabilities.join(", ")}
-                      </p>
-                    </div>
-                    <ChevronRight size={18} className="approval-chevron shrink-0" />
-                  </button>
-                ))}
-              </div>
-            </ResourceBoundary>
-          </Panel>
-          <Panel title="Agent run log" icon={<Bot size={17} />}>
-            <div className="space-y-3">
-              {state.runs.length === 0 && (
-                <Empty text="Investigations will appear here with resumable Codex thread IDs." />
-              )}
-              {state.runs.slice(0, 4).map((run) => (
-                <div key={run.id} className="soft-card rounded-lg p-3.5">
-                  <div className="mb-2 flex items-center justify-between">
-                    <span className="status-pill status-demo">
-                      {run.status.replaceAll("_", " ")}
-                    </span>
-                    <span className="muted-text text-xs">{relative(run.startedAt)}</span>
-                  </div>
-                  <p className="secondary-text line-clamp-2 text-sm leading-5">
-                    {run.summary ?? "Starting investigation…"}
-                  </p>
-                  {run.threadId && (
-                    <p className="thread-id mt-2 truncate font-mono text-[11px]">
-                      Codex thread · {run.threadId}
-                    </p>
-                  )}
-                </div>
-              ))}
-            </div>
-          </Panel>
+          <ApprovalQueue resource={resources.actions} onOpen={openAction} />
+          <RunLog resource={resources.runs} onOpen={openRun} />
         </section>
         <section className="mt-5 grid gap-5 xl:grid-cols-[1.15fr_.85fr]">
           <Panel
@@ -387,7 +385,14 @@ export default function App() {
               value={forgePrompt}
               onChange={(event) => setForgePrompt(event.target.value)}
               className="forge-input min-h-24 w-full resize-y rounded-xl p-3.5 text-sm leading-6"
+              aria-describedby={promptTooShort ? "forge-prompt-hint" : undefined}
+              aria-invalid={promptTooShort}
             />
+            {promptTooShort && (
+              <p id="forge-prompt-hint" className="validation-fail mt-2 text-xs">
+                Describe the connector in at least {MIN_PROMPT} characters.
+              </p>
+            )}
             <div className="mt-3 flex items-center justify-between gap-3">
               <p className="muted-text text-xs leading-5">
                 Forge validates code and scopes first. Generated connectors never hot-load
@@ -395,14 +400,14 @@ export default function App() {
               </p>
               <button
                 className="action-button shrink-0"
-                disabled={Boolean(busy) || forgePrompt.trim().length === 0}
+                disabled={isBusy("forge") || promptTooShort}
                 onClick={forge}
               >
-                <Braces size={15} /> {busy === "forge" ? "Forging…" : "Forge draft"}
+                <Braces size={15} /> {isBusy("forge") ? "Forging…" : "Forge draft"}
               </button>
             </div>
-            <div className="mt-4 space-y-2">
-              {forges.slice(0, 2).map((forge) => (
+            <div className={`mt-4 space-y-2 ${allForges ? "max-h-[32rem] overflow-y-auto" : ""}`}>
+              {(allForges ? forges : forges.slice(0, FORGE_PREVIEW)).map((forge) => (
                 <div key={forge.id} className="soft-card rounded-lg p-3">
                   <div className="flex gap-2">
                     <FileCode2 size={16} className="forge-icon mt-0.5" />
@@ -440,76 +445,97 @@ export default function App() {
                 </div>
               ))}
             </div>
+            <ViewAll
+              total={forges.length}
+              preview={FORGE_PREVIEW}
+              all={allForges}
+              onToggle={() => setAllForges(!allForges)}
+            />
           </Panel>
-          <Panel title="Memory & audit trail" icon={<Clock3 size={17} />}>
-            <div className="space-y-3">
-              {state.audit.length === 0 && (
-                <Empty text="Audit entries appear for every event, run, forge, and approval." />
-              )}
-              {state.audit.slice(0, 5).map((entry) => (
-                <div key={entry.id} className="flex gap-3">
-                  <div className="audit-dot mt-1.5 h-2 w-2 shrink-0 rounded-full" />
-                  <div>
-                    <p className="secondary-text text-sm leading-5">{entry.message}</p>
-                    <p className="dim-text mt-1 text-xs">
-                      {entry.kind.replaceAll("_", " ")} · {relative(entry.createdAt)}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </Panel>
+          <AuditPanel resource={resources.audit} />
+        </section>
+        <section className="mt-5 grid items-start gap-5 xl:grid-cols-2">
+          <DecisionHistory resource={resources.actions} onOpen={openAction} />
+          <WorkflowsPanel
+            resource={resources.workflows}
+            onSetEnabled={async (workflow, enabled) => {
+              await api.setWorkflowEnabled(workflow.id, enabled);
+              await refresh();
+            }}
+          />
+          <MemoryPanel />
+          <RuntimePanel health={resources.health} relay={resources.relay} />
         </section>
       </section>
-      {selectedAction && (
+      {openedAction && (
         <ApprovalDialog
-          action={selectedAction}
-          busy={busy === `action:${selectedAction.id}`}
+          action={currentAction ?? openedAction}
+          seenVersion={openedAction.version}
+          missing={!currentAction}
+          busy={isBusy(`action:${openedAction.id}`)}
           failure={decisionFailure}
-          onClose={() => setSelectedAction(undefined)}
+          onClose={() => setOpenedAction(undefined)}
           onDecide={decideAction}
         />
       )}
-      {selectedForge && (
+      {currentRun && (
+        <RunDialog
+          // Remounts when a retry replaces the run, so focus starts over.
+          key={currentRun.id}
+          run={currentRun}
+          onRetry={retryTarget && retry}
+          retrying={retryKey !== undefined && isBusy(retryKey)}
+          underway={state.runs.some(
+            (run) =>
+              run.workflowId === currentRun.workflowId &&
+              run.eventId === currentRun.eventId &&
+              (run.status === "queued" || run.status === "running"),
+          )}
+          retryFailure={retryFailure}
+          note={retryNote}
+          onCancel={cancelTarget ? cancelRun : undefined}
+          cancelling={cancelTarget !== undefined && isBusy(`cancel:${cancelTarget}`)}
+          cancelFailure={cancelFailure}
+          event={state.events.find((event) => event.id === currentRun.eventId)}
+          action={state.actions.find((action) => action.id === currentRun.actionProposalId)}
+          // One dialog at a time: the run closes as the linked record opens.
+          onOpenEvent={(event) => {
+            setOpenedRun(undefined);
+            setInspected(event);
+          }}
+          onOpenAction={(action) => {
+            setOpenedRun(undefined);
+            openAction(action);
+          }}
+          onClose={() => setOpenedRun(undefined)}
+        />
+      )}
+      {currentEvent && (
+        <EventInspector
+          event={currentEvent}
+          runs={state.runs}
+          actions={state.actions}
+          audit={state.audit}
+          onClose={() => setInspected(undefined)}
+        />
+      )}
+      {openedForge && (
         <ForgeReviewDialog
-          forge={selectedForge}
-          busy={busy === `forge:${selectedForge.id}`}
+          forge={currentForge ?? openedForge}
+          seenStatus={openedForge.status}
+          missing={!currentForge}
+          failure={forgeFailure}
+          busy={isBusy(`forge:${openedForge.id}`)}
           selectedFilePath={selectedForgeFile}
           onSelectFile={setSelectedForgeFile}
-          onClose={() => setSelectedForge(undefined)}
-          onDecide={(approved) => decideForge(selectedForge.id, approved)}
+          onClose={() => setOpenedForge(undefined)}
+          onDecide={(approved) => decideForge(openedForge.id, approved)}
         />
       )}
     </main>
   );
 }
 
-function ThemeControl({ theme, onChange }: { theme: Theme; onChange: (theme: Theme) => void }) {
-  return (
-    <div className="theme-control" role="group" aria-label="Color theme">
-      <button
-        type="button"
-        className="theme-choice"
-        aria-label="Use light theme"
-        aria-pressed={theme === "light"}
-        onClick={() => onChange("light")}
-      >
-        <Sun size={15} />
-        <span className="hidden sm:inline">Light</span>
-      </button>
-      <button
-        type="button"
-        className="theme-choice"
-        aria-label="Use dark theme"
-        aria-pressed={theme === "dark"}
-        onClick={() => onChange("dark")}
-      >
-        <Moon size={15} />
-        <span className="hidden sm:inline">Dark</span>
-      </button>
-    </div>
-  );
-}
 function Metric({
   icon,
   label,
@@ -532,33 +558,6 @@ function Metric({
     </div>
   );
 }
-function Panel({
-  title,
-  icon,
-  action,
-  children,
-}: {
-  title: string;
-  icon: React.ReactNode;
-  action?: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="panel rounded-2xl p-5">
-      <div className="mb-4 flex items-center justify-between">
-        <h3 className="panel-title flex items-center gap-2 text-sm font-medium">
-          {icon}
-          {title}
-        </h3>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
-function Empty({ text }: { text: string }) {
-  return <div className="empty-state rounded-lg px-4 py-7 text-center text-sm">{text}</div>;
-}
 function ConnectionBadge({ status }: { status: ConnectionStatus }) {
   return (
     <span
@@ -566,34 +565,5 @@ function ConnectionBadge({ status }: { status: ConnectionStatus }) {
     >
       <span className="connection-indicator h-1.5 w-1.5 rounded-full" /> Control plane {status}
     </span>
-  );
-}
-function ResourceBoundary<T>({
-  resource,
-  empty,
-  children,
-}: {
-  resource: Resource<T[]>;
-  empty: string;
-  children: React.ReactNode;
-}) {
-  if (resource.loading && resource.data.length === 0)
-    return <Empty text="Loading control plane…" />;
-  if (resource.error && resource.data.length === 0)
-    return (
-      <div className="resource-error rounded-lg px-4 py-5 text-sm" role="alert">
-        Unable to load this panel: {resource.error}
-      </div>
-    );
-  if (resource.data.length === 0) return <Empty text={empty} />;
-  return (
-    <>
-      {resource.error && (
-        <p className="resource-warning mb-3 text-xs" role="status">
-          Showing cached data · refresh failed
-        </p>
-      )}
-      {children}
-    </>
   );
 }

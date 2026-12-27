@@ -10,7 +10,10 @@ No provider credentials, live provider sends, or production attestations were us
 
 The local control plane can POST a signed JSON notification to an endpoint you own when a run
 reaches `completed`, `waiting_for_approval` or `failed`, and when its proposal is `approved` or
-`rejected`. Set both `EVENTFORGE_NOTIFY_URL` (https, or http only on loopback, no embedded
+`rejected`, and once each when a pending proposal is about to expire (`expiring`) and has expired
+(`expired`). The warning is sent `EVENTFORGE_EXPIRY_WARNING_MINUTES` before expiry (default `60`,
+`0` turns it off). The two expiry notifications carry no `run.summary`, a `null` link and
+`proposal.expiresAt`. Set both `EVENTFORGE_NOTIFY_URL` (https, or http only on loopback, no embedded
 credentials) and `EVENTFORGE_NOTIFY_SECRET`. Setting only one of them is a startup error.
 
 Body:

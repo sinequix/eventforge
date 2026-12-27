@@ -23,6 +23,31 @@ export const DEFAULT_PAGE = 500;
 export const MAX_PAGE = 1_000;
 export const MAX_PAGE_BYTES = 1024 * 1024; // Stored bytes per page; one larger record goes alone.
 
+/** 422: the record itself is refused, and sending it again cannot change that. */
+export function refused(
+  code: "RECORD_TOO_LARGE" | "RECORD_UNSERIALIZABLE",
+  error: string,
+): Response {
+  return Response.json({ error, code }, { status: 422, headers: { "cache-control": "no-store" } });
+}
+
+/**
+ * What a thrown write means to the sender. Only an error that names the record as
+ * the problem is final; anything else is answered as worth sending again.
+ */
+export function writeFailure(error: unknown): Response {
+  const name = error instanceof Error ? error.name : "";
+  const message = error instanceof Error ? error.message : "";
+  if (/SQLITE_TOOBIG|string or blob too big/i.test(message))
+    return refused("RECORD_TOO_LARGE", "A record is too large to store.");
+  if (name === "DataCloneError" || name === "RangeError")
+    return refused("RECORD_UNSERIALIZABLE", "A record cannot be serialized.");
+  return Response.json(
+    { error: "Write failed. Try again.", code: "STORAGE_UNAVAILABLE" },
+    { status: 503, headers: { "cache-control": "no-store", "retry-after": "5" } },
+  );
+}
+
 /** The body as text, or null past `limit` bytes. `content-length` only allows refusing early. */
 export async function readBounded(request: Request, limit: number): Promise<string | null> {
   if (Number(request.headers.get("content-length") ?? 0) > limit) return null;

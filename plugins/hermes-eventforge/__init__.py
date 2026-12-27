@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .commands import handle_command
+from .follow import remember
 from .hooks import (
     fallback_directive,
     on_session_start,
@@ -15,7 +16,7 @@ from .hooks import (
     pre_tool_call,
 )
 from .plane import open_plane
-from .prompt import take_version
+from .prompt import take_source, take_version
 from .tools import TOOL_SPECS
 
 _SKILL = Path(__file__).resolve().parent / "skills" / "triage" / "SKILL.md"
@@ -33,11 +34,18 @@ def register(ctx: Any) -> None:
             extra = {}
             if _spec.name == "ef_approve_action":
                 extra["version"] = take_version(kwargs.get("session_id"), safe_args)
+            elif _spec.name == "ef_approve_forge":
+                extra["shown"] = take_source(kwargs.get("session_id"), safe_args)
             try:
                 plane = _plane()
             except Exception as exc:
                 return json.dumps({"ok": False, "error": str(exc)})
-            return _spec.handler(plane, safe_args, **extra)
+            result = _spec.handler(plane, safe_args, **extra)
+            try:
+                remember(ctx.state, _spec.name, result, kwargs.get("session_id"))
+            except Exception:
+                pass  # The follow-up is a convenience; the tool result stands.
+            return result
 
         ctx.register_tool(
             name=spec.name,
@@ -89,8 +97,8 @@ def register(ctx: Any) -> None:
     ctx.register_command(
         "eventforge",
         handler=_command,
-        description="Show EventForge status, recent events, or a read-only event replay",
-        args_hint="status|events|replay <id>",
+        description="Show EventForge status, events, pending approvals, runs, or one item (read-only)",
+        args_hint="status|doctor|events|pending|runs|show <id> [files]|match <id>|replay <id>",
     )
     ctx.register_skill(
         "triage",

@@ -2,17 +2,17 @@
   "serverInfo": {
     "name": "EventForge",
     "version": "0.1.0",
-    "description": "EventForge provides policy-gated webhook operations, investigations, approvals, and evidence for Codex and other agents."
+    "description": "The hosted endpoint is a read-only demo MCP surface with sample data. Customer-scoped operations are gated. The full tool set runs locally."
   },
   "endpoint": "https://api.eventforge.dev/mcp",
-  "status": "hosted-gated",
+  "status": "read-only-demo",
   "clientManifest": "https://eventforge.dev/.well-known/agent-client.json",
   "capabilities": {
     "tools": true,
-    "resources": true,
+    "resources": false,
     "prompts": false
   },
   "documentation": "https://github.com/sinequix/eventforge/blob/master/packages/mcp-server/README.md",
-  "localInstall": "codex mcp add eventforge -- npx -y --package github:sinequix/eventforge eventforge-mcp",
+  "localInstall": "codex mcp add eventforge --env EVENTFORGE_CODEX_WORKDIR=\"$PWD\" -- npx -y --package github:sinequix/eventforge eventforge-mcp",
   "localHttp": "http://127.0.0.1:4312/mcp"
 }

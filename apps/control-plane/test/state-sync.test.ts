@@ -132,6 +132,32 @@ describe("CloudflareStateSync (unit)", () => {
     await sync.close();
   });
 
+  it("sets aside a record the store refuses and still writes the others", async () => {
+    const written: string[] = [];
+    let calls = 0;
+    const sync = new CloudflareStateSync({
+      url: "https://state.example.test",
+      token: TOKEN,
+      sleep: async () => undefined,
+      fetch: (async (_url: URL, init: RequestInit) => {
+        calls += 1;
+        const { changes } = JSON.parse(String(init.body)) as { changes: Array<{ id: string }> };
+        if (changes.some((item) => item.id === "bad"))
+          return Response.json({ error: "Record bad is too large." }, { status: 422 });
+        written.push(...changes.map((item) => item.id));
+        return Response.json({});
+      }) as unknown as typeof fetch,
+    });
+    for (const id of ["r1", "bad", "r2"]) sync.enqueue(change(id, "completed"));
+    await sync.flush();
+    expect(written).toEqual(["r1", "r2"]);
+    expect(sync.status()).toMatchObject({ pending: 0, rejected: 1 });
+    const settled = calls;
+    await sync.flush();
+    expect(calls).toBe(settled);
+    await sync.close();
+  });
+
   it("queues and spools writes while the store is down, then replays them after a crash", async () => {
     const dir = mkdtempSync(join(tmpdir(), "ef-spool-"));
     const spoolPath = join(dir, "spool.jsonl");
@@ -206,6 +232,78 @@ describe("CloudflareStateSync (unit)", () => {
     });
     await expect(sync.hydrate(new EventForgeStore(), 0)).rejects.toThrow("refusing to start empty");
     expect(sync.status()).toMatchObject({ hydrated: false });
+  });
+
+  function answering(respond: (ids: string[]) => Response | undefined) {
+    const written: string[] = [];
+    let clock = 0;
+    const sync = new CloudflareStateSync({
+      url: "https://state.example.test",
+      token: TOKEN,
+      sleep: async () => undefined,
+      now: () => clock,
+      fetch: (async (_url: URL, init: RequestInit) => {
+        const { changes } = JSON.parse(String(init.body)) as { changes: Array<{ id: string }> };
+        const ids = changes.map((item) => item.id);
+        const refusal = respond(ids);
+        if (refusal) return refusal;
+        written.push(...ids);
+        return Response.json({});
+      }) as unknown as typeof fetch,
+    });
+    return { sync, written, advance: () => (clock += 60_000) };
+  }
+
+  it("sets nothing aside while every write answers 422 without a reason", async () => {
+    let down = true;
+    const { sync, written, advance } = answering(() =>
+      down ? Response.json({ error: "Write failed." }, { status: 422 }) : undefined,
+    );
+    for (const id of ["r1", "r2", "r3", "r4"]) sync.enqueue(change(id, "completed"));
+    for (let pass = 0; pass < 12; pass += 1) {
+      await sync.flush();
+      advance();
+    }
+    expect(sync.status()).toMatchObject({ pending: 4 });
+    expect(sync.status().rejected).toBeUndefined();
+
+    down = false;
+    for (let pass = 0; pass < 3; pass += 1) {
+      await sync.flush();
+      advance();
+    }
+    expect([...written].sort()).toEqual(["r1", "r2", "r3", "r4"]);
+    await sync.close();
+  });
+
+  it("sets aside an unexplained failure only after other writes keep succeeding", async () => {
+    const { sync, written, advance } = answering((ids) =>
+      ids.includes("bad") ? Response.json({ error: "Write failed." }, { status: 422 }) : undefined,
+    );
+    sync.enqueue(change("bad", "completed"));
+    for (let index = 0; index < 6; index += 1) {
+      sync.enqueue(change(`r${index}`, "completed"));
+      await sync.flush();
+      advance();
+    }
+    expect(written).toHaveLength(6);
+    expect(sync.status()).toMatchObject({ pending: 0, rejected: 1 });
+    await sync.close();
+  });
+
+  it("sets aside a refusal named by its code at once", async () => {
+    const { sync } = answering((ids) =>
+      ids.includes("bad")
+        ? Response.json(
+            { error: "A record cannot be serialized.", code: "RECORD_UNSERIALIZABLE" },
+            { status: 422 },
+          )
+        : undefined,
+    );
+    for (const id of ["r1", "bad"]) sync.enqueue(change(id, "completed"));
+    await sync.flush();
+    expect(sync.status()).toMatchObject({ pending: 0, rejected: 1 });
+    await sync.close();
   });
 
   it("gives built-in workflows stable UUIDs", () => {

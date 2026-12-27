@@ -1,7 +1,7 @@
 {
   "name": "EventForge",
   "version": "0.1.0",
-  "description": "The operational control plane for every hook, from receipt to verified outcome.",
+  "description": "Signed webhooks for AI agents. EventForge runs locally; the hosted MCP endpoint is a read-only demo and customer operations are gated.",
   "supportedInterfaces": [
     {
       "url": "https://api.eventforge.dev/mcp",
@@ -16,7 +16,7 @@
     {
       "id": "eventforge-operations",
       "name": "EventForge operations",
-      "description": "Inspect verified webhook events and operate incidents within policy."
+      "description": "With a local install, inspect verified webhook events and operate incidents within policy. The hosted endpoint returns demo data only."
     }
   ]
 }

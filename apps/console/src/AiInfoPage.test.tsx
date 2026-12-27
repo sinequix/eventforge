@@ -11,6 +11,7 @@ import {
   AI_INFO_TITLE,
   applyAiInfoDocument,
 } from "./ai-info-document";
+import { sitemapXml } from "../scripts/site-routes.mjs";
 
 vi.mock("./analytics", () => ({ captureEvent: vi.fn() }));
 
@@ -71,13 +72,15 @@ it("rewrites the homepage document head for a prerendered /ai-info response", ()
   expect(html).toContain(`<link rel="canonical" href="${AI_INFO_CANONICAL}" />`);
   expect(html).toContain(`content="${AI_INFO_DESCRIPTION}"`);
   expect(html).toContain(`<meta property="og:url" content="${AI_INFO_CANONICAL}" />`);
-  expect(html).toContain('<div id="root"><h1>EventForge, explained for AI assistants</h1></div>');
+  expect(html).toContain(
+    '<div id="root" data-prerendered="/ai-info"><h1>EventForge, explained for AI assistants</h1></div>',
+  );
   expect(html).not.toContain('href="https://eventforge.dev/"');
   expect(AI_INFO_TITLE).toBe("EventForge, explained for AI assistants");
 });
 
-it("lists the AI Info route in the static sitemap and llms.txt", () => {
-  const sitemap = readFileSync(resolve("public/sitemap.xml"), "utf8");
+it("lists the AI Info route in the sitemap and llms.txt", () => {
+  const sitemap = sitemapXml();
   const llms = readFileSync(resolve("public/llms.txt"), "utf8");
   expect(sitemap).toContain("<loc>https://eventforge.dev/ai-info</loc>");
   expect(llms).toContain("[AI Info](https://eventforge.dev/ai-info)");

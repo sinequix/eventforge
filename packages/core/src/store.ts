@@ -47,6 +47,16 @@ export type DecisionResult<T> = {
   message?: string;
 };
 
+/**
+ * The delivery id is a header the provider signature does not cover, so a signed
+ * delivery is also identified by its content.
+ */
+function dedupeKeys(event: EventEnvelope): string[] {
+  return event.signatureStatus === "verified" && event.payloadChecksum
+    ? [event.dedupeKey, `content:${event.provider}:${event.workspaceId}:${event.payloadChecksum}`]
+    : [event.dedupeKey];
+}
+
 export class EventForgeStore {
   readonly memory = new ScopedMemory();
   #events: EventEnvelope[] = [];
@@ -76,7 +86,7 @@ export class EventForgeStore {
   hydrate(snapshot: StateSnapshot): void {
     const newestFirst = <T>(items: T[] | undefined) => [...(items ?? [])].reverse();
     this.#events = newestFirst(snapshot.events);
-    this.#dedupe = new Set(this.#events.map((event) => event.dedupeKey));
+    this.#dedupe = new Set(this.#events.flatMap(dedupeKeys));
     this.#workflows = newestFirst(snapshot.workflows);
     this.#actions = newestFirst(snapshot.actions);
     this.#runs = newestFirst(snapshot.runs);
@@ -114,12 +124,14 @@ export class EventForgeStore {
   }
 
   appendEvent(event: EventEnvelope): { created: boolean; event: EventEnvelope } {
-    if (this.#dedupe.has(event.dedupeKey))
+    const keys = dedupeKeys(event);
+    const seen = keys.find((key) => this.#dedupe.has(key));
+    if (seen)
       return {
         created: false,
-        event: this.#events.find((item) => item.dedupeKey === event.dedupeKey) ?? event,
+        event: this.#events.find((item) => dedupeKeys(item).includes(seen)) ?? event,
       };
-    this.#dedupe.add(event.dedupeKey);
+    for (const key of keys) this.#dedupe.add(key);
     this.#events.unshift(event);
     this.#emit("events", event.id, event.workspaceId, event);
     this.audit(
@@ -159,6 +171,13 @@ export class EventForgeStore {
     this.#emit("workflows", workflow.id, workflow.workspaceId, workflow);
     return workflow;
   }
+  setWorkflowEnabled(id: string, enabled: boolean): WorkflowDefinition | undefined {
+    const workflow = this.workflowById(id);
+    if (!workflow) return undefined;
+    workflow.enabled = enabled;
+    this.#emit("workflows", workflow.id, workflow.workspaceId, workflow);
+    return workflow;
+  }
   actions(workspaceId?: string): ActionProposal[] {
     return workspaceId
       ? this.#actions.filter(
@@ -192,6 +211,13 @@ export class EventForgeStore {
   }
   actionById(id: string): ActionProposal | undefined {
     return this.#actions.find((action) => action.id === id);
+  }
+  /** Records that a notification about expiry went out. The version does not change. */
+  markExpiryNotice(id: string, field: "expiryWarnedAt" | "expiredNotifiedAt", now = new Date()) {
+    const action = this.actionById(id);
+    if (!action) return;
+    action[field] = now.toISOString();
+    this.#emit("actions", action.id, this.#actionWorkspace(action), action);
   }
   addRun(run: AgentRun): AgentRun {
     this.#runs.unshift(run);
@@ -237,9 +263,7 @@ export class EventForgeStore {
       return { value: action, error: "conflict", message: `Action is already ${action.status}.` };
     const now = input.now ?? new Date();
     if (action.expiresAt && Date.parse(action.expiresAt) <= now.getTime()) {
-      action.status = "expired";
-      action.version += 1;
-      this.#emit("actions", action.id, this.#actionWorkspace(action), action);
+      this.#expire(action);
       return { value: action, error: "expired", message: "Action approval has expired." };
     }
     action.status = input.approved ? "approved" : "rejected";
@@ -257,6 +281,32 @@ export class EventForgeStore {
         `${input.reviewer} ${input.approved ? "approved" : "rejected"} ${action.title}.`,
       );
     return { value: action };
+  }
+
+  /** Marks every pending proposal past its expiry and returns those it marked. */
+  expireActions(now = new Date()): ActionProposal[] {
+    const due = this.#actions.filter(
+      (action) =>
+        action.status === "pending" &&
+        action.expiresAt !== undefined &&
+        Date.parse(action.expiresAt) <= now.getTime(),
+    );
+    for (const action of due) this.#expire(action);
+    return due;
+  }
+
+  #expire(action: ActionProposal): void {
+    action.status = "expired";
+    action.version += 1;
+    this.#emit("actions", action.id, this.#actionWorkspace(action), action);
+    const workflow = this.workflowById(action.workflowId);
+    if (workflow)
+      this.audit(
+        workflow.workspaceId,
+        "approval",
+        action.id,
+        `Approval window expired for ${action.title}.`,
+      );
   }
 
   decideForge(id: string, approved: boolean, reviewer: string): DecisionResult<ForgeJob> {

@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   close: vi.fn(),
   dotenv: vi.fn(),
   info: vi.fn(),
+  startEventForge: vi.fn(),
 }));
 vi.mock("dotenv", () => ({ default: { config: mocks.dotenv } }));
 vi.mock("../src/app.js", () => ({ createApp: mocks.createApp }));
@@ -30,9 +31,11 @@ describe("control-plane entrypoint", () => {
       addHook: mocks.addHook,
       close: mocks.close,
       log: { info: mocks.info },
+      startEventForge: mocks.startEventForge,
     });
     await import("../src/index.js");
     expect(mocks.listen).toHaveBeenCalledWith({ host: "127.0.0.1", port: 4321 });
+    expect(mocks.startEventForge).toHaveBeenCalled();
     expect(mocks.startWebhook).not.toHaveBeenCalled();
   });
 
@@ -45,6 +48,7 @@ describe("control-plane entrypoint", () => {
       addHook: mocks.addHook,
       close: mocks.close,
       log: { info: mocks.info },
+      startEventForge: mocks.startEventForge,
     });
     mocks.startWebhook.mockResolvedValue({
       close: vi.fn(),

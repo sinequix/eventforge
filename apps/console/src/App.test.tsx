@@ -8,6 +8,9 @@ const mockApi = vi.hoisted(() => ({
   runs: vi.fn(),
   audit: vi.fn(),
   memory: vi.fn(),
+  workflows: vi.fn(),
+  health: vi.fn(),
+  relay: vi.fn(),
   connectors: vi.fn(),
   forges: vi.fn(),
   demo: vi.fn(),
@@ -54,12 +57,6 @@ const audit = {
   message: "Event received",
   createdAt: "2026-07-18T00:00:00.000Z",
 };
-const memory = {
-  id: "memory-1",
-  text: "CI context",
-  tags: ["ci"],
-  createdAt: "2026-07-18T00:00:00.000Z",
-};
 const connector = { provider: "github", status: "configured", capabilities: ["webhooks"] };
 const forge = {
   id: "forge-1",
@@ -97,7 +94,14 @@ beforeEach(() => {
   mockApi.actions.mockResolvedValue([action]);
   mockApi.runs.mockResolvedValue([run]);
   mockApi.audit.mockResolvedValue([audit]);
-  mockApi.memory.mockResolvedValue([memory]);
+  mockApi.workflows.mockResolvedValue([]);
+  mockApi.health.mockResolvedValue({
+    ok: true,
+    runtime: "local",
+    runner: "demo",
+    storeMode: "memory",
+  });
+  mockApi.relay.mockResolvedValue({ state: "stopped" });
   mockApi.connectors.mockResolvedValue([connector]);
   mockApi.forges.mockResolvedValue([forge]);
   mockApi.demo.mockResolvedValue({ ok: true });
@@ -172,12 +176,28 @@ describe("operations console", () => {
     expect(container.querySelector('[role="dialog"]')).toBeNull();
   });
 
+  it("empties the approval queue once every proposal is decided", async () => {
+    mockApi.actions.mockResolvedValue([{ ...action, status: "approved" }]);
+    act(() => root.render(<App />));
+    await flush();
+    expect(container.textContent).toContain("No pending writes.");
+  });
+
+  it("shows error and empty states for connectors and runs", async () => {
+    mockApi.connectors.mockRejectedValue(new Error("connectors unavailable"));
+    mockApi.runs.mockResolvedValue([]);
+    act(() => root.render(<App />));
+    await flush();
+    expect(container.textContent).toContain("Unable to load this panel: connectors unavailable");
+    expect(container.textContent).toContain("Investigations will appear here");
+  });
+
   it("reports partial failures as degraded instead of hiding them", async () => {
     mockApi.audit.mockRejectedValue(new Error("audit unavailable"));
     act(() => root.render(<App />));
     await flush();
     expect(container.textContent).toContain("Control plane degraded");
-    expect(container.textContent).toContain("Audit entries appear for every event");
+    expect(container.textContent).toContain("Unable to load this panel: audit unavailable");
   });
 
   it("surfaces mutation errors and allows dismissing them", async () => {

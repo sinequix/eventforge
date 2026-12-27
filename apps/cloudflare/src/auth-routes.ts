@@ -6,8 +6,10 @@ import {
   clearedSessionCookie,
   consoleOriginFor,
   listSessions,
+  notifyPasswordChanged,
   requestSignIn,
   revokeOtherSessions,
+  revokeOwnSession,
   revokeSession,
   roleAllows,
   sessionCookie,
@@ -277,6 +279,32 @@ export async function handleAuth(
       : json({ ok: true, revoked: await revokeOtherSessions(env, caller) });
   }
 
+  if (route === "sessions/revoke" && request.method === "POST") {
+    const caller = await authenticate(
+      env,
+      request,
+      request.headers.get(REQUEST_TOKEN_HEADER) ?? undefined,
+    );
+    if (!caller)
+      return fault(401, "UNAUTHENTICATED", "No valid session.", {
+        "set-cookie": clearedSessionCookie,
+      });
+    let handle: unknown;
+    try {
+      handle = ((await request.json()) as { handle?: unknown } | null)?.handle;
+    } catch {
+      handle = undefined;
+    }
+    if (typeof handle !== "string" || !/^[0-9a-f]{32}$/.test(handle))
+      return fault(400, "INVALID_BODY", "Expected a JSON body with a session handle.");
+    const result = await revokeOwnSession(env, caller, handle);
+    // Closing the session in use is a sign-out, so the cookie goes too.
+    return json(
+      { ok: true, ...result },
+      result.current ? { headers: { "set-cookie": clearedSessionCookie } } : {},
+    );
+  }
+
   if (route === "password" && request.method === "POST") {
     const caller = await authenticate(
       env,
@@ -306,11 +334,19 @@ export async function handleAuth(
     if (complaint) return fault(400, "WEAK_PASSWORD", complaint);
 
     const result = await changePassword(env, caller, currentPassword, newPassword);
-    if (result.ok) return json({ ok: true, otherSessionsClosed: result.otherSessionsClosed });
+    if (result.ok) {
+      // After the response, so mail can neither delay nor fail the change.
+      ctx.waitUntil(notifyPasswordChanged(env, caller.identity.normalizedEmail));
+      return json({ ok: true, otherSessionsClosed: result.otherSessionsClosed });
+    }
     // Not 401 for a wrong password: the session itself is still good.
     switch (result.reason) {
       case "current_required":
-        return fault(400, "CURRENT_PASSWORD_REQUIRED", "Enter your current password.");
+        return fault(
+          400,
+          "CURRENT_PASSWORD_REQUIRED",
+          "Enter your current password, or sign in again with an emailed link to replace it.",
+        );
       case "current_invalid":
         return fault(403, "INVALID_CURRENT_PASSWORD", "The current password was not accepted.");
       case "sign_in_again":

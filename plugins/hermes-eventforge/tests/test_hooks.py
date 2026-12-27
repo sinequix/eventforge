@@ -111,11 +111,10 @@ class HookTest(unittest.TestCase):
         self.assertEqual(
             action["rule_key"], "ef_approve_action:approve:aaaaaaaa-1111-1111-1111-111111111111:v2"
         )
-        self.assertEqual(
-            forge["rule_key"], "ef_approve_forge:reject:bbbbbbbb-9999-9999-9999-999999999999"
-        )
-        self.assertEqual(spawn["rule_key"], "ef_spawn_subagent")
-        self.assertEqual(draft["rule_key"], "ef_forge_mcp")
+        # A draft whose files cannot be read is never reusable.
+        self.assertTrue(forge["rule_key"].startswith("ef_approve_forge:once:"))
+        self.assertTrue(spawn["rule_key"].startswith("ef_spawn_subagent:once:"))
+        self.assertTrue(draft["rule_key"].startswith("ef_forge_mcp:once:"))
         self.assertNotEqual(action["rule_key"], spawn["rule_key"])
         self.assertIsNone(hooks.pre_tool_call(tool_name="ef_list_events", args={}))
         self.assertIsNone(hooks.pre_tool_call(tool_name="terminal", args={"command": "rm -rf /"}))
@@ -123,7 +122,7 @@ class HookTest(unittest.TestCase):
     def test_register_records_tools_hooks_command_and_skill(self):
         ctx = _FakeCtx()
         plugin.register(ctx)
-        self.assertEqual(len(ctx.tools), 10)
+        self.assertEqual(len(ctx.tools), 14)
         self.assertIn("ef_list_pending_actions", [tool["name"] for tool in ctx.tools])
         self.assertEqual(
             {name for name, _callback in ctx.hooks},

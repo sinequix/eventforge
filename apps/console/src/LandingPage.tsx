@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Mark } from "./Mark";
 import {
   ArrowUpRight,
@@ -27,7 +27,9 @@ import {
   Waves,
   Workflow,
 } from "lucide-react";
+import { MCP_TOOLS } from "virtual:eventforge-mcp-tools";
 import { WaitlistForm } from "./WaitlistPage";
+import { CODEX_INSTALL_COMMAND } from "../scripts/install-command.mjs";
 
 const GITHUB_REPOSITORY = "https://github.com/sinequix/eventforge";
 const CONFIGURATION_GUIDE = `${GITHUB_REPOSITORY}/blob/master/workfiles/CONFIGURATION.md`;
@@ -35,6 +37,241 @@ const GITHUB_API = "https://api.github.com/repos/sinequix/eventforge";
 const HERMES_CATALOG_PR = "https://github.com/NousResearch/hermes-agent/pull/149194";
 const HERMES_INSTALL =
   'ln -s "$PWD/plugins/hermes-eventforge" ~/.hermes/plugins/eventforge\nhermes plugins enable eventforge';
+
+export function CopyButton({ text, label }: { text: string; label: string }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const copy = async () => {
+    try {
+      // Missing outside a secure context, which throws here too.
+      await navigator.clipboard.writeText(text);
+      setState("copied");
+    } catch {
+      setState("failed");
+    }
+  };
+
+  return (
+    <div className="ef-copy">
+      <button type="button" aria-label={label} onClick={() => void copy()}>
+        Copy
+      </button>
+      <span role="status">
+        {state === "copied" && "Copied"}
+        {state === "failed" && "Copy failed. Select the text instead."}
+      </span>
+    </div>
+  );
+}
+
+// The header of the public pages. On a narrow screen the links sit behind a
+// button; without scripting they stay visible.
+export function SiteHeader({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const links = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const nav = links.current;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      toggle.current?.focus();
+    };
+    // An in-page anchor does not reload, so close the menu here.
+    const onClick = (event: MouseEvent) => {
+      if ((event.target as Element).closest("a")) setOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    nav?.addEventListener("click", onClick);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      nav?.removeEventListener("click", onClick);
+    };
+  }, [open]);
+
+  return (
+    <header className="ef-site-header">
+      <a className="ef-brand" href="/" aria-label="EventForge home">
+        <Mark />
+        <span>EventForge</span>
+      </a>
+      <button
+        type="button"
+        className="ef-nav-toggle"
+        ref={toggle}
+        aria-expanded={open}
+        aria-controls="ef-site-nav"
+        onClick={() => setOpen(!open)}
+      >
+        Menu
+      </button>
+      <nav id="ef-site-nav" aria-label="Primary navigation" data-open={open} ref={links}>
+        {children}
+      </nav>
+    </header>
+  );
+}
+
+const SIGNATURE_PREFIX = "sha256=";
+const HMAC = { name: "HMAC", hash: "SHA-256" };
+const SAMPLE_DELIVERY = '{"action":"completed","check_run":{"name":"CI","conclusion":"failure"}}';
+
+function hmacKey(secret: string, usage: "sign" | "verify") {
+  return crypto.subtle.importKey("raw", new TextEncoder().encode(secret), HMAC, false, [usage]);
+}
+
+export async function signDelivery(secret: string, body: string): Promise<string> {
+  const mac = await crypto.subtle.sign(
+    "HMAC",
+    await hmacKey(secret, "sign"),
+    new TextEncoder().encode(body),
+  );
+  const hex = Array.from(new Uint8Array(mac), (byte) => byte.toString(16).padStart(2, "0"));
+  return SIGNATURE_PREFIX + hex.join("");
+}
+
+export async function verifyDelivery(
+  secret: string,
+  body: string,
+  signature: string,
+): Promise<boolean> {
+  const hex = signature.slice(SIGNATURE_PREFIX.length);
+  if (!signature.startsWith(SIGNATURE_PREFIX) || !/^[0-9a-f]{64}$/.test(hex)) return false;
+  const mac = Uint8Array.from(hex.match(/../g)!, (pair) => parseInt(pair, 16));
+  // subtle.verify compares the two codes itself.
+  return crypto.subtle.verify(
+    "HMAC",
+    await hmacKey(secret, "verify"),
+    mac,
+    new TextEncoder().encode(body),
+  );
+}
+
+function madeUpSecret(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  return `made-up-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+type DemoDelivery = { body: string; signature: string };
+type DemoResult = DemoDelivery & {
+  sender: string;
+  outcome: "accepted" | "rejected" | "duplicate";
+};
+
+// packages/core also recognises a signed delivery by its content, taken from the
+// parsed JSON, because the signature does not cover the delivery id.
+function contentKey(body: string): string {
+  try {
+    return JSON.stringify(JSON.parse(body));
+  } catch {
+    return body;
+  }
+}
+
+function changedInTransit(body: string): string {
+  return body.includes("failure") ? body.replace("failure", "success") : `${body} `;
+}
+
+// A simulation for the page only: nothing here is sent or stored.
+export function WebhookDemo() {
+  const [body, setBody] = useState(SAMPLE_DELIVERY);
+  const [result, setResult] = useState<DemoResult | "unsupported" | null>(null);
+  const [secret, setSecret] = useState("");
+
+  // What this page has accepted so far, and the last delivery it accepted.
+  const received = useRef(new Set<string>());
+  const [last, setLast] = useState<DemoDelivery | null>(null);
+
+  const send = async (kind: "signed" | "forged" | "changed" | "repeated") => {
+    try {
+      // One made-up secret per visit, generated on first use.
+      const shared = secret || madeUpSecret();
+      setSecret(shared);
+      const delivery: DemoDelivery =
+        kind === "repeated" && last
+          ? last
+          : {
+              body: kind === "changed" ? changedInTransit(body) : body,
+              signature: await signDelivery(kind === "forged" ? madeUpSecret() : shared, body),
+            };
+      let outcome: DemoResult["outcome"] = "rejected";
+      if (await verifyDelivery(shared, delivery.body, delivery.signature)) {
+        const key = contentKey(delivery.body);
+        outcome = received.current.has(key) ? "duplicate" : "accepted";
+        received.current.add(key);
+        setLast(delivery);
+      }
+      const sender = kind === "forged" ? "Someone guessing the secret" : "The provider";
+      setResult({ ...delivery, sender, outcome });
+    } catch {
+      // Web Crypto only exists in secure contexts.
+      setResult("unsupported");
+    }
+  };
+
+  return (
+    <section className="ef-demo" id="simulation" aria-labelledby="ef-demo-title">
+      <div className="ef-section-heading">
+        <span className="ef-section-label">Simulation</span>
+        <h2 id="ef-demo-title">Forged or signed?</h2>
+        <p>
+          This is a simulation that runs in your browser with a made-up secret. Nothing is sent
+          anywhere, and it is not the EventForge server.
+        </p>
+      </div>
+      <noscript>
+        <p>The simulation needs JavaScript.</p>
+      </noscript>
+      <label htmlFor="ef-demo-body">Webhook body</label>
+      <textarea
+        id="ef-demo-body"
+        rows={3}
+        spellCheck={false}
+        value={body}
+        onChange={(event) => {
+          setBody(event.target.value);
+          setResult(null);
+        }}
+      />
+      <div className="ef-demo-actions">
+        <button type="button" onClick={() => void send("signed")}>
+          Send it signed
+        </button>
+        <button type="button" onClick={() => void send("forged")}>
+          Send it forged
+        </button>
+        <button type="button" onClick={() => void send("changed")}>
+          Change it after signing
+        </button>
+        <button type="button" disabled={!last} onClick={() => void send("repeated")}>
+          Deliver it again
+        </button>
+      </div>
+      <div className="ef-demo-result" role="status">
+        {result === "unsupported" && <p>This browser cannot run the simulation.</p>}
+        {result && result !== "unsupported" && (
+          <>
+            <p className={result.outcome === "accepted" ? "ef-demo-accepted" : "ef-demo-rejected"}>
+              {result.outcome === "accepted" && "Accepted: the signature matches the secret."}
+              {result.outcome === "rejected" &&
+                "Rejected: the signature does not match this body and the secret."}
+              {result.outcome === "duplicate" &&
+                "Duplicate: this signed content already arrived, so nothing new starts, even under another delivery id."}
+            </p>
+            <p>This body arrived:</p>
+            <code>{result.body}</code>
+            <p>{result.sender} sent it with this signature:</p>
+            <code>x-hub-signature-256: {result.signature}</code>
+            <p>
+              The receiver&apos;s made-up secret: <code>{secret}</code>
+            </p>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
 
 const howItWorks = [
   {
@@ -58,18 +295,18 @@ const capabilities = [
   {
     label: "01 / Receive",
     title: "Verified ingress",
-    text: "Accept signed GitHub, Linear, Sentry, and custom events, preserve the raw payload, and keep provider identity attached from the first byte.",
+    text: "Accept signed GitHub, Linear and Sentry webhooks, check each signature against the raw request body, and keep provider identity attached from the first byte.",
     icon: Fingerprint,
     tone: "mint",
-    status: "Available now",
+    status: "Available self-hosted",
   },
   {
     label: "02 / Understand",
     title: "Operational context",
-    text: "Trace an event through policy, memory, agent investigation, approval, and audit so operators see what happened before choosing what happens next.",
+    text: "In the self-hosted control plane, follow an event through agent investigation, approval, and audit so operators see what happened before choosing what happens next.",
     icon: DatabaseZap,
     tone: "signal",
-    status: "Available now",
+    status: "Available self-hosted",
   },
   {
     label: "03 / Recover",
@@ -179,26 +416,61 @@ const roadmap = [
   },
 ];
 
+type GitHubStats = { stars: number | null; forks: number | null };
+
+const NO_STATS: GitHubStats = { stars: null, forks: null };
+const GITHUB_CACHE_KEY = "eventforge-github-stats";
+const GITHUB_CACHE_MS = 60 * 60 * 1000;
+
+async function loadGitHubStats(): Promise<GitHubStats> {
+  try {
+    const cached = JSON.parse(sessionStorage.getItem(GITHUB_CACHE_KEY) ?? "null") as
+      (GitHubStats & { at: number }) | null;
+    if (cached && Date.now() - cached.at < GITHUB_CACHE_MS) {
+      return { stars: cached.stars, forks: cached.forks };
+    }
+  } catch {
+    // Storage can be blocked. Ask GitHub instead.
+  }
+
+  let stats = NO_STATS;
+  try {
+    const response = await fetch(GITHUB_API, {
+      headers: { accept: "application/vnd.github+json" },
+    });
+    if (response.ok) {
+      const data = (await response.json()) as { stargazers_count?: number; forks_count?: number };
+      stats = { stars: data.stargazers_count ?? 0, forks: data.forks_count ?? 0 };
+    }
+  } catch {
+    // The counts stay blank.
+  }
+
+  try {
+    // A failure is kept too: the API's limit for anonymous callers is low.
+    sessionStorage.setItem(GITHUB_CACHE_KEY, JSON.stringify({ ...stats, at: Date.now() }));
+  } catch {
+    // Without storage the in-memory promise still limits this page to one request.
+  }
+  return stats;
+}
+
+// Shared by every link on the page. It is never aborted, because one link going
+// away must not cancel the answer for the others.
+let githubStats: Promise<GitHubStats> | undefined;
+
 function useGitHubStats() {
-  const [stats, setStats] = useState<{ stars: number | null; forks: number | null }>({
-    stars: null,
-    forks: null,
-  });
+  const [stats, setStats] = useState(NO_STATS);
 
   useEffect(() => {
-    const controller = new AbortController();
-    fetch(GITHUB_API, {
-      headers: { accept: "application/vnd.github+json" },
-      signal: controller.signal,
-    })
-      .then((response) => (response.ok ? response.json() : undefined))
-      .then((data: { stargazers_count?: number; forks_count?: number } | undefined) => {
-        if (data) {
-          setStats({ stars: data.stargazers_count ?? 0, forks: data.forks_count ?? 0 });
-        }
-      })
-      .catch(() => undefined);
-    return () => controller.abort();
+    let active = true;
+    githubStats ??= loadGitHubStats();
+    void githubStats.then((next) => {
+      if (active) setStats(next);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   return stats;
@@ -231,7 +503,7 @@ const principles = [
   {
     marker: "01",
     title: "One event inbox",
-    text: "Bring GitHub, Linear, Sentry, and custom webhooks into one place instead of asking your team to keep five tabs open.",
+    text: "Bring GitHub, Linear and Sentry webhooks into one place instead of asking your team to keep a tab open for each.",
     icon: Waves,
   },
   {
@@ -299,7 +571,7 @@ function DecisionLedger() {
       <div className="ef-ledger-row">
         <span className="ef-ledger-index">A</span>
         <span>Sources</span>
-        <strong>GitHub, Linear, Sentry, custom</strong>
+        <strong>GitHub, Linear and Sentry</strong>
         <Check size={16} />
       </div>
       <div className="ef-ledger-row">
@@ -331,25 +603,19 @@ export default function LandingPage() {
   return (
     <main className="ef-landing">
       <div className="ef-grain" aria-hidden="true" />
-      <header className="ef-site-header">
-        <a className="ef-brand" href="/" aria-label="EventForge home">
-          <Mark />
-          <span>EventForge</span>
+      <SiteHeader>
+        <a href="#product">Product</a>
+        <a href="/features">Features</a>
+        <a href="#pricing">Pricing</a>
+        <a href="#waitlist">Waitlist</a>
+        <a href={CONFIGURATION_GUIDE} target="_blank" rel="noreferrer">
+          Docs
         </a>
-        <nav aria-label="Primary navigation">
-          <a href="#product">Product</a>
-          <a href="/features">Features</a>
-          <a href="#pricing">Pricing</a>
-          <a href="#waitlist">Waitlist</a>
-          <a href={CONFIGURATION_GUIDE} target="_blank" rel="noreferrer">
-            Docs
-          </a>
-          <GitHubLink compact />
-          <a className="ef-nav-console" href="/console">
-            Open console <ArrowUpRight size={15} />
-          </a>
-        </nav>
-      </header>
+        <GitHubLink compact />
+        <a className="ef-nav-console" href="/console">
+          Invited sign-in <ArrowUpRight size={15} />
+        </a>
+      </SiteHeader>
 
       <section className="ef-hero">
         <div className="ef-hero-copy">
@@ -404,6 +670,7 @@ export default function LandingPage() {
           <pre>
             <code>{HERMES_INSTALL}</code>
           </pre>
+          <CopyButton text={HERMES_INSTALL} label="Copy the Hermes plugin commands" />
           <div className="ef-code-footer">
             <CircleCheck size={15} /> Talks to the control plane at 127.0.0.1:4310
           </div>
@@ -432,14 +699,18 @@ export default function LandingPage() {
         </ol>
       </section>
 
+      <WebhookDemo />
+
       <section className="ef-proof-strip" aria-label="EventForge product facts">
         <div>
-          <strong>9</strong>
-          <span>stable MCP tools</span>
+          <strong>{MCP_TOOLS.length}</strong>
+          <span>
+            <a href="/features#mcp-tools">MCP tools: what each one does</a>
+          </span>
         </div>
         <div>
-          <strong>4</strong>
-          <span>event source types</span>
+          <strong>3</strong>
+          <span>signed webhook providers</span>
         </div>
         <div>
           <strong>0</strong>
@@ -464,9 +735,9 @@ export default function LandingPage() {
             <i>EventForge helps you hear the right things.</i>
           </p>
           <p>
-            GitHub alerts, Linear updates, Sentry issues, and custom webhooks create a constant
-            stream of activity. EventForge collects that stream, applies your rules, and gives your
-            team a calmer queue of events that are actually worth acting on.
+            GitHub alerts, Linear updates and Sentry issues create a constant stream of activity.
+            EventForge collects that stream, applies your rules, and gives your team a calmer queue
+            of events that are actually worth acting on.
           </p>
         </div>
         <div className="ef-side-annotation">
@@ -538,11 +809,9 @@ export default function LandingPage() {
           <a href="/features">See all 24 capabilities and their status →</a>
         </p>
         <div className="ef-surface-row">
-          <span>Equal operating surfaces</span>
+          <span>Operating surfaces</span>
           <strong>API</strong>
-          <strong>CLI</strong>
           <strong>MCP</strong>
-          <strong>OpenTelemetry</strong>
           <strong>Console</strong>
         </div>
       </section>
@@ -588,8 +857,9 @@ export default function LandingPage() {
             </h2>
           </div>
           <p>
-            Retries, filtering, monitoring, alerts, and manual diagnosis stay free. Pay as your team
-            adds retention, collaboration, governance, private execution, and bounded reactions.
+            Planned hosted packaging: nothing here is on sale yet. The plan is to keep retries,
+            filtering, monitoring, alerts, and manual diagnosis free, and to charge for retention,
+            collaboration, governance, private execution, and bounded reactions.
           </p>
         </div>
         <div className="ef-pricing-grid">
@@ -598,7 +868,7 @@ export default function LandingPage() {
               className={`ef-price-card${featured ? " ef-price-card--featured" : ""}`}
               key={name}
             >
-              {featured && <span className="ef-price-badge">Most teams start here</span>}
+              <span className="ef-price-badge">Planned</span>
               <div className="ef-price-card-head">
                 <h3>{name}</h3>
                 <span>{volume}</span>
@@ -622,7 +892,7 @@ export default function LandingPage() {
                 {name === "Enterprise"
                   ? "Talk to EventForge"
                   : name === "Free"
-                    ? "Start free"
+                    ? "Run it locally"
                     : "Join the waitlist"}
                 <ArrowUpRight size={15} />
               </a>
@@ -630,10 +900,10 @@ export default function LandingPage() {
           ))}
         </div>
         <div className="ef-pricing-note">
-          <Braces size={16} /> One billable unit is the first external attempt for an
-          event-destination pair. Retries, filters, alerts, and failed internal processing are free.
-          Team overage starts at $0.50 / 100k; Pro at $0.30 / 100k. Preview packaging; final prices
-          are validated with design partners before public billing.
+          <Braces size={16} /> Planned hosted packaging, not an offer. One billable unit would be
+          the first external attempt for an event-destination pair; retries, filters, alerts, and
+          failed internal processing would be free. Team overage is planned at $0.50 / 100k, Pro at
+          $0.30 / 100k. Final prices are validated with design partners before public billing.
         </div>
       </section>
 
@@ -667,11 +937,11 @@ export default function LandingPage() {
             <br />
             <em>is five minutes away.</em>
           </h2>
-          <p>
-            EventForge starts locally with no account, no password, and no cloud setup. Connect a
-            remote OAuth host later without changing the operating surface.
-          </p>
+          <p>EventForge starts locally with no account, no password, and no cloud setup.</p>
           <div className="ef-install-links">
+            <a href="/walkthrough">
+              From a verified event to an approval <ArrowUpRight size={15} />
+            </a>
             <a href={CONFIGURATION_GUIDE} target="_blank" rel="noreferrer">
               Read configuration docs <ArrowUpRight size={15} />
             </a>
@@ -686,12 +956,9 @@ export default function LandingPage() {
             <span>local / passwordless</span>
           </div>
           <pre>
-            <code>
-              {
-                'codex mcp add eventforge\n  --env EVENTFORGE_CODEX_WORKDIR="$PWD"\n  -- npx -y --package\n  github:sinequix/eventforge eventforge-mcp'
-              }
-            </code>
+            <code>{CODEX_INSTALL_COMMAND}</code>
           </pre>
+          <CopyButton text={CODEX_INSTALL_COMMAND} label="Copy the Codex install command" />
           <div className="ef-code-footer">
             <CircleCheck size={15} /> Starts a loopback control plane at 127.0.0.1:4310
           </div>
@@ -738,9 +1005,13 @@ export default function LandingPage() {
           <br />
           into <em>useful work.</em>
         </h2>
-        <a className="ef-close-link" href="/console">
-          Open your event inbox <ArrowUpRight size={23} />
+        <a className="ef-close-link" href="#install">
+          Run your event inbox locally <ArrowUpRight size={23} />
         </a>
+        <p className="ef-close-note">
+          The <a href="/console">hosted sign-in</a> is for invited users. Hosted event data is not
+          available there yet.
+        </p>
         <ChevronDown className="ef-close-arrow" size={23} aria-hidden="true" />
       </section>
 
@@ -752,6 +1023,8 @@ export default function LandingPage() {
         <span>Open source. Made by Sinequix in Tandil, Argentina.</span>
         <div className="ef-footer-links">
           <a href="#waitlist">Waitlist</a>
+          <a href="/walkthrough">Walkthrough</a>
+          <a href="/ai-info">AI Info</a>
           <a href={CONFIGURATION_GUIDE} target="_blank" rel="noreferrer">
             Docs
           </a>

@@ -377,9 +377,188 @@ is true before calling the login form done.
 
 Reusable pattern: on `/console`, expect no Ahrefs, PostHog or GA requests; on `https://eventforge.dev/`, expect the Ahrefs tag in the page source.
 
+## 2026-12-27 — sign-in errors
+
+- Refused or unreachable password, email-link and verification requests show an alert and leave the form usable. Requests are given up on after 20 s.
+- A refused password adds the same neutral hint about the temporary pause and email sign-in.
+- A blocked or failed Turnstile script shows **Retry the bot check**.
+- `/api` answers 502 problem+json when the API cannot be reached within 15 s.
+- Covered by unit tests only; not yet checked in a browser.
+
+Reusable pattern: block `challenges.cloudflare.com` to see the bot-check alert, then unblock it and retry without reloading.
+
 ## 2026-12-27 — blocked Forge drafts are listed
 
 - Not yet run in a browser; covered by jsdom tests only.
 - To check: submit a two-line prompt that mentions `process.env`. The draft
   appears in Forge Studio as `rejected` with its scanner findings, no error
   banner shows, and its review dialog offers no decision buttons.
+
+## 2026-12-27 — console polling
+
+- Not yet run in a browser; covered by jsdom tests only.
+- To check: stop the control plane. The badge turns `offline` and returns to
+  `online` once it restarts, without reloading. Hide the tab and confirm the
+  requests stop, then return and confirm one refresh runs at once.
+
+## 2026-12-27 — account security panel
+
+- Not yet run in a browser; covered by jsdom tests only.
+- To check on a hosted sign-in: **Account** lists sessions, **Sign out other
+  sessions** asks first and keeps this one, and saving a password clears both
+  fields. The button is absent on localhost and in the desktop app.
+
+## 2026-12-27 — panel states and demo notices (not yet run)
+
+- Decide every proposal: the approval queue shows its empty text.
+- Stop the control plane before loading: connectors, runs and audit say they
+  could not load.
+- With the agent queue or quota full, a demo event notice says the run is queued
+  or was not started instead of asking to review a proposal.
+
+## 2026-12-27 — hosted console page (not yet run)
+
+- Sign in on a hosted origin: the page says hosted data is not available and how
+  to run locally; the network log shows no control-plane requests.
+- "Account" opens account security; "Sign out" returns to the sign-in form.
+- On localhost and in the desktop app the full console still loads.
+
+## 2026-12-27 — readability and times (not yet run)
+
+- Both themes: small dim text (audit details, metric captions) is easier to read.
+- Old events and audit entries show hours or days, not thousands of minutes.
+- Desktop build: the logo shows in the header.
+
+## 2026-12-27 — event inspector (not yet run)
+
+- Click an event in the feed: a dialog shows its details, redacted payload as
+  text, and the runs, actions and audit entries that belong to it.
+- An unverified event is marked in the feed and warned about in the dialog.
+- Escape closes the dialog and focus returns to the event.
+
+## 2026-12-27 — audit search and export (not yet run)
+
+- In "Audit trail", search by text and filter by kind; "View all" lists every
+  entry in a scrolling area.
+- "Export JSON" downloads the entries that match, in the browser and in the
+  desktop app.
+
+## 2026-12-27 — workflows and policy (not yet run)
+
+- "Workflows & policy" lists every workflow with its trigger and approval mode;
+  opening one shows its allowlists. Nothing there can be edited.
+
+## 2026-12-27 — memory search (not yet run)
+
+- In "Project memory", search for words from an earlier event: results show
+  their origin, time and tags; unverified ones are marked.
+- The same search with spaces or a backslash works in the desktop app.
+- The fourth metric now counts enabled workflows.
+
+## 2026-12-27 — runtime and relay status (not yet run)
+
+- "Runtime & relay" shows health, runtime, agent runner and store, and the
+  relay state with its public URL once started.
+- Against a remote control plane, or one without a relay, it says the relay is
+  unavailable and the connection badge stays online.
+
+## 2026-12-27 — public site accuracy
+
+- `/features` marks only signed ingress and the event inbox as Available. Landing
+  pricing cards carry a **Planned** badge and the Free button reads **Run it
+  locally**.
+- Covered by unit tests only; not yet checked in a browser.
+
+## 2026-12-27 — install command copy buttons
+
+- Landing and `/ai-info` show the one-line Codex command, wrapped by CSS, with a
+  **Copy** button; the Hermes block has one too.
+- Not yet run; to check: press **Copy**, paste into a shell, and confirm it is a
+  single command.
+
+## 2026-12-27 — phone navigation
+
+- Below 620 px, landing, `/features` and `/ai-info` show a **Menu** button.
+- Not yet run; to check at 375 px: open it by touch and by keyboard, follow an
+  in-page link, press Escape, and confirm no horizontal scroll. With JavaScript
+  off, the links are visible.
+
+## 2026-12-27 — signature simulation
+
+- The landing page has a **Forged or signed?** section, labelled as a
+  simulation, with four buttons: **Send it signed** is accepted, **Send it
+  forged** and **Change it after signing** are rejected, and **Deliver it again**
+  (disabled until something was sent) is reported as a duplicate.
+- Not yet run; to check: all four buttons, an edited body, the 375 px layout,
+  and that the network panel shows no request.
+
+## 2026-12-27 — GitHub counts
+
+- The star and fork counts come from one request per tab, cached for an hour.
+- Not yet run; to check: one `api.github.com` request on first load and none on
+  reload.
+
+## 2026-12-27 — desktop port warning and notifications (not yet run)
+
+- With port 4311 taken, the desktop app opens and warns that other programs
+  cannot read local memory.
+- A new pending approval shows a notification and a dock badge; clicking the
+  notification only opens the console.
+
+## 2026-12-27 — console review, history and recovery (not yet run)
+
+- Run two demos at once, and approve a proposal while one is still running:
+  every click takes effect.
+- Open a proposal, decide it from another client, wait one poll: the buttons go,
+  the dialog says why and focus stays on **Close**. Repeat with a Forge draft.
+- Start the control plane with `EVENTFORGE_API_TOKEN`: the browser shows one
+  explanation; the desktop app with the same token works.
+- **View all** on events, drafts, runs and history; filter events by provider and
+  trust, then open one.
+- Open a run: findings, risk, validation and links. On a failed run, **Retry
+  investigation**, including with the quota used up.
+- Pending proposals show risk, repository and expiry, soonest first, and the tab
+  title counts them.
+- A proposal whose diff holds `U+202E` or `U+200B` warns and marks the place.
+
+## 2026-12-27 — workflow switch and run cancel (not yet run)
+
+- In "Workflows & policy", open "Investigate Sentry issues": it is disabled.
+  **Enable workflow** says events will start runs and use quota; **Confirm
+  enable** turns it on. Repeat with Linear, in the browser and the desktop app.
+- **Disable workflow** turns it off at once. Against a remote control plane, a
+  non-owner sees the refusal beside the workflow.
+- Open a queued or running run: **Cancel run**, with and without a reason. It
+  reads "cancelled" (not "failed") in the log, the dialog and the event details.
+- Cancel a run that finished meanwhile: the dialog says why and shows its state.
+
+## 2026-12-27 — hosted account: one session and a forgotten password (not yet run)
+
+- With two browsers signed in, **Sign out** the other session and confirm: only
+  that one loses access. **Sign out this session** returns to the signed-out
+  page.
+- **I forgot my current password** hides the field. Saving from a password
+  sign-in is refused with the way out; within 10 minutes of following an emailed
+  link it works.
+
+## 2026-12-27 — open a proposal from a notification (not yet run)
+
+- With the desktop window closed or in the background, click the notification:
+  the proposal opens with focus on **Close**, and nothing is decided.
+- Click it again after deciding elsewhere: a notice says it is already decided.
+- Click it while another dialog is open: that dialog stays and a notice points to
+  the approval queue.
+
+## 2026-12-27 — desktop connection settings (not yet run)
+
+- Cmd/Ctrl+, opens **Connection Settings**. Save a control plane URL and token:
+  the status shows whether it connects and the console reloads against it. The
+  token field stays empty afterwards; **Remove the token** clears it.
+- With `EVENTFORGE_API_URL` or `EVENTFORGE_API_TOKEN` set, the fields are locked.
+
+## 2026-12-27 — prerendered public pages (not yet run)
+
+- With JavaScript off, `/`, `/features`, `/walkthrough` and `/ai-info` show their
+  content; `/console` is empty.
+- With JavaScript on, the landing simulation's four buttons answer and the
+  network panel shows no request.

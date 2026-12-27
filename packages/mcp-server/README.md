@@ -2,6 +2,10 @@
 
 The EventForge MCP server exposes policy-gated event, memory, agent-run, approval, and connector-forging tools to Codex.
 
+For triage, `list_runs`, `list_pending_actions` and `list_audit_entries` are read-only. `get_action` reads one proposal in full, with its provider-derived text marked as untrusted; `approve_action` needs the version it returns in order to approve, and accepts a reason. `list_events` withholds the payloads of unverified events unless `includeUnverifiedPayloads` is true.
+
+The self-started servers exit on `SIGTERM` and when their parent process goes away; set `EVENTFORGE_EXIT_WITH_PARENT=false` to keep a deliberately detached one running.
+
 See the repository's [canonical configuration guide](../../workfiles/CONFIGURATION.md)
 for zero-checkout stdio, Codex TOML, local HTTP, remote OAuth HTTP, environment
 variables, and verification steps.
@@ -9,7 +13,7 @@ variables, and verification steps.
 The package can self-start a credential-free local control plane when launched as `eventforge-mcp`. From Codex, use the public repository before the npm release:
 
 ```bash
-codex mcp add eventforge -- npx -y --package github:sinequix/eventforge eventforge-mcp
+codex mcp add eventforge --env EVENTFORGE_CODEX_WORKDIR="$PWD" -- npx -y --package github:sinequix/eventforge eventforge-mcp
 ```
 
 After the scoped package is published, replace the package spec with `@eventforge/mcp-server`. From this repository, validate the publishable tarball with `pnpm pack:check`.

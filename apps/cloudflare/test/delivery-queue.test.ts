@@ -137,6 +137,27 @@ describe("delivery attempts", () => {
     expect(attempts()).toEqual([closed(1, "failed", "rate_limited")]);
   });
 
+  it("retries after an error nobody classified", async () => {
+    const { delivery, consume, rows } = setup();
+    delivery("d1", "queued");
+    const queued = await consume(async () => {
+      throw new Error("D1_ERROR: network connection lost");
+    });
+    expect(queued.retry).toHaveBeenCalledOnce();
+    expect(rows("select status from deliveries")).toEqual([{ status: "retrying" }]);
+  });
+
+  it("lets the last attempt finish when a spare message arrives", async () => {
+    const { db, delivery, consume, rows } = setup();
+    delivery("d1", "queued");
+    db.sqlite.exec("update deliveries set attempts_count = 7");
+    await consume(async () => {
+      await consume();
+      return payload;
+    });
+    expect(rows("select status from deliveries")).toEqual([{ status: "completed" }]);
+  });
+
   it("closes the attempt when the delivery is quarantined", async () => {
     const { delivery, consume, attempts } = setup();
     delivery("d1", "queued");
@@ -192,6 +213,23 @@ describe("delivery attempts", () => {
   });
 });
 
+describe("an early copy of a message", () => {
+  it.each([
+    ["before the retry is due", MINUTE, 0],
+    ["once it is due", -MINUTE, 1],
+  ])("%s", async (_name, due, processed) => {
+    const { db, delivery, consume, attempts } = setup();
+    delivery("d1", "retrying");
+    db.sqlite.prepare("update deliveries set next_retry_at = ?").run(at(due));
+
+    const queued = await consume();
+
+    expect(queued.ack).toHaveBeenCalledOnce();
+    expect(queued.retry).not.toHaveBeenCalled();
+    expect(attempts()).toHaveLength(processed);
+  });
+});
+
 describe("outbox publishing", () => {
   it("sets an unreadable row aside and publishes the ones behind it", async () => {
     const { delivery, outbox, cron, sent, rows } = setup();
@@ -219,6 +257,35 @@ describe("outbox publishing", () => {
     await expect(cron()).rejects.toThrow("queue unavailable");
     expect(rows("select id from outbox where published_at is null")).toEqual([{ id: "good" }]);
     expect(rows("select id from audit_entries")).toEqual([]);
+  });
+
+  it("sends a row once when two publishers overlap", async () => {
+    const { delivery, outbox, cron, sent } = setup();
+    delivery("d1", "accepted", -MINUTE);
+    outbox("good", JSON.stringify(message("d1")), -MINUTE);
+    await Promise.all([cron(), cron()]);
+    expect(sent()).toEqual(["d1"]);
+  });
+
+  it("publishes the rows behind one whose send failed", async () => {
+    const { delivery, outbox, cron, send, sent, rows } = setup();
+    delivery("d1", "accepted", -MINUTE);
+    delivery("d2", "accepted", -MINUTE);
+    outbox("first", JSON.stringify(message("d1")), -2 * MINUTE);
+    outbox("second", JSON.stringify(message("d2")), -MINUTE);
+    send.mockRejectedValueOnce(new Error("queue unavailable"));
+    await expect(cron()).rejects.toThrow("queue unavailable");
+    expect(sent()).toEqual(["d1", "d2"]);
+    expect(rows("select id from outbox where published_at is null")).toEqual([{ id: "first" }]);
+  });
+
+  it("repairs the other deliveries when one cannot be re-sent", async () => {
+    const { delivery, cron, send, sent } = setup();
+    delivery("d1", "queued");
+    delivery("d2", "queued");
+    send.mockRejectedValueOnce(new Error("queue unavailable"));
+    await expect(cron()).rejects.toThrow("queue unavailable");
+    expect(sent()).toHaveLength(2);
   });
 
   it("writes and sends nothing when there is no work", async () => {

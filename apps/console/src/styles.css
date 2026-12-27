@@ -19,7 +19,7 @@
   --text-primary: #0f172a;
   --text-secondary: #334155;
   --text-muted: #64748b;
-  --text-dim: #94a3b8;
+  --text-dim: #5a6b84;
   --focus-ring: rgba(8, 145, 178, 0.7);
   --accent-cyan: #067b98;
   --accent-cyan-soft: rgba(8, 145, 178, 0.12);
@@ -49,7 +49,7 @@
   --text-primary: #f1f5f9;
   --text-secondary: #cbd5e1;
   --text-muted: #94a3b8;
-  --text-dim: #64748b;
+  --text-dim: #8291a8;
   --focus-ring: rgba(103, 232, 249, 0.78);
   --accent-cyan: #67e8f9;
   --accent-cyan-soft: rgba(34, 211, 238, 0.12);
@@ -1131,9 +1131,6 @@ body {
   .ef-site-header {
     padding: 19px 0;
   }
-  .ef-site-header nav > a:not(.ef-nav-console) {
-    display: none;
-  }
   .ef-site-header .ef-nav-console {
     padding: 8px 10px;
   }
@@ -1472,6 +1469,44 @@ body {
   font-size: 9px;
   letter-spacing: 0.05em;
   text-transform: uppercase;
+}
+.ef-proof-strip span a {
+  color: inherit;
+}
+.ef-close-note {
+  margin: 14px 0 0;
+  font-size: 13px;
+}
+.ef-close-note a {
+  color: inherit;
+}
+.ef-mcp-tools {
+  position: relative;
+  z-index: 1;
+  width: min(100%, 1180px);
+  margin: 0 auto;
+  padding: 46px 32px 24px;
+  border-top: 1px solid var(--line);
+  color: var(--paper-muted);
+}
+.ef-mcp-tools h2,
+.ef-mcp-tools h3 {
+  color: var(--paper);
+}
+.ef-mcp-tools dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 18px;
+  margin: 14px 0 34px;
+}
+.ef-mcp-tools dt {
+  color: var(--mint);
+  overflow-wrap: anywhere;
+}
+.ef-mcp-tools dd {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
 }
 .ef-capabilities {
   padding: clamp(94px, 11vw, 160px) max(32px, calc((100vw - 1280px) / 2));
@@ -1856,7 +1891,7 @@ body {
   align-items: center;
   margin-top: 27px;
 }
-.ef-install-links > a:first-child {
+.ef-install-links > a:not(.ef-github-link) {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -1921,6 +1956,32 @@ body {
   color: var(--mint);
   line-height: 1.4;
   text-transform: none;
+}
+/* Wrapping is visual only, so a long command still copies as one line. */
+.ef-code-card pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ef-copy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px 14px;
+  color: var(--paper-muted);
+  font-size: 11px;
+}
+.ef-copy button {
+  min-height: 34px;
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--paper);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ef-copy button:hover {
+  color: var(--mint);
 }
 .ef-footer-links {
   display: flex;
@@ -2113,7 +2174,7 @@ body {
   font-size: clamp(17px, 1.2vw, 19px);
   line-height: 1.7;
 }
-.ef-install-links > a:first-child {
+.ef-install-links > a:not(.ef-github-link) {
   font-size: clamp(14px, 1vw, 16px);
 }
 .ef-code-header,
@@ -2387,6 +2448,10 @@ body {
   letter-spacing: 0.07em;
   text-transform: uppercase;
   white-space: nowrap;
+}
+a.ef-feature-status {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .ef-feature h3 {
   margin: 26px 0 0;
@@ -2690,5 +2755,120 @@ body {
   .ef-ai-info-doc {
     padding-left: 20px;
     padding-right: 20px;
+  }
+}
+
+/* Signature simulation. */
+.ef-demo {
+  position: relative;
+  z-index: 1;
+  width: min(880px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 72px 0;
+}
+.ef-demo label {
+  display: block;
+  margin: 24px 0 8px;
+  color: var(--paper-muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+.ef-demo textarea {
+  width: 100%;
+  padding: 14px;
+  border: 1px solid var(--line);
+  background: var(--ink-soft);
+  color: var(--mint);
+  font-family: "Courier New", monospace;
+  font-size: 13px;
+}
+.ef-demo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 14px;
+}
+.ef-demo-actions button {
+  min-height: 44px;
+  padding: 10px 18px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--paper);
+  font-weight: 700;
+  cursor: pointer;
+}
+.ef-demo-actions button:hover {
+  border-color: var(--mint);
+  color: var(--mint);
+}
+.ef-demo-result {
+  margin-top: 18px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.ef-demo-result code {
+  display: block;
+}
+.ef-demo-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.ef-demo-accepted {
+  color: var(--mint);
+  font-weight: 700;
+}
+.ef-demo-rejected {
+  color: var(--signal);
+  font-weight: 700;
+}
+
+/* Buttons that only work with scripting are not offered without it. */
+@media (scripting: none) {
+  .ef-copy,
+  .ef-demo-actions {
+    display: none;
+  }
+}
+
+/* Phone navigation. */
+.ef-nav-toggle {
+  display: none;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--paper);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+@media (max-width: 620px) {
+  .ef-site-header {
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+  .ef-site-header nav {
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    gap: 4px 18px;
+  }
+  .ef-site-header nav > a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
+/* Collapse only where the button can open it again. */
+@media (max-width: 620px) and (scripting: enabled) {
+  .ef-nav-toggle {
+    display: block;
+  }
+  .ef-site-header nav {
+    display: none;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .ef-site-header nav[data-open="true"] {
+    display: flex;
   }
 }

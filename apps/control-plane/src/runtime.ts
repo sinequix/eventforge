@@ -9,8 +9,29 @@ export type RuntimeConfig = {
   bodyLimit: number;
   rateLimitPerMinute: number;
   agentRunsPerHour: number;
+  /** Separate hourly budget for runs started by provider webhooks. */
+  webhookRunsPerHour: number;
+  agentRunTimeoutSeconds: number;
+  agentConcurrency: number;
+  agentQueueLimit: number;
+  /** How long before expiry a pending proposal is announced; 0 turns the warning off. */
+  expiryWarningMinutes: number;
   bindHost: string;
 };
+
+function positiveInteger(environment: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const value = environment[name];
+  if (value === undefined) return fallback;
+  if (!/^[1-9]\d*$/.test(value)) throw new Error(`${name} must be a positive integer.`);
+  return Number(value);
+}
+
+function wholeNumber(environment: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const value = environment[name];
+  if (value === undefined) return fallback;
+  if (!/^\d+$/.test(value)) throw new Error(`${name} must be zero or a positive integer.`);
+  return Number(value);
+}
 
 export function createAutomationAuthContext(workspaceId: string): AuthContext {
   return {
@@ -62,6 +83,19 @@ export function resolveRuntimeConfig(
       environment.EVENTFORGE_RATE_LIMIT_PER_MINUTE ?? (mode === "local" ? 600 : 120),
     ),
     agentRunsPerHour: Number(environment.EVENTFORGE_AGENT_RUNS_PER_HOUR ?? 20),
+    webhookRunsPerHour: positiveInteger(
+      environment,
+      "EVENTFORGE_WEBHOOK_RUNS_PER_HOUR",
+      Number(environment.EVENTFORGE_AGENT_RUNS_PER_HOUR ?? 20),
+    ),
+    agentRunTimeoutSeconds: positiveInteger(
+      environment,
+      "EVENTFORGE_AGENT_RUN_TIMEOUT_SECONDS",
+      900,
+    ),
+    agentConcurrency: positiveInteger(environment, "EVENTFORGE_AGENT_CONCURRENCY", 2),
+    agentQueueLimit: positiveInteger(environment, "EVENTFORGE_AGENT_QUEUE_LIMIT", 50),
+    expiryWarningMinutes: wholeNumber(environment, "EVENTFORGE_EXPIRY_WARNING_MINUTES", 60),
     bindHost: configuredHost,
   };
 }

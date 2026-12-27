@@ -63,8 +63,13 @@ class _RejectRedirects(urllib.request.HTTPRedirectHandler):
         )
 
 
-def _opener() -> urllib.request.OpenerDirector:
-    return urllib.request.build_opener(_RejectRedirects)
+def _opener(base_url: str) -> urllib.request.OpenerDirector:
+    handlers: list[Any] = [_RejectRedirects]
+    if is_loopback(base_url):
+        # An empty mapping replaces the default handler, so HTTP_PROXY and the
+        # system proxy settings never see the request or its token.
+        handlers.append(urllib.request.ProxyHandler({}))
+    return urllib.request.build_opener(*handlers)
 
 
 class ControlPlaneClient:
@@ -122,7 +127,7 @@ def _urllib_transport(
         headers["authorization"] = f"Bearer {client.token}"
     request = urllib.request.Request(client.base_url + path, data=data, headers=headers, method=method)
     try:
-        with _opener().open(request, timeout=client.timeout) as response:
+        with _opener(client.base_url).open(request, timeout=client.timeout) as response:
             raw = response.read()
             status = getattr(response, "status", 200)
     except urllib.error.HTTPError as exc:

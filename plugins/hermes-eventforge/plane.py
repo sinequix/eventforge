@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import urllib.parse
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,6 +22,12 @@ def open_plane(ctx: Any, *, fail_closed: bool | None = None, client: ControlPlan
     if client is None:
         client = ControlPlaneClient(settings.api_url, settings.token, settings.timeout)
     return Plane(client=client, settings=settings)
+
+
+def scoped(plane: Plane, path: str) -> str:
+    """``path`` limited to the configured workspace."""
+
+    return f"{path}?{urllib.parse.urlencode({'workspaceId': plane.settings.workspace_id})}"
 
 
 def ready(plane: Plane) -> None:

@@ -252,6 +252,26 @@ describe("dialog focus", () => {
     opener.remove();
   });
 
+  it("keeps Tab inside a decided draft, whose other file tabs are skipped", () => {
+    act(() =>
+      root.render(
+        <ForgeReviewDialog
+          forge={{ ...forge, status: "approved" }}
+          busy={false}
+          selectedFilePath="one.ts"
+          onSelectFile={vi.fn()}
+          onClose={vi.fn()}
+          onDecide={vi.fn()}
+        />,
+      ),
+    );
+    container.querySelector<HTMLElement>("#forge-source")!.focus();
+    expect(press("Tab").defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(
+      container.querySelector('[aria-label="Close forge review"]'),
+    );
+  });
+
   it("pulls focus back into the dialog when it is outside", () => {
     act(() => root.render(approval(vi.fn())));
     for (const [shiftKey, expected] of [

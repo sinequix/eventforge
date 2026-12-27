@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { ArrowLeft, ArrowUpRight, Check, Mail, ShieldCheck } from "lucide-react";
 import { captureEvent } from "./analytics";
 
@@ -16,6 +16,13 @@ export function WaitlistForm({ source, idPrefix }: { source: string; idPrefix: s
   const [state, setState] = useState<SubmissionState>("idle");
   const [message, setMessage] = useState("");
   const emailId = `${idPrefix}-email`;
+  // The prerendered form must not submit natively before this code runs: that
+  // would put the address in the URL.
+  const ready = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -93,10 +100,13 @@ export function WaitlistForm({ source, idPrefix }: { source: string; idPrefix: s
         Website
         <input name="website" tabIndex={-1} autoComplete="off" />
       </label>
-      <button type="submit" disabled={state === "submitting"}>
+      <button type="submit" disabled={!ready || state === "submitting"}>
         {state === "submitting" ? "Joining…" : "Join the waitlist"}
         <ArrowUpRight size={16} />
       </button>
+      <noscript>
+        <p>Joining the waitlist needs JavaScript.</p>
+      </noscript>
       <p className={`ef-waitlist-message ef-waitlist-message--${state}`} role="status">
         {message}
       </p>
@@ -132,7 +142,8 @@ export default function WaitlistPage() {
         </p>
         <WaitlistForm idPrefix="waitlist" source="direct" />
         <div className="ef-waitlist-trust">
-          <ShieldCheck size={17} /> No passwords. No payloads. Unsubscribe any time.
+          <ShieldCheck size={17} /> No password. No payloads. We store your email address, when you
+          consented, which page you used and a hash of your IP address.
         </div>
         <a
           className="ef-waitlist-local"

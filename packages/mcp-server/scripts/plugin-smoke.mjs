@@ -34,13 +34,18 @@ try {
     },
     stderr: "pipe",
   });
-  await client.connect(transport);
-  const result = await client.listTools();
-  await client.close();
+  let result;
+  try {
+    await client.connect(transport);
+    result = await client.listTools();
+  } finally {
+    // Closing the client stops the server it started, also after a failure.
+    await client.close();
+  }
 
-  if (result.tools.length !== 9) {
+  if (result.tools.length !== 13) {
     throw new Error(
-      `Installed EventForge plugin exposed ${result.tools.length} tools instead of 9.`,
+      `Installed EventForge plugin exposed ${result.tools.length} tools instead of 13.`,
     );
   }
   console.log(

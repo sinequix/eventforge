@@ -7,13 +7,14 @@ cleaned, bounded, and quoted so it cannot pass for the prompt's own words.
 from __future__ import annotations
 
 import contextvars
+import re
 import threading
 import unicodedata
 from collections import OrderedDict
 from collections.abc import Callable
 from typing import Any
 
-from .plane import Plane
+from .plane import Plane, scoped
 
 # The whole lookup, not one socket read. A person is waiting for the prompt, and
 # Hermes blocks the tool if the hook outlives its own timeout.
@@ -27,6 +28,8 @@ _QUOTE_CHARS = frozenset('"\u201a\u201e\u301d\u301e\u301f')
 _MARKUP = str.maketrans(
     {"[": "(", "]": ")", "<": "(", ">": ")", "`": "'", "|": "/", "@": "(at)"}
 )
+
+_WWW = re.compile(r"\b(www)\.", re.IGNORECASE)
 
 _versions: OrderedDict[tuple[str, str, bool], int] = OrderedDict()
 _versions_lock = threading.Lock()
@@ -45,14 +48,39 @@ def clean(text: str) -> str:
 def quoted(value: Any, limit: int) -> str:
     """Untrusted text between double quotes that nothing inside it can close."""
 
-    text = unicodedata.normalize("NFKC", clean(str(value)[: limit * 4]))
+    return f'"{clean_name(value, limit)}"'
+
+
+def clean_name(value: Any, limit: int = 200) -> str:
+    """Untrusted text made safe and cut, without quotes: ids, topics, repositories."""
+
+    raw = str(value)
+    text = unicodedata.normalize("NFKC", clean(raw[: limit * 4]))
     text = "".join(
         "'" if char in _QUOTE_CHARS or unicodedata.category(char) in _QUOTE_CATEGORIES else char
         for char in text
     ).translate(_MARKUP)
-    if len(text) > limit:
+    # Spaces and invisible characters collapse, so a raw text that was cut can end up short.
+    if len(text) > limit or len(raw) > limit * 4:
         text = text[:limit] + "..."
-    return f'"{text}"'
+    return text
+
+
+def inert(value: Any, limit: int) -> str:
+    """Untrusted text for a chat reply: quoted, inside a code span, with no live link.
+
+    ``clean_name`` replaces mentions, link syntax and backticks. The code span
+    keeps platforms from linking a bare domain, and a scheme or ``www.`` is
+    broken for surfaces that show the reply as plain text.
+    """
+
+    return f"`{defang(quoted(value, limit))}`"
+
+
+def defang(text: str) -> str:
+    """``text`` with no scheme or ``www.`` a platform would turn into a link."""
+
+    return _WWW.sub(r"\1(.)", text.replace("://", "(:)//"))
 
 
 def reason_text(value: Any) -> str | None:
@@ -79,8 +107,10 @@ def lookup(open_plane: Callable[[], Plane] | None, path: str, item_id: str) -> d
         return None
     try:
         # Opened here, on the hook's thread, where Hermes scopes the secret.
-        client = open_plane().client
+        plane = open_plane()
+        client = plane.client
         client.timeout = min(client.timeout, LOOKUP_SECONDS)
+        path = scoped(plane, path)
         found: list[Any] = []
 
         def _read() -> None:
@@ -166,6 +196,36 @@ def remember_version(session_id: Any, action_id: str, approved: bool, version: i
         _versions[key] = version
         while len(_versions) > _VERSIONS_KEPT:
             _versions.popitem(last=False)
+
+
+_forge_shown: OrderedDict[tuple[str, str], str] = OrderedDict()
+
+
+def remember_source(session_id: Any, forge_id: str, digest: str | None) -> None:
+    """Keep the ``filesDigest`` of the draft an approval prompt described.
+
+    ``""`` means the draft was described and the control plane sent no digest.
+    ``None`` means it was not described, and forgets an earlier prompt's.
+    """
+
+    key = (str(session_id or ""), forge_id)
+    with _versions_lock:
+        _forge_shown.pop(key, None)
+        if digest is None:
+            return
+        _forge_shown[key] = digest
+        while len(_forge_shown) > _VERSIONS_KEPT:
+            _forge_shown.popitem(last=False)
+
+
+def take_source(session_id: Any, args: dict[str, Any]) -> str | None:
+    """What an approval prompt kept for this draft in this session, used once."""
+
+    if args.get("approved") is not True:
+        return None
+    key = (str(session_id or ""), str(args.get("forgeId") or "").strip())
+    with _versions_lock:
+        return _forge_shown.pop(key, None)
 
 
 def take_version(session_id: Any, args: dict[str, Any]) -> int | None:

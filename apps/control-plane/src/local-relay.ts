@@ -29,7 +29,9 @@ export class LocalRelayController implements RelayController {
         return active;
       });
       try {
-        this.active = await this.pending;
+        const active = await this.pending;
+        this.active = active;
+        void active.exited?.then(() => this.#tunnelStopped(active, provider));
       } catch (error) {
         this.current = {
           state: "failed",
@@ -54,6 +56,14 @@ export class LocalRelayController implements RelayController {
 
   status(): LocalRelayStatus {
     return this.current;
+  }
+
+  /** The next ensure() starts a new tunnel. */
+  #tunnelStopped(active: LocalGitHubWebhook, provider: RelayProvider): void {
+    if (this.closed || this.active !== active) return;
+    this.active = undefined;
+    this.current = { state: "failed", provider, error: "Local relay tunnel stopped." };
+    void active.close().catch(() => undefined);
   }
 
   async close(): Promise<void> {

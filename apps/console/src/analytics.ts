@@ -26,8 +26,12 @@ let anonymousId: string | undefined;
 
 const ANONYMOUS_ID_KEY = "eventforge-anonymous-id";
 const FIRST_TOUCH_KEY = "eventforge-first-touch";
-const UTM_KEYS = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"] as const;
 const DIRECT = "$direct";
+
+// Events raised while the runtime config is still loading wait here.
+const QUEUE_LIMIT = 20;
+let loading = false;
+const queue: Array<{ event: string; properties: AnalyticsProperties }> = [];
 
 // No analytics on the signed-in console, in the desktop shell or on a developer
 // machine. Checked at every send so a later route change is covered too.
@@ -40,26 +44,43 @@ export function isAnalyticsAllowed(
   return pathname !== "/console" && !pathname.startsWith("/console/");
 }
 
-function withoutSignInToken(value: string): string {
+// URL parameters and fragments can carry tokens or addresses, so only the campaign
+// names below are recorded, each cut to a bounded length.
+const UTM_KEYS = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"] as const;
+const UTM_MAX_LENGTH = 200;
+
+function withoutParameters(value: string): string {
   try {
     const url = new URL(value);
-    if (!url.searchParams.has("token")) return value;
-    url.searchParams.delete("token");
-    return url.toString();
+    return `${url.protocol}//${url.host}${url.pathname}`;
   } catch {
-    return value;
+    return "";
   }
+}
+
+function boundedUtm(value: string): string {
+  return value.trim().slice(0, UTM_MAX_LENGTH);
+}
+
+function campaignParameters(): Array<[(typeof UTM_KEYS)[number], string]> {
+  const search = new URLSearchParams(window.location.search);
+  return UTM_KEYS.flatMap((key) => {
+    const value = boundedUtm(search.get(key) ?? "");
+    return value ? [[key, value]] : [];
+  });
+}
+
+// GA reads the campaign from the page address, so those names stay in it.
+function campaignLocation(): string {
+  const address = withoutParameters(window.location.href);
+  const search = new URLSearchParams(campaignParameters()).toString();
+  return search ? `${address}?${search}` : address;
 }
 
 type FirstTouchProperties = {
   $initial_referrer?: string;
   $initial_referring_domain?: string;
-  $initial_utm_source?: string;
-  $initial_utm_medium?: string;
-  $initial_utm_campaign?: string;
-  $initial_utm_term?: string;
-  $initial_utm_content?: string;
-};
+} & Partial<Record<`$initial_${(typeof UTM_KEYS)[number]}`, string>>;
 
 function getAnonymousId(): string {
   if (anonymousId) return anonymousId;
@@ -80,16 +101,6 @@ function referringDomain(referrer: string): string | undefined {
   }
 }
 
-function utmFromSearch(search: string): Record<string, string> {
-  const params = new URLSearchParams(search.startsWith("?") ? search.slice(1) : search);
-  const utm: Record<string, string> = {};
-  for (const key of UTM_KEYS) {
-    const value = params.get(key)?.trim();
-    if (value) utm[`$${key}`] = value;
-  }
-  return utm;
-}
-
 function readStoredFirstTouch(): FirstTouchProperties | undefined {
   try {
     const raw = window.localStorage.getItem(FIRST_TOUCH_KEY);
@@ -98,19 +109,16 @@ function readStoredFirstTouch(): FirstTouchProperties | undefined {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
     const stored: FirstTouchProperties = {};
     const record = parsed as Record<string, unknown>;
-    const keys: (keyof FirstTouchProperties)[] = [
-      "$initial_referrer",
-      "$initial_referring_domain",
-      "$initial_utm_source",
-      "$initial_utm_medium",
-      "$initial_utm_campaign",
-      "$initial_utm_term",
-      "$initial_utm_content",
-    ];
-    for (const key of keys) {
-      const value = record[key];
-      // Values stored by earlier releases may still carry a token.
-      if (typeof value === "string" && value) stored[key] = withoutSignInToken(value);
+    // Earlier releases stored whole addresses and unbounded values: clean them here.
+    const referrer = record.$initial_referrer;
+    if (typeof referrer === "string" && referrer) {
+      stored.$initial_referrer = referrer === DIRECT ? DIRECT : withoutParameters(referrer);
+    }
+    const domain = record.$initial_referring_domain;
+    if (typeof domain === "string" && domain) stored.$initial_referring_domain = domain;
+    for (const key of UTM_KEYS) {
+      const value = record[`$initial_${key}`];
+      if (typeof value === "string" && value) stored[`$initial_${key}`] = boundedUtm(value);
     }
     return Object.keys(stored).length > 0 ? stored : undefined;
   } catch {
@@ -118,21 +126,14 @@ function readStoredFirstTouch(): FirstTouchProperties | undefined {
   }
 }
 
-function firstTouchProperties(
-  referrer: string,
-  domain: string,
-  utm: Record<string, string>,
-): FirstTouchProperties {
+function firstTouchProperties(referrer: string, domain: string): FirstTouchProperties {
   const stored = readStoredFirstTouch();
   if (stored) return stored;
   const next: FirstTouchProperties = {
     $initial_referrer: referrer,
     $initial_referring_domain: domain,
   };
-  for (const key of UTM_KEYS) {
-    const value = utm[`$${key}`];
-    if (value) next[`$initial_${key}`] = value;
-  }
+  for (const [key, value] of campaignParameters()) next[`$initial_${key}`] = value;
   try {
     window.localStorage.setItem(FIRST_TOUCH_KEY, JSON.stringify(next));
   } catch {
@@ -142,18 +143,17 @@ function firstTouchProperties(
 }
 
 function attributionProperties(): Record<string, unknown> {
-  const referrer = withoutSignInToken(document.referrer.trim()) || DIRECT;
+  const referrer = withoutParameters(document.referrer.trim()) || DIRECT;
   const domain = referrer === DIRECT ? DIRECT : (referringDomain(referrer) ?? DIRECT);
-  const utm = utmFromSearch(window.location.search);
   return {
-    $current_url: withoutSignInToken(window.location.href),
+    $current_url: withoutParameters(window.location.href),
     $host: window.location.host,
     product: "eventforge",
     $referrer: referrer,
     $referring_domain: domain,
     $useragent: navigator.userAgent,
-    ...utm,
-    $set_once: firstTouchProperties(referrer, domain, utm),
+    ...Object.fromEntries(campaignParameters().map(([key, value]) => [`$${key}`, value])),
+    $set_once: firstTouchProperties(referrer, domain),
   };
 }
 
@@ -172,6 +172,9 @@ function initializeGoogleAnalytics(): void {
     anonymize_ip: true,
     allow_google_signals: false,
     page_title: document.title,
+    // Left to itself, gtag records the full address, every parameter included.
+    page_location: campaignLocation(),
+    page_referrer: withoutParameters(document.referrer),
     send_page_view: false,
   });
   const script = document.createElement("script");
@@ -183,6 +186,10 @@ function initializeGoogleAnalytics(): void {
 
 export function captureEvent(event: string, properties: AnalyticsProperties = {}): void {
   if (!isAnalyticsAllowed()) return;
+  if (loading) {
+    if (queue.length < QUEUE_LIMIT) queue.push({ event, properties });
+    return;
+  }
   const payload = {
     api_key: analyticsConfig.posthogKey,
     event,
@@ -207,6 +214,7 @@ export function captureEvent(event: string, properties: AnalyticsProperties = {}
 
 export function initializeAnalytics(): Promise<void> {
   if (typeof window === "undefined" || !isAnalyticsAllowed()) return Promise.resolve();
+  loading = true;
   return fetch("/analytics-config.json", { cache: "no-store" })
     .then((response) => (response.ok ? response.json() : undefined))
     .then((config: PublicAnalyticsConfig | undefined) => {
@@ -223,8 +231,11 @@ export function initializeAnalytics(): Promise<void> {
     })
     .catch(() => undefined)
     .finally(() => {
+      loading = false;
+      const waiting = queue.splice(0);
       if (!isAnalyticsAllowed()) return;
       initializeGoogleAnalytics();
       captureEvent("page_view");
+      for (const { event, properties } of waiting) captureEvent(event, properties);
     });
 }

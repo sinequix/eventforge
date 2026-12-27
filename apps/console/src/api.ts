@@ -6,6 +6,8 @@ declare global {
       localDaemonUrl: string;
       controlPlaneUrl: string;
       platform: string;
+      /** Absent in an older desktop app. Returns the function that removes the listener. */
+      onOpenProposal?: (listener: (proposalId: string) => void) => () => void;
       request: (
         path: string,
         init: { method?: string; body?: string; headers?: Record<string, string> },
@@ -14,14 +16,68 @@ declare global {
   }
 }
 
+/** `message` is a sentence for the reader; `body` keeps what the server sent. */
 export class ApiError extends Error {
   constructor(
     message: string,
     readonly status?: number,
+    readonly body?: string,
   ) {
     super(message);
     this.name = "ApiError";
   }
+}
+
+const MAX_DETAIL = 300;
+
+function sentence(text: string): string {
+  const trimmed = text.trim().slice(0, MAX_DETAIL);
+  if (!trimmed) return "";
+  const capitalized = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+  return /[.!?…]$/.test(capitalized) ? capitalized : `${capitalized}.`;
+}
+
+/** The control plane answers a rejected body with zod's `{ formErrors, fieldErrors }`. */
+function validationProblems(error: unknown): string[] {
+  const { formErrors, fieldErrors } = Object(error) as {
+    formErrors?: unknown;
+    fieldErrors?: unknown;
+  };
+  const text = (value: unknown) =>
+    Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+  return [
+    ...text(formErrors),
+    ...Object.entries(Object(fieldErrors) as Record<string, unknown>).flatMap(([field, messages]) =>
+      text(messages).map((message) => `${field}: ${message}`),
+    ),
+  ];
+}
+
+/** Words an error response, so that no screen ever shows its raw JSON. */
+export function describeFailure(status: number, body: string): string {
+  const fallback = `The request failed with status ${status}.`;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    // Plain text is shown as it is; an HTML page or a cut-off JSON body is not.
+    return /^\s*[<{[]/.test(body) ? fallback : body.trim().slice(0, MAX_DETAIL) || fallback;
+  }
+  const { error, message, detail, reasons } = Object(parsed) as Record<string, unknown>;
+  const problems = validationProblems(error);
+  if (problems.length > 0)
+    return `The request was not accepted. ${problems.map(sentence).join(" ")}`;
+  // `message` and `detail` are more specific than the `error` beside them.
+  const main = [message, detail, error].find((value) => typeof value === "string");
+  const extra = Array.isArray(reasons)
+    ? reasons.filter((reason): reason is string => typeof reason === "string")
+    : [];
+  const words = [main, ...extra]
+    .map((value) => sentence(String(value ?? "")))
+    .filter(Boolean)
+    .join(" ");
+  if (status === 429) return `${words || "Too many requests."} Try again later.`;
+  return words || fallback;
 }
 
 type JsonRecord = Record<string, unknown>;
@@ -58,7 +114,8 @@ export function explainDecisionError(error: unknown): DecisionFailure {
   const status = error instanceof ApiError ? error.status : undefined;
   let body: { error?: unknown; reasons?: unknown; action?: { status?: unknown } } = {};
   try {
-    body = Object(JSON.parse(error instanceof Error ? error.message : ""));
+    const raw = error instanceof ApiError ? (error.body ?? error.message) : "";
+    body = Object(JSON.parse(raw));
   } catch {
     // Not a JSON body; the status alone decides the wording.
   }
@@ -122,11 +179,66 @@ function baseUrl(): string {
   return configuredBaseUrl ?? window.eventforgeDesktop?.controlPlaneUrl ?? "http://127.0.0.1:4310";
 }
 
+const READ_TIMEOUT_MS = 10_000;
+// A write can wait on an agent investigation, so it gets much longer.
+const WRITE_TIMEOUT_MS = 120_000;
+
+/**
+ * Runs a request that is aborted after its time limit, or when the caller's
+ * signal is. The limit also covers a bridge that cannot be aborted.
+ */
+export async function withDeadline<T>(
+  method: string | undefined,
+  run: (signal: AbortSignal) => Promise<T>,
+  caller?: AbortSignal | null,
+): Promise<T> {
+  const read = !method || method === "GET";
+  const deadline = new AbortController();
+  const cancel = () => deadline.abort();
+  if (caller?.aborted) cancel();
+  caller?.addEventListener("abort", cancel);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => {
+        reject(
+          new ApiError(
+            read
+              ? "The server did not respond in time."
+              : "The server did not respond in time. The change may still have been applied, so check before retrying.",
+          ),
+        );
+        cancel();
+      },
+      read ? READ_TIMEOUT_MS : WRITE_TIMEOUT_MS,
+    );
+  });
+  try {
+    return await Promise.race([run(deadline.signal), expired]);
+  } finally {
+    clearTimeout(timer);
+    caller?.removeEventListener("abort", cancel);
+  }
+}
+
+function request<T>(
+  path: string,
+  parser: Parser<T>,
+  init: RequestInit = {},
+  resultStatus?: number,
+): Promise<T> {
+  return withDeadline(
+    init.method,
+    (signal) => send(path, parser, { ...init, signal }, resultStatus),
+    init.signal,
+  );
+}
+
 /**
  * `resultStatus` names an error status whose body can still be the resource, as
  * when Forge answers 422 with the job it blocked.
  */
-async function request<T>(
+async function send<T>(
   path: string,
   parser: Parser<T>,
   init: RequestInit = {},
@@ -168,7 +280,7 @@ async function request<T>(
         // Not the resource, so report it as an error below.
       }
     }
-    throw new ApiError(detail || `Request failed with status ${response.status}.`, response.status);
+    throw new ApiError(describeFailure(response.status, detail), response.status, detail);
   }
 
   const body = await response.json().catch(() => {
@@ -186,6 +298,11 @@ const parseEvent: Parser<EventItem> = (value) => {
     signatureStatus: string(item.signatureStatus, "event.signatureStatus"),
     receivedAt: string(item.receivedAt, "event.receivedAt"),
     payload: record(item.payload, "event.payload"),
+    repository: optionalString(item.repository, "event.repository"),
+    occurredAt: optionalString(item.occurredAt, "event.occurredAt"),
+    providerDeliveryId: optionalString(item.providerDeliveryId, "event.providerDeliveryId"),
+    redactions:
+      item.redactions === undefined ? undefined : strings(item.redactions, "event.redactions"),
   };
 };
 const parseAction: Parser<ActionItem> = (value) => {
@@ -202,6 +319,10 @@ const parseAction: Parser<ActionItem> = (value) => {
     policyVersion: optionalNumber(item.policyVersion, "action.policyVersion"),
     expiresAt: optionalString(item.expiresAt, "action.expiresAt"),
     resources: item.resources === undefined ? undefined : parseResources(item.resources),
+    eventId: optionalString(item.eventId, "action.eventId"),
+    reviewer: optionalString(item.reviewer, "action.reviewer"),
+    decisionReason: optionalString(item.decisionReason, "action.decisionReason"),
+    decidedAt: optionalString(item.decidedAt, "action.decidedAt"),
   };
 };
 const parseResources: Parser<NonNullable<ActionItem["resources"]>> = (value) => {
@@ -219,6 +340,99 @@ const parseRun: Parser<RunItem> = (value) => {
     summary: optionalString(item.summary, "run.summary"),
     startedAt: string(item.startedAt, "run.startedAt"),
     threadId: optionalString(item.threadId, "run.threadId"),
+    eventId: optionalString(item.eventId, "run.eventId"),
+    workflowId: optionalString(item.workflowId, "run.workflowId"),
+    actionProposalId: optionalString(item.actionProposalId, "run.actionProposalId"),
+    finishedAt: optionalString(item.finishedAt, "run.finishedAt"),
+    cancelledAt: optionalString(item.cancelledAt, "run.cancelledAt"),
+    cancelledBy: optionalString(item.cancelledBy, "run.cancelledBy"),
+    structuredResult:
+      item.structuredResult === undefined ? undefined : parseRunResult(item.structuredResult),
+  };
+};
+const parseRunResult: Parser<NonNullable<RunItem["structuredResult"]>> = (value) => {
+  const item = record(value, "run result");
+  return {
+    findings: strings(item.findings, "run.structuredResult.findings"),
+    risk: string(item.risk, "run.structuredResult.risk"),
+    requestedActions: strings(item.requestedActions, "run.structuredResult.requestedActions"),
+    validation: strings(item.validation, "run.structuredResult.validation"),
+  };
+};
+const parseHealth: Parser<HealthItem> = (value) => {
+  const item = record(value, "health");
+  const store = record(item.store, "health.store");
+  return {
+    ok: item.ok === true,
+    runtime: string(item.runtime, "health.runtime"),
+    runner: string(item.runner, "health.runner"),
+    storeMode: string(store.mode, "health.store.mode"),
+  };
+};
+const parseRelay: Parser<RelayItem> = (value) => {
+  const item = record(value, "relay");
+  return {
+    state: string(item.state, "relay.state"),
+    provider: optionalString(item.provider, "relay.provider"),
+    endpoint: optionalString(item.endpoint, "relay.endpoint"),
+    publicUrl: optionalString(item.publicUrl, "relay.publicUrl"),
+    tunnelName: optionalString(item.tunnelName, "relay.tunnelName"),
+    error: optionalString(item.error, "relay.error"),
+  };
+};
+
+/** 409 and 503 mean this control plane has no relay to report, which is not a failure. */
+async function relayStatus(signal?: AbortSignal): Promise<RelayItem> {
+  try {
+    return await request("/relay", parseRelay, { signal });
+  } catch (error) {
+    if (!(error instanceof ApiError) || (error.status !== 409 && error.status !== 503)) throw error;
+    let detail: unknown;
+    try {
+      detail = JSON.parse(error.body ?? "").error;
+    } catch {
+      // Not a JSON body; the status alone decides the wording.
+    }
+    return {
+      state: "unavailable",
+      error: typeof detail === "string" ? detail : "This control plane has no relay.",
+    };
+  }
+}
+const parseWorkflow: Parser<WorkflowItem> = (value) => {
+  const item = record(value, "workflow");
+  const trigger = record(item.trigger, "workflow.trigger");
+  const policy = record(item.policy, "workflow.policy");
+  if (typeof item.enabled !== "boolean")
+    throw new ApiError("Invalid response field: workflow.enabled.");
+  const list = (field: string) => strings(policy[field], `workflow.policy.${field}`);
+  return {
+    id: string(item.id, "workflow.id"),
+    name: string(item.name, "workflow.name"),
+    enabled: item.enabled,
+    trigger: {
+      provider: string(trigger.provider, "workflow.trigger.provider"),
+      topic: string(trigger.topic, "workflow.trigger.topic"),
+    },
+    filters: record(item.filters, "workflow.filters"),
+    agentProfile: string(item.agentProfile, "workflow.agentProfile"),
+    memoryScope: string(item.memoryScope, "workflow.memoryScope"),
+    policy: {
+      version: optionalNumber(policy.version, "workflow.policy.version"),
+      approvalMode: string(policy.approvalMode, "workflow.policy.approvalMode"),
+      allowedCapabilities: list("allowedCapabilities"),
+      allowedRepositories: list("allowedRepositories"),
+      allowedPaths: list("allowedPaths"),
+      allowedDomains: list("allowedDomains"),
+      allowedProviders: list("allowedProviders"),
+    },
+  };
+};
+const parseIngest: Parser<IngestResult> = (value) => {
+  const item = record(value, "event intake");
+  return {
+    duplicate: item.duplicate === true,
+    runs: item.runs === undefined ? undefined : array(parseRun, "runs")(item.runs),
   };
 };
 const parseAudit: Parser<AuditItem> = (value) => {
@@ -228,6 +442,7 @@ const parseAudit: Parser<AuditItem> = (value) => {
     kind: string(item.kind, "audit.kind"),
     message: string(item.message, "audit.message"),
     createdAt: string(item.createdAt, "audit.createdAt"),
+    subjectId: optionalString(item.subjectId, "audit.subjectId"),
   };
 };
 const parseMemory: Parser<MemoryItem> = (value) => {
@@ -237,6 +452,7 @@ const parseMemory: Parser<MemoryItem> = (value) => {
     text: string(item.text, "memory.text"),
     tags: strings(item.tags, "memory.tags"),
     createdAt: string(item.createdAt, "memory.createdAt"),
+    origin: optionalString(item.origin, "memory.origin"),
   };
 };
 const parseConnector: Parser<ConnectorItem> = (value) => {
@@ -294,13 +510,18 @@ export const api = {
   actions: (signal?: AbortSignal) => request("/actions", array(parseAction, "actions"), { signal }),
   runs: (signal?: AbortSignal) => request("/runs", array(parseRun, "runs"), { signal }),
   audit: (signal?: AbortSignal) => request("/audit", array(parseAudit, "audit"), { signal }),
-  memory: (signal?: AbortSignal) =>
-    request("/memory?q=CI", array(parseMemory, "memory"), { signal }),
+  health: (signal?: AbortSignal) => request("/health", parseHealth, { signal }),
+  relay: relayStatus,
+  workflows: (signal?: AbortSignal) =>
+    request("/workflows", array(parseWorkflow, "workflows"), { signal }),
+  // Encoded, because the desktop bridge refuses spaces, control characters and backslashes.
+  memory: (query: string, signal?: AbortSignal) =>
+    request(`/memory?q=${encodeURIComponent(query)}`, array(parseMemory, "memory"), { signal }),
   connectors: (signal?: AbortSignal) =>
     request("/connectors", array(parseConnector, "connectors"), { signal }),
   forges: (signal?: AbortSignal) => request("/forge", array(parseForge, "forge jobs"), { signal }),
   demo: (provider: "github" | "linear" | "sentry", signal?: AbortSignal) =>
-    request("/events/demo", passThrough, {
+    request("/events/demo", parseIngest, {
       method: "POST",
       body: JSON.stringify({ provider }),
       signal,
@@ -317,6 +538,26 @@ export const api = {
       body: JSON.stringify({ approved, ...details }),
       signal,
       headers: { "Idempotency-Key": idempotencyKey("action", id) },
+    }),
+  /** Starts a new investigation, which counts against the hourly agent-run quota. */
+  retryRun: (workflowId: string, eventId: string, signal?: AbortSignal) =>
+    request("/agent-runs", parseRun, {
+      method: "POST",
+      body: JSON.stringify({ workflowId, eventId }),
+      signal,
+    }),
+  /** For a queued or running run. Cancelling a cancelled run again is accepted. */
+  cancelRun: (id: string, reason?: string, signal?: AbortSignal) =>
+    request(`/agent-runs/${encodeURIComponent(id)}/cancel`, parseRun, {
+      method: "POST",
+      body: JSON.stringify(reason ? { reason } : {}),
+      signal,
+    }),
+  setWorkflowEnabled: (id: string, enabled: boolean, signal?: AbortSignal) =>
+    request(`/workflows/${encodeURIComponent(id)}/enabled`, parseWorkflow, {
+      method: "PATCH",
+      body: JSON.stringify({ enabled }),
+      signal,
     }),
   forge: async (prompt: string, signal?: AbortSignal) =>
     request(
@@ -346,6 +587,10 @@ export type EventItem = {
   signatureStatus: string;
   receivedAt: string;
   payload: Record<string, unknown>;
+  repository?: string;
+  occurredAt?: string;
+  providerDeliveryId?: string;
+  redactions?: string[];
 };
 export type ActionItem = {
   id: string;
@@ -358,7 +603,11 @@ export type ActionItem = {
   version?: number;
   policyVersion?: number;
   expiresAt?: string;
+  eventId?: string;
   resources?: { provider?: string; repository?: string };
+  reviewer?: string;
+  decisionReason?: string;
+  decidedAt?: string;
 };
 export type RunItem = {
   id: string;
@@ -366,9 +615,62 @@ export type RunItem = {
   summary?: string;
   startedAt: string;
   threadId?: string;
+  eventId?: string;
+  workflowId?: string;
+  actionProposalId?: string;
+  finishedAt?: string;
+  /** A cancelled run has the status "failed" and these two fields. */
+  cancelledAt?: string;
+  cancelledBy?: string;
+  structuredResult?: {
+    findings: string[];
+    risk: string;
+    requestedActions: string[];
+    validation: string[];
+  };
 };
-export type AuditItem = { id: string; kind: string; message: string; createdAt: string };
-export type MemoryItem = { id: string; text: string; tags: string[]; createdAt: string };
+export type IngestResult = { duplicate: boolean; runs?: RunItem[] };
+export type HealthItem = { ok: boolean; runtime: string; runner: string; storeMode: string };
+export type RelayItem = {
+  state: string;
+  provider?: string;
+  endpoint?: string;
+  publicUrl?: string;
+  tunnelName?: string;
+  error?: string;
+};
+export type WorkflowItem = {
+  id: string;
+  name: string;
+  enabled: boolean;
+  trigger: { provider: string; topic: string };
+  filters: Record<string, unknown>;
+  agentProfile: string;
+  memoryScope: string;
+  policy: {
+    version?: number;
+    approvalMode: string;
+    allowedCapabilities: string[];
+    allowedRepositories: string[];
+    allowedPaths: string[];
+    allowedDomains: string[];
+    allowedProviders: string[];
+  };
+};
+export type AuditItem = {
+  id: string;
+  kind: string;
+  message: string;
+  createdAt: string;
+  subjectId?: string;
+};
+export type MemoryItem = {
+  id: string;
+  text: string;
+  tags: string[];
+  createdAt: string;
+  origin?: string;
+};
 export type ConnectorItem = { provider: string; status: string; capabilities: string[] };
 export type ForgeItem = {
   id: string;

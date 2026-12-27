@@ -137,6 +137,28 @@ describe("OTel privacy boundary", () => {
 });
 
 describe("event security", () => {
+  it("treats a signed payload replayed under a new delivery id as a duplicate", () => {
+    const store = new EventForgeStore();
+    const event = (deliveryId: string, signatureStatus: "verified" | "unverified") =>
+      normalizeEvent({
+        provider: "github",
+        workspaceId: "w",
+        projectId: "p",
+        payload: { token: "a", number: 1 },
+        signatureStatus,
+        deliveryId,
+      });
+    const first = store.appendEvent(event("one", "verified"));
+    const replay = store.appendEvent(event("two", "verified"));
+    expect(replay).toEqual({ created: false, event: first.event });
+    // Operator-supplied events may repeat on purpose.
+    expect(store.appendEvent(event("three", "unverified")).created).toBe(true);
+
+    const restored = new EventForgeStore();
+    restored.hydrate({ events: [first.event] });
+    expect(restored.appendEvent(event("four", "verified")).created).toBe(false);
+  });
+
   it("uses the identical evaluator for live and side-effect-free historical simulation", () => {
     const manifest = {
       schemaVersion: 1 as const,

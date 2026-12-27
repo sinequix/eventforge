@@ -1,5 +1,10 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "noEmit": true },
+  "compilerOptions": {
+    "noEmit": true,
+    // The sandboxed preloads must stay plain scripts. The default detection treats every
+    // .cts file as a module and ends it with `export {}`, which the sandbox cannot run.
+    "moduleDetection": "legacy"
+  },
   "include": ["src", "test"]
 }

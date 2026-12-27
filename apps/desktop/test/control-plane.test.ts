@@ -90,6 +90,30 @@ describe("control plane origin", () => {
   });
 });
 
+describe("request methods", () => {
+  it("sends PATCH to switch a workflow on or off", async () => {
+    const send = spyFetch();
+    const request = createControlPlaneRequest({ baseUrl: BASE, fetch: send });
+    await request("/workflows/1c2d-3e4f/enabled", { method: "PATCH", body: '{"enabled":true}' });
+    expect(send.mock.calls[0]?.[1]).toMatchObject({ method: "PATCH", body: '{"enabled":true}' });
+  });
+
+  it.each([
+    ["PATCH", "/workflows/w1"],
+    ["PATCH", "/workflows/w1/enabled/extra"],
+    ["PATCH", "/workflows/w1/enabled?x=1"],
+    ["PATCH", "/workflows/../enabled"],
+    ["PATCH", "/actions/a1/decision"],
+    ["PUT", "/workflows/w1/enabled"],
+    ["DELETE", "/workflows/w1/enabled"],
+  ])("refuses %s %s", async (method, path) => {
+    const send = spyFetch();
+    const request = createControlPlaneRequest({ baseUrl: BASE, fetch: send });
+    await expect(request(path, { method })).rejects.toThrow("Unsupported EventForge API method.");
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
 describe("plain HTTP with a token", () => {
   it.each([
     "http://plane.example:4310",

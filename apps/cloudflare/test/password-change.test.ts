@@ -92,6 +92,7 @@ async function setup({ password = true, signedInAt = ago(MINUTE) } = {}) {
     IDENTITY_AUTHORITY: { getByName: (name: string) => authorities.get(name)! },
     ENVIRONMENT: "production",
   } as unknown as AuthEnv;
+  const background: Promise<unknown>[] = [];
 
   function send(path: string, body: string, headers: Record<string, string> = {}) {
     const url = new URL(`https://api.eventforge.dev/api/auth/${path}`);
@@ -108,7 +109,7 @@ async function setup({ password = true, signedInAt = ago(MINUTE) } = {}) {
       }),
       env,
       url,
-      { waitUntil: () => {} },
+      { waitUntil: (promise) => void background.push(promise) },
     );
   }
   async function change(body: unknown, headers?: Record<string, string>) {
@@ -138,6 +139,8 @@ async function setup({ password = true, signedInAt = ago(MINUTE) } = {}) {
       ipLabel: "AR",
     });
   return {
+    env,
+    background,
     db,
     authority,
     links,
@@ -154,6 +157,19 @@ async function setup({ password = true, signedInAt = ago(MINUTE) } = {}) {
 const change = { currentPassword: OLD, newPassword: NEW };
 
 describe("changing a password", () => {
+  it("closes a session that the old password opens while it is being replaced", async () => {
+    const t = await setup();
+    const create = t.authority.create.bind(t.authority);
+    // The change lands after the old password was checked and before its session exists.
+    vi.spyOn(t.authority, "create").mockImplementationOnce(async (session) => {
+      expect((await t.change(change)).status).toBe(200);
+      return create(session);
+    });
+
+    await expect(t.login(OLD)).resolves.toEqual({ ok: false, reason: "invalid_credentials" });
+    expect(t.sessions()).toEqual([HERE]);
+  });
+
   it("stores the new one, closes other sessions and cancels unused links", async () => {
     const t = await setup();
 
@@ -301,6 +317,125 @@ describe("changing a password", () => {
     const seen = refused.text + accepted.text + logs.flatMap((spy) => spy.mock.calls).join();
     for (const secret of [OLD, NEW, "not the passphrase", oldHash, t.stored()!.hash])
       expect(seen).not.toContain(secret);
+  });
+});
+
+describe("replacing a forgotten password", () => {
+  const used = new Date(NOW.getTime() - MINUTE).toISOString();
+
+  /** Signs ANA in with their emailed link and returns that session's headers. */
+  async function byLink(t: Awaited<ReturnType<typeof setup>>, at = used) {
+    const id = "66666666-6666-4666-8666-666666666666";
+    t.db.sqlite.exec(`update email_challenges set id = '${id}' where identity_id = '${ANA}'`);
+    t.db.sqlite.exec(`update identity_passwords set updated_at = '${ago(60 * MINUTE)}'`);
+    vi.setSystemTime(new Date(at));
+    const response = await t.send("verify", JSON.stringify({ token: t.links[ANA] }));
+    vi.setSystemTime(NOW);
+    const { requestToken } = (await response.json()) as { requestToken: string };
+    return {
+      cookie: response.headers.get("set-cookie")!.split(";")[0]!,
+      "x-eventforge-request-token": requestToken,
+    };
+  }
+
+  it("needs no current password just after an emailed link, and closes other sessions", async () => {
+    const t = await setup();
+    const headers = await byLink(t);
+
+    const result = await t.change({ newPassword: NEW }, headers);
+
+    expect(result.status).toBe(200);
+    await expect(verifyPassword(NEW, t.stored()!)).resolves.toBe(true);
+    expect(t.sessions()).toHaveLength(1);
+  });
+
+  it("works once per emailed link", async () => {
+    const t = await setup();
+    const headers = await byLink(t);
+    expect((await t.change({ newPassword: NEW }, headers)).status).toBe(200);
+    const stored = t.stored();
+
+    const again = await t.change({ newPassword: `${NEW} again` }, headers);
+
+    expect(again.body.code).toBe("CURRENT_PASSWORD_REQUIRED");
+    expect(t.stored()).toEqual(stored);
+  });
+
+  it("needs the current password once that sign-in is ten minutes old", async () => {
+    const t = await setup();
+    const headers = await byLink(t, ago(10 * MINUTE));
+
+    const result = await t.change({ newPassword: NEW }, headers);
+
+    expect(result.body.code).toBe("CURRENT_PASSWORD_REQUIRED");
+  });
+
+  it("still checks a current password that is sent", async () => {
+    const t = await setup();
+    const headers = await byLink(t);
+
+    const result = await t.change(
+      { currentPassword: "not the passphrase", newPassword: NEW },
+      headers,
+    );
+
+    expect(result.body.code).toBe("INVALID_CURRENT_PASSWORD");
+  });
+
+  it("is not opened by a password session that shares a link's time of use", async () => {
+    const t = await setup();
+    // HERE is not a link session; a link stamped with its creation time changes nothing.
+    t.db.sqlite.exec(
+      `update email_challenges set used_at = '${used}' where identity_id = '${ANA}'`,
+    );
+
+    const result = await t.change({ newPassword: NEW });
+
+    expect(result.body.code).toBe("CURRENT_PASSWORD_REQUIRED");
+  });
+});
+
+describe("the password change notice", () => {
+  const mail = (t: Awaited<ReturnType<typeof setup>>, setting?: string) => {
+    const send = vi.fn(async (_message: { text: string; html: string }) => undefined);
+    Object.assign(t.env, { EMAIL: { send }, SECURITY_NOTIFICATION_EMAILS: setting });
+    return send;
+  };
+
+  it.each([undefined, "", "1", "TRUE", "false"])(
+    "is not sent with the setting %j",
+    async (value) => {
+      const t = await setup();
+      const send = mail(t, value);
+
+      await t.change(change);
+      await Promise.all(t.background);
+
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
+  it("carries no link or code when the setting is on", async () => {
+    const t = await setup();
+    const send = mail(t, "true");
+
+    await t.change(change);
+    await Promise.all(t.background);
+
+    expect(send).toHaveBeenCalledOnce();
+    const { text, html } = send.mock.calls[0]![0];
+    expect(text + html).not.toMatch(/https?:|href|token|[a-f0-9]{32}/);
+  });
+
+  it("never fails the change", async () => {
+    const t = await setup();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mail(t, "true").mockRejectedValue(new Error("mail down"));
+
+    const result = await t.change(change);
+
+    expect(result.status).toBe(200);
+    await expect(Promise.all(t.background)).resolves.toBeDefined();
   });
 });
 

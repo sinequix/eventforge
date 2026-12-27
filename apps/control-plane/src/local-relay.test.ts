@@ -27,6 +27,30 @@ describe("local relay controller", () => {
     expect(controller.status()).toEqual({ state: "stopped" });
   });
 
+  it("reports a tunnel that stopped and starts another on the next request", async () => {
+    let stop!: () => void;
+    const active = {
+      repository: "owner/repo",
+      publicUrl: "https://calm-river-birch.eventforge.dev/webhooks/github",
+      publicBaseUrl: "https://calm-river-birch.eventforge.dev",
+      hookId: 42,
+      exited: new Promise<void>((resolve) => (stop = resolve)),
+      close: vi.fn().mockResolvedValue(undefined),
+    };
+    const start = vi
+      .fn()
+      .mockResolvedValueOnce(active)
+      .mockResolvedValue({ ...active, exited: undefined });
+    const controller = new LocalRelayController(start);
+    await controller.ensure("github");
+    stop();
+    await vi.waitFor(() => expect(controller.status()).toMatchObject({ state: "failed" }));
+    expect(active.close).toHaveBeenCalledOnce();
+    await expect(controller.ensure("github")).resolves.toMatchObject({ state: "ready" });
+    expect(start).toHaveBeenCalledTimes(2);
+    await controller.close();
+  });
+
   it("coalesces concurrent startup and reports a safe failed state", async () => {
     const active = {
       repository: "owner/repo",

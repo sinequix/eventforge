@@ -1,11 +1,47 @@
 {{- if .Values.networkPolicy.enabled }}
+{{- if and .Values.cloudflareTunnel.enabled (not .Values.networkPolicy.cloudflareTunnelEgress) }}
+{{- fail "networkPolicy.enabled with cloudflareTunnel.enabled needs networkPolicy.cloudflareTunnelEgress: without it the tunnel cannot reach Cloudflare. Allow Cloudflare on 7844 (TCP and UDP) and 443, or disable one of the two." }}
+{{- end }}
+# Selects only this release's pods: the rest of the namespace is left alone.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: {{ include "eventforge.fullname" . }}-default-deny
 spec:
-  podSelector: {}
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - {{ include "eventforge.name" . }}
+          - {{ include "eventforge.name" . }}-cloudflared
   policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "eventforge.fullname" . }}-dns
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values:
+          - {{ include "eventforge.name" . }}
+          - {{ include "eventforge.name" . }}-cloudflared
+  policyTypes: [Egress]
+  egress:
+    # One peer with both selectors: only the DNS pods in the DNS namespace.
+    - to:
+        - namespaceSelector: {{- toYaml .Values.networkPolicy.dns.namespaceSelector | nindent 12 }}
+          podSelector: {{- toYaml .Values.networkPolicy.dns.podSelector | nindent 12 }}
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -18,6 +54,56 @@ spec:
       app.kubernetes.io/instance: {{ .Release.Name }}
   policyTypes: [Ingress]
   ingress:
+    # Any source unless networkPolicy.ingressFrom names who may connect.
     - ports:
         - { protocol: TCP, port: {{ .Values.service.port }} }
+{{- if .Values.networkPolicy.ingressFrom }}
+      from:
+        {{- toYaml .Values.networkPolicy.ingressFrom | nindent 8 }}
+{{- if .Values.cloudflareTunnel.enabled }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "eventforge.name" . }}-cloudflared
+              app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+{{- end }}
+{{- if .Values.networkPolicy.egress }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "eventforge.fullname" . }}-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "eventforge.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: [Egress]
+  egress: {{- toYaml .Values.networkPolicy.egress | nindent 4 }}
+{{- end }}
+{{- if .Values.cloudflareTunnel.enabled }}
+---
+# The connectors must reach the control plane; their route to Cloudflare is configured.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "eventforge.fullname" . }}-cloudflared
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "eventforge.name" . }}-cloudflared
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "eventforge.name" . }}
+              app.kubernetes.io/instance: {{ .Release.Name }}
+      ports:
+        - { protocol: TCP, port: {{ .Values.service.port }} }
+    {{- with .Values.networkPolicy.cloudflareTunnelEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}
 {{- end }}
