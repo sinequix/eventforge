@@ -3,6 +3,7 @@ import {
   DEFAULT_PAGE,
   MAX_BODY_BYTES,
   MAX_PAGE,
+  MAX_PAGE_BYTES,
   MAX_RECORD_BYTES,
   WORKSPACE_PATTERN,
   parseChanges,
@@ -71,12 +72,11 @@ export class WorkspaceState extends DurableObject<Env> {
     let applied = 0;
     let skippedDuplicates = 0;
     const sql = this.ctx.storage.sql;
-    const before = sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM records").one().n;
+    const wasEmpty = sql.exec("SELECT 1 FROM records LIMIT 1").toArray().length === 0;
     const now = Date.now();
     this.ctx.storage.transactionSync(() => {
       for (const change of changes) {
         const body = JSON.stringify(change.body);
-        if (body.length > MAX_RECORD_BYTES) throw new Error(`Record ${change.id} is too large.`);
         const dedupeKey =
           change.collection === "events"
             ? String((change.body as { dedupeKey?: unknown }).dedupeKey ?? "") || null
@@ -105,17 +105,34 @@ export class WorkspaceState extends DurableObject<Env> {
         applied += 1;
       }
     });
-    return { applied, skippedDuplicates, firstWrite: before === 0 && applied > 0 };
+    return { applied, skippedDuplicates, firstWrite: wasEmpty && applied > 0 };
   }
 
+  /** At most `limit` records and MAX_PAGE_BYTES of stored JSON, but always at least one. */
   page(after: number, limit: number): { records: StoredRecord[]; next: number | null } {
-    const rows = this.ctx.storage.sql
-      .exec<{ seq: number; collection: Collection; id: string; body: string }>(
-        "SELECT seq, collection, id, body FROM records WHERE seq > ? ORDER BY seq LIMIT ?",
-        after,
-        limit,
-      )
-      .toArray();
+    const cursor = this.ctx.storage.sql.exec<{
+      seq: number;
+      collection: Collection;
+      id: string;
+      body: string;
+    }>(
+      "SELECT seq, collection, id, body FROM records WHERE seq > ? ORDER BY seq LIMIT ?",
+      after,
+      limit,
+    );
+    const encoder = new TextEncoder();
+    const rows: { seq: number; collection: Collection; id: string; body: string }[] = [];
+    let bytes = 0;
+    let cut = false;
+    // Read row by row so records that do not fit are never all held in memory.
+    for (const row of cursor) {
+      bytes += encoder.encode(row.body).byteLength;
+      if (rows.length > 0 && bytes > MAX_PAGE_BYTES) {
+        cut = true;
+        break;
+      }
+      rows.push(row);
+    }
     return {
       records: rows.map((row) => ({
         collection: row.collection,
@@ -123,7 +140,7 @@ export class WorkspaceState extends DurableObject<Env> {
         seq: row.seq,
         body: JSON.parse(row.body) as unknown,
       })),
-      next: rows.length === limit ? rows[rows.length - 1]!.seq : null,
+      next: cut || rows.length === limit ? rows[rows.length - 1]!.seq : null,
     };
   }
 
@@ -186,7 +203,12 @@ export default {
 
     const match = url.pathname.match(/^\/v1\/workspaces\/([^/]+)\/(changes|records|counts)$/);
     if (!match) return json({ error: "Not found." }, 404);
-    const workspace = decodeURIComponent(match[1]!);
+    let workspace = "";
+    try {
+      workspace = decodeURIComponent(match[1]!);
+    } catch {
+      // A bad percent escape leaves the name empty, which the pattern refuses.
+    }
     if (!WORKSPACE_PATTERN.test(workspace)) return json({ error: "Invalid workspace." }, 400);
     const stub = workspaceStub(env, workspace);
 
@@ -204,21 +226,27 @@ export default {
       const changes = parseChanges(body);
       if (typeof changes === "string") return json({ error: changes }, 400);
       try {
+        // Checked here so this message never depends on what a thrown error carries.
+        const tooLarge = changes.find(
+          (change) => JSON.stringify(change.body).length > MAX_RECORD_BYTES,
+        );
+        if (tooLarge) return json({ error: `Record ${tooLarge.id} is too large.` }, 422);
         const result = await stub.apply(changes);
         // Register on every write that created the workspace's first records; `add` is idempotent.
         if (result.firstWrite || url.searchParams.get("register") === "1")
           await registryStub(env).add(workspace);
         return json(result);
       } catch (error) {
-        return json({ error: error instanceof Error ? error.message : "Write failed." }, 422);
+        console.error("State write failed", error);
+        return json({ error: "Write failed." }, 422);
       }
     }
     if (match[2] === "records" && request.method === "GET") {
       const after = Math.max(0, Number(url.searchParams.get("after") ?? 0) || 0);
-      const limit = Math.min(
-        MAX_PAGE,
-        Math.max(1, Number(url.searchParams.get("limit") ?? DEFAULT_PAGE) || DEFAULT_PAGE),
-      );
+      const requested = Number(url.searchParams.get("limit") ?? DEFAULT_PAGE);
+      if (Number.isFinite(requested) && !Number.isInteger(requested))
+        return json({ error: "limit must be a whole number." }, 400);
+      const limit = Math.min(MAX_PAGE, Math.max(1, requested || DEFAULT_PAGE));
       return json(await stub.page(after, limit));
     }
     if (match[2] === "counts" && request.method === "GET") return json(await stub.counts());

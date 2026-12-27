@@ -19,6 +19,7 @@ export const MAX_CHANGES = 500;
 export const MAX_RECORD_BYTES = 1_900_000; // SQLite-backed DO rows are limited to 2 MB.
 export const DEFAULT_PAGE = 500;
 export const MAX_PAGE = 1_000;
+export const MAX_PAGE_BYTES = 1024 * 1024; // Stored bytes per page; one larger record goes alone.
 
 export function parseChanges(value: unknown): Change[] | string {
   if (
