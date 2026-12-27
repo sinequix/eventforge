@@ -238,6 +238,35 @@ describe("outbox publishing", () => {
     expect(rows("select id from audit_entries")).toEqual([]);
   });
 
+  it("sends a row once when two publishers overlap", async () => {
+    const { delivery, outbox, cron, sent } = setup();
+    delivery("d1", "accepted", -MINUTE);
+    outbox("good", JSON.stringify(message("d1")), -MINUTE);
+    await Promise.all([cron(), cron()]);
+    expect(sent()).toEqual(["d1"]);
+  });
+
+  it("publishes the rows behind one whose send failed", async () => {
+    const { delivery, outbox, cron, send, sent, rows } = setup();
+    delivery("d1", "accepted", -MINUTE);
+    delivery("d2", "accepted", -MINUTE);
+    outbox("first", JSON.stringify(message("d1")), -2 * MINUTE);
+    outbox("second", JSON.stringify(message("d2")), -MINUTE);
+    send.mockRejectedValueOnce(new Error("queue unavailable"));
+    await expect(cron()).rejects.toThrow("queue unavailable");
+    expect(sent()).toEqual(["d1", "d2"]);
+    expect(rows("select id from outbox where published_at is null")).toEqual([{ id: "first" }]);
+  });
+
+  it("repairs the other deliveries when one cannot be re-sent", async () => {
+    const { delivery, cron, send, sent } = setup();
+    delivery("d1", "queued");
+    delivery("d2", "queued");
+    send.mockRejectedValueOnce(new Error("queue unavailable"));
+    await expect(cron()).rejects.toThrow("queue unavailable");
+    expect(sent()).toHaveLength(2);
+  });
+
   it("writes and sends nothing when there is no work", async () => {
     const { db, cron, sent } = setup();
     const batch = vi.spyOn(db, "batch");
