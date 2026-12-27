@@ -625,8 +625,12 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     );
   }
 
-  /** Releases the queue slot of a runner that never settles. */
+  /** Stops the investigation of a running run, by run id. */
+  const cancellations = new Map<string, (reason: Error) => void>();
+
+  /** Releases the queue slot of a runner that never settles or whose run is cancelled. */
   async function investigate(
+    runId: string,
     input: Omit<Parameters<AgentRunner["investigate"]>[0], "signal">,
   ): Promise<AgentResult> {
     const controller = new AbortController();
@@ -643,6 +647,10 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
         Math.min(seconds * 1000, 2_147_483_647),
       );
       timer.unref();
+      cancellations.set(runId, (reason) => {
+        controller.abort(reason);
+        reject(reason);
+      });
     });
     try {
       return await Promise.race([
@@ -651,6 +659,7 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       ]);
     } finally {
       clearTimeout(timer);
+      cancellations.delete(runId);
     }
   }
 
@@ -662,15 +671,20 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
   ): Promise<void> | undefined {
     const enabled = workflow.enabled;
     let waited = false;
-    const done = runQueue.submit(event.workspaceId, async () => {
-      // The workflow may have changed while the run was waiting.
-      const current = store.workflowById(workflow.id) ?? workflow;
-      if (waited && enabled && !current.enabled) {
-        refuseRun(run, event, `${NOT_STARTED} the workflow was disabled while the run waited.`);
-        return;
-      }
-      await executeRun(run, current, event);
-    });
+    const done = runQueue.submit(
+      event.workspaceId,
+      async () => {
+        if (run.cancelledAt) return;
+        // The workflow may have changed while the run was waiting.
+        const current = store.workflowById(workflow.id) ?? workflow;
+        if (waited && enabled && !current.enabled) {
+          refuseRun(run, event, `${NOT_STARTED} the workflow was disabled while the run waited.`);
+          return;
+        }
+        await executeRun(run, current, event);
+      },
+      run.id,
+    );
     waited = !done;
     if (!done) {
       store.updateRun(run.id, { summary: "Waiting for a free agent slot." });
@@ -783,6 +797,7 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
           candidate.id === run.id ||
           // A run that never started says nothing about the thread.
           candidate.status === "queued" ||
+          (candidate.cancelledAt !== undefined && !candidate.threadId) ||
           candidate.summary?.startsWith(NOT_STARTED)
         )
           return false;
@@ -795,12 +810,14 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
           githubPullRequestNumber(priorEvent) === pullRequestNumber
         );
       })?.threadId;
-      const result = await investigate({
+      const result = await investigate(run.id, {
         event,
         workflow,
         memories,
         threadId: previousThreadId,
       });
+      // A cancelled run leaves no memory and no proposal behind.
+      if (run.cancelledAt) return;
       store.memory.remember({
         workspaceId: event.workspaceId,
         projectId: event.projectId,
@@ -929,6 +946,8 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
         "Agent analysis completed; write proposal is waiting for approval.",
       );
     } catch (error) {
+      // The cancel route already recorded the outcome.
+      if (run.cancelledAt) return;
       store.updateRun(run.id, {
         status: "failed",
         summary: error instanceof Error ? error.message : "Unknown runner failure",
@@ -938,9 +957,10 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     } finally {
       const finalStatus = store.runs().find((candidate) => candidate.id === run.id)?.status;
       if (
-        finalStatus === "completed" ||
-        finalStatus === "waiting_for_approval" ||
-        finalStatus === "failed"
+        !run.cancelledAt &&
+        (finalStatus === "completed" ||
+          finalStatus === "waiting_for_approval" ||
+          finalStatus === "failed")
       )
         notifyRun(run.id, finalStatus);
     }
@@ -1419,6 +1439,44 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       app.log.error({ err: error, runId: run.id }, "manual agent run failed"),
     );
     return reply.status(202).send(store.runs().find((candidate) => candidate.id === run.id));
+  });
+
+  app.post("/agent-runs/:id/cancel", async (request, reply) => {
+    const parsed = z
+      .object({ reason: z.string().min(1).max(500).optional() })
+      .safeParse(request.body ?? {});
+    if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() });
+    const runId = (request.params as { id: string }).id;
+    const run = store.runs().find((candidate) => candidate.id === runId);
+    if (!run) return reply.status(404).send({ error: "Run not found." });
+    const workspaceId =
+      store.workflowById(run.workflowId)?.workspaceId ?? store.eventById(run.eventId)?.workspaceId;
+    const actor = authFor(request, workspaceId);
+    if (actor.workspaceId !== workspaceId || !["owner", "operator"].includes(actor.role))
+      return reply.status(403).send({ error: "Actor cannot cancel this workspace run." });
+    if (runtime.mode === "remote" && !actor.scopes.includes("eventforge:operate"))
+      return reply.status(403).send({ error: "eventforge:operate scope required." });
+    if (run.cancelledAt) return run;
+    if (run.status !== "queued" && run.status !== "running")
+      return reply.status(409).send({ error: `Run is already ${run.status}.`, run });
+    const reason = parsed.data.reason ?? "no reason given.";
+    const now = new Date().toISOString();
+    store.updateRun(run.id, {
+      status: "failed",
+      summary: `Cancelled: ${reason}`,
+      cancelledAt: now,
+      cancelledBy: actor.actorId,
+      finishedAt: now,
+    });
+    store.audit(
+      workspaceId,
+      "agent_run",
+      run.id,
+      `${actor.actorId} cancelled the run. Reason: ${reason}`,
+    );
+    runQueue.remove(workspaceId, run.id);
+    cancellations.get(run.id)?.(new Error("Agent run cancelled."));
+    return run;
   });
 
   app.post("/actions/:id/decision", async (request, reply) => {

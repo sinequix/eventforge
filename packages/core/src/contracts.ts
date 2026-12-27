@@ -273,6 +273,9 @@ export const AgentRunSchema = z.object({
     .optional(),
   memoryIds: z.array(z.string()).default([]),
   actionProposalId: z.string().uuid().optional(),
+  /** Set when an operator cancelled the run; its status is then `failed`. */
+  cancelledAt: z.string().datetime().optional(),
+  cancelledBy: z.string().optional(),
   startedAt: z.string().datetime(),
   finishedAt: z.string().datetime().optional(),
 });

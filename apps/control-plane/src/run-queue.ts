@@ -13,7 +13,7 @@ export type RunQueueOptions = {
  * and free slots go to the waiting workspaces in turn.
  */
 export class RunQueue {
-  #waiting = new Map<string, Task[]>();
+  #waiting = new Map<string, Array<{ task: Task; key?: string }>>();
   #running = new Map<string, number>();
   #active = 0;
   #closed = false;
@@ -39,13 +39,20 @@ export class RunQueue {
    * Starts the task or queues it; returns its promise only when it started at once.
    * Call canAccept first: a task over the queue limit is not kept.
    */
-  submit(workspaceId: string, task: Task): Promise<void> | undefined {
+  submit(workspaceId: string, task: Task, key?: string): Promise<void> | undefined {
     if (this.#hasSlot(workspaceId) && !this.#waiting.has(workspaceId))
       return this.#start(workspaceId, task);
     const queue = this.#waiting.get(workspaceId) ?? [];
     if (!this.#closed && queue.length < this.options.queueLimit)
-      this.#waiting.set(workspaceId, [...queue, task]);
+      this.#waiting.set(workspaceId, [...queue, { task, key }]);
     return undefined;
+  }
+
+  /** Takes a waiting task out of its queue; a task that already started is not affected. */
+  remove(workspaceId: string, key: string): void {
+    const rest = (this.#waiting.get(workspaceId) ?? []).filter((entry) => entry.key !== key);
+    if (rest.length) this.#waiting.set(workspaceId, rest);
+    else this.#waiting.delete(workspaceId);
   }
 
   close(): void {
@@ -67,11 +74,11 @@ export class RunQueue {
     for (;;) {
       const next = [...this.#waiting].find(([workspaceId]) => this.#hasSlot(workspaceId));
       if (!next) return;
-      const [workspaceId, [task, ...rest]] = next;
+      const [workspaceId, [entry, ...rest]] = next;
       // Re-inserting moves the workspace behind the others that are waiting.
       this.#waiting.delete(workspaceId);
       if (rest.length) this.#waiting.set(workspaceId, rest);
-      if (task) this.#start(workspaceId, task).catch(this.options.onError);
+      if (entry) this.#start(workspaceId, entry.task).catch(this.options.onError);
     }
   }
 }
