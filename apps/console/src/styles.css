@@ -2806,6 +2806,13 @@ a.ef-feature-status {
   overflow-wrap: anywhere;
   font-size: 14px;
 }
+.ef-demo-result code {
+  display: block;
+}
+.ef-demo-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 .ef-demo-accepted {
   color: var(--mint);
   font-weight: 700;

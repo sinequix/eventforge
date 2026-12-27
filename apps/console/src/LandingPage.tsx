@@ -147,7 +147,25 @@ function madeUpSecret(): string {
   return `made-up-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
-type DemoResult = { sender: string; signature: string; accepted: boolean };
+type DemoDelivery = { body: string; signature: string };
+type DemoResult = DemoDelivery & {
+  sender: string;
+  outcome: "accepted" | "rejected" | "duplicate";
+};
+
+// packages/core also recognises a signed delivery by its content, taken from the
+// parsed JSON, because the signature does not cover the delivery id.
+function contentKey(body: string): string {
+  try {
+    return JSON.stringify(JSON.parse(body));
+  } catch {
+    return body;
+  }
+}
+
+function changedInTransit(body: string): string {
+  return body.includes("failure") ? body.replace("failure", "success") : `${body} `;
+}
 
 // A simulation for the page only: nothing here is sent or stored.
 export function WebhookDemo() {
@@ -155,17 +173,31 @@ export function WebhookDemo() {
   const [result, setResult] = useState<DemoResult | "unsupported" | null>(null);
   const [secret, setSecret] = useState("");
 
-  const send = async (forged: boolean) => {
+  // What this page has accepted so far, and the last delivery it accepted.
+  const received = useRef(new Set<string>());
+  const [last, setLast] = useState<DemoDelivery | null>(null);
+
+  const send = async (kind: "signed" | "forged" | "changed" | "repeated") => {
     try {
       // One made-up secret per visit, generated on first use.
       const shared = secret || madeUpSecret();
       setSecret(shared);
-      const signature = await signDelivery(forged ? madeUpSecret() : shared, body);
-      setResult({
-        sender: forged ? "Someone guessing the secret" : "The provider",
-        signature,
-        accepted: await verifyDelivery(shared, body, signature),
-      });
+      const delivery: DemoDelivery =
+        kind === "repeated" && last
+          ? last
+          : {
+              body: kind === "changed" ? changedInTransit(body) : body,
+              signature: await signDelivery(kind === "forged" ? madeUpSecret() : shared, body),
+            };
+      let outcome: DemoResult["outcome"] = "rejected";
+      if (await verifyDelivery(shared, delivery.body, delivery.signature)) {
+        const key = contentKey(delivery.body);
+        outcome = received.current.has(key) ? "duplicate" : "accepted";
+        received.current.add(key);
+        setLast(delivery);
+      }
+      const sender = kind === "forged" ? "Someone guessing the secret" : "The provider";
+      setResult({ ...delivery, sender, outcome });
     } catch {
       // Web Crypto only exists in secure contexts.
       setResult("unsupported");
@@ -197,23 +229,33 @@ export function WebhookDemo() {
         }}
       />
       <div className="ef-demo-actions">
-        <button type="button" onClick={() => void send(false)}>
+        <button type="button" onClick={() => void send("signed")}>
           Send it signed
         </button>
-        <button type="button" onClick={() => void send(true)}>
+        <button type="button" onClick={() => void send("forged")}>
           Send it forged
+        </button>
+        <button type="button" onClick={() => void send("changed")}>
+          Change it after signing
+        </button>
+        <button type="button" disabled={!last} onClick={() => void send("repeated")}>
+          Deliver it again
         </button>
       </div>
       <div className="ef-demo-result" role="status">
         {result === "unsupported" && <p>This browser cannot run the simulation.</p>}
         {result && result !== "unsupported" && (
           <>
-            <p className={result.accepted ? "ef-demo-accepted" : "ef-demo-rejected"}>
-              {result.accepted
-                ? "Accepted: the signature matches the secret."
-                : "Rejected: the signature does not match the secret."}
+            <p className={result.outcome === "accepted" ? "ef-demo-accepted" : "ef-demo-rejected"}>
+              {result.outcome === "accepted" && "Accepted: the signature matches the secret."}
+              {result.outcome === "rejected" &&
+                "Rejected: the signature does not match this body and the secret."}
+              {result.outcome === "duplicate" &&
+                "Duplicate: this signed content already arrived, so nothing new starts, even under another delivery id."}
             </p>
-            <p>{result.sender} signed this body:</p>
+            <p>This body arrived:</p>
+            <code>{result.body}</code>
+            <p>{result.sender} sent it with this signature:</p>
             <code>x-hub-signature-256: {result.signature}</code>
             <p>
               The receiver&apos;s made-up secret: <code>{secret}</code>
