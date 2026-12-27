@@ -28,6 +28,7 @@ import { MemoryPanel } from "./components/MemoryPanel";
 import { RunLog } from "./components/RunLog";
 import { RuntimePanel } from "./components/RuntimePanel";
 import { ThemeControl } from "./components/ThemeControl";
+import { needsApiToken, TokenRequired } from "./components/TokenRequired";
 import { Panel, ResourceBoundary, ViewAll } from "./components/ui";
 import { WorkflowsPanel } from "./components/WorkflowsPanel";
 import { type ConnectionStatus, useDashboard } from "./use-dashboard";
@@ -76,6 +77,7 @@ export default function App() {
   const [inspected, setInspected] = useState<EventItem>();
   const [allForges, setAllForges] = useState(false);
 
+  const locked = needsApiToken(Object.values(resources));
   const promptTooShort = forgePrompt.trim().length < MIN_PROMPT;
 
   // A refresh that was already running when the draft was blocked does not include it.
@@ -171,7 +173,7 @@ export default function App() {
       <header className="mx-auto flex max-w-[1540px] items-center justify-between px-6 py-5 lg:px-10">
         <Brand />
         <div className="flex shrink-0 items-center gap-2 text-sm sm:gap-3">
-          <ConnectionBadge status={status} />
+          {!locked && <ConnectionBadge status={status} />}
           <ThemeControl />
           <button
             className="quiet-button refresh-button hidden sm:inline-flex"
@@ -182,7 +184,13 @@ export default function App() {
           </button>
         </div>
       </header>
-      <section className="mx-auto max-w-[1540px] px-6 pb-10 lg:px-10">
+      {locked && (
+        <section className="mx-auto max-w-3xl px-6 pb-10">
+          <TokenRequired desktop={Boolean(window.eventforgeDesktop)} />
+        </section>
+      )}
+      {/* Hidden rather than removed, so a typed prompt or search survives. */}
+      <section className="mx-auto max-w-[1540px] px-6 pb-10 lg:px-10" hidden={locked}>
         <div className="hero-panel mb-6 flex flex-col gap-4 rounded-2xl p-5 md:flex-row md:items-end md:justify-between">
           <div>
             <p className="eyebrow mb-1 text-xs font-medium uppercase tracking-[.18em]">

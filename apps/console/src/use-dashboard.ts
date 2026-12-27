@@ -15,6 +15,8 @@ import {
 export type Resource<T> = {
   data: T;
   error?: string;
+  /** The HTTP status behind `error`, when the server answered. */
+  errorStatus?: number;
   loading: boolean;
   updatedAt?: number;
 };
@@ -110,9 +112,10 @@ export function useDashboard(pollInterval = 5_000) {
           }));
         } catch (error) {
           if (nextController.signal.aborted) return;
+          const errorStatus = (error as { status?: number } | undefined)?.status;
           setResources((current) => ({
             ...current,
-            [key]: { ...current[key], loading: false, error: errorMessage(error) },
+            [key]: { ...current[key], loading: false, error: errorMessage(error), errorStatus },
           }));
         }
       }),
