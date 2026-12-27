@@ -4,6 +4,16 @@ Start with the [configuration guide](CONFIGURATION.md) to confirm that the
 selected MCP mode, URL, environment, and authentication boundary match the
 process you are actually running.
 
+## Start with the doctor
+
+```bash
+pnpm run doctor
+```
+
+It only reads: tools, build output, settings, ports, control plane, relay and webhook. It
+prints no secret, and exits with 1 when a line says `FAIL`. To attach the result to a
+report, use `pnpm --silent run doctor --json`.
+
 ## Corepack is not installed
 
 The repository pins pnpm 11.5.1. Node.js 22–24 normally expose Corepack, while Node.js 25 and newer no longer bundle it. If `corepack enable` is unavailable, install the pinned package manager directly:

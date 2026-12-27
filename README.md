@@ -142,7 +142,7 @@ To exercise the Codex SDK instead of the deterministic runner, provide `OPENAI_A
 pnpm run doctor
 ```
 
-It reports Node.js, `gh`, `cloudflared`, control-plane health, runner, API token, relay and GitHub webhook state. It reads only, starts no service, and prints no secret. Use `pnpm run doctor`, not `pnpm doctor`, which is pnpm's own command.
+It reports Node.js, `gh`, `cloudflared`, the Codex CLI, whether `OPENAI_API_KEY` is set, build output, port 4311, control-plane health, runner, API token, relay and GitHub webhook state; `pnpm --silent run doctor --json` prints the same as JSON. It reads only, starts no service, and prints no secret. Use `pnpm run doctor`, not `pnpm doctor`, which is pnpm's own command.
 
 ## Quality and package checks
 

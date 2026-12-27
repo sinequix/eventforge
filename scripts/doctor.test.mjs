@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { diagnose } from "./doctor.mjs";
+import { diagnose, format } from "./doctor.mjs";
 
 const TOKEN = "sentinel-api-token-0123456789";
 const SECRET = "sentinel-webhook-secret";
@@ -44,6 +44,9 @@ const level = (results, name) => results.find((result) => result.name === name)?
       hookId: 7,
       publicUrl: SECRET,
     }),
+    [join("/repo", "packages", "core", "dist", "index.js")]: "built",
+    [join("/repo", "apps", "control-plane", "dist", "index.js")]: "built",
+    [join("/repo", "apps", "console", "dist", "index.html")]: "built",
   };
   const { results, requests } = setup({ requireToken: true, files });
   const report = await results;
@@ -53,6 +56,34 @@ const level = (results, name) => results.find((result) => result.name === name)?
   );
   assert.doesNotMatch(JSON.stringify(report), /sentinel/);
   assert.ok(requests.every(({ init }) => init.method === undefined && init.redirect === "manual"));
+}
+
+// The key is never printed, missing details are tolerated, and --json is only JSON.
+{
+  const results = await setup({ env: { OPENAI_API_KEY: SECRET, EVENTFORGE_RUNNER: "codex" } })
+    .results;
+  assert.equal(level(results, "OpenAI key"), "ok");
+  assert.equal(level(results, "Build output"), "warn");
+  assert.doesNotMatch(format(results, false) + format(results, true), /sentinel/);
+  assert.deepEqual(JSON.parse(format(results, true)).results, results);
+  assert.equal(
+    level(await setup({ env: { EVENTFORGE_RUNNER: "codex" } }).results, "OpenAI key"),
+    "warn",
+  );
+
+  const quiet = await diagnose({
+    env: {},
+    send: async (url) =>
+      Response.json(new URL(url).port === "4311" ? {} : { service: "eventforge-control-plane" }),
+    run: async () => ({ ok: false, stdout: "" }),
+    readText: () => "",
+    root: "/repo",
+    nodeVersion: "24.1.0",
+    listening: async () => true,
+  });
+  assert.equal(quiet.find((result) => result.name === "Runner")?.detail, "not reported");
+  assert.equal(level(quiet, "Port 4311"), "warn");
+  assert.equal(level(quiet, "Codex CLI"), "warn");
 }
 
 // A broken or stopped relay is not reported as fine.
