@@ -31,6 +31,13 @@ describe("preload bridge", () => {
     expect(bridge.localDaemonUrl).toBe("http://127.0.0.1:4311");
   });
 
+  it("takes the control plane address from the main process", () => {
+    const bridge = load(["--eventforge-control-plane=https://plane.example"], {
+      EVENTFORGE_API_URL: "https://other.example",
+    });
+    expect(bridge.controlPlaneUrl).toBe("https://plane.example");
+  });
+
   it("gives no daemon address when the daemon is not running", () => {
     expect(load(["--eventforge-no-local-daemon"]).localDaemonUrl).toBe("");
   });

@@ -29,6 +29,13 @@ vi.mock("electron", () => ({
       state.handlers.set(name, handler),
     quit: state.quit,
     setBadgeCount: state.setBadgeCount,
+    name: "EventForge",
+  },
+  Menu: { setApplicationMenu: vi.fn(), buildFromTemplate: (template: unknown) => template },
+  safeStorage: {
+    isEncryptionAvailable: () => false,
+    encryptString: vi.fn(),
+    decryptString: vi.fn(),
   },
   Notification: class {
     static isSupported = () => true;
@@ -55,7 +62,10 @@ vi.mock("electron", () => ({
     }
   },
   dialog: { showMessageBox: state.showMessageBox },
-  ipcMain: { handle: vi.fn() },
+  ipcMain: {
+    handle: (channel: string, handler: (...args: unknown[]) => unknown) =>
+      state.handlers.set(channel, handler),
+  },
   shell: { openExternal: vi.fn() },
 }));
 
@@ -131,6 +141,7 @@ describe("desktop startup", () => {
     });
     expect(state.quit).not.toHaveBeenCalled();
     expect(state.windows[0]?.webPreferences.additionalArguments).toEqual([
+      "--eventforge-control-plane=http://127.0.0.1:4310",
       "--eventforge-no-local-daemon",
     ]);
     expect(otherRequests).toBe(0);
@@ -140,8 +151,20 @@ describe("desktop startup", () => {
   it("opens without a warning when the daemon starts", async () => {
     await import("../src/main.js");
     await vi.waitFor(() => expect(state.windows).toHaveLength(1));
-    expect(state.windows[0]?.webPreferences.additionalArguments).toEqual([]);
+    expect(state.windows[0]?.webPreferences.additionalArguments).toEqual([
+      "--eventforge-control-plane=http://127.0.0.1:4310",
+    ]);
     expect(state.showMessageBox).not.toHaveBeenCalled();
+  });
+
+  it("answers the settings channels only to the settings window", async () => {
+    await import("../src/main.js");
+    await vi.waitFor(() => expect(state.windows).toHaveLength(1));
+    const consoleContents = (state.instance as { webContents: unknown }).webContents;
+    for (const channel of ["eventforge:settings:read", "eventforge:settings:save"])
+      await expect(
+        (async () => state.handlers.get(channel)?.({ sender: consoleContents }, {}))(),
+      ).rejects.toThrow("Not allowed.");
   });
 
   it("announces a new approval, and a click only shows the console", async () => {
