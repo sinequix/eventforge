@@ -44,7 +44,10 @@ export function createEventForgeServer(api: EventForgeApi): McpServer {
           provider === "github"
             ? "HMAC SHA-256 x-hub-signature-256"
             : "Configure the provider signing secret in EventForge.",
-        note: "The relay is local and provider payloads remain subject to signature verification and workflow policy.",
+        note:
+          relay.state === "starting"
+            ? "The relay is still starting. Call this tool again in a few seconds for the endpoint."
+            : "The relay is local and provider payloads remain subject to signature verification and workflow policy.",
       });
     },
   );
@@ -89,7 +92,7 @@ export function createEventForgeServer(api: EventForgeApi): McpServer {
     "spawn_subagent",
     {
       description:
-        "Start an analysis-only EventForge agent run for an existing workflow/event. Any write is returned as a separate approval proposal.",
+        "Start an analysis-only EventForge agent run for an existing workflow/event. It returns at once with the run still queued or running; a repeat returns that same run. Any write becomes a separate approval proposal.",
       inputSchema: { workflowId: z.string().uuid(), eventId: z.string().uuid() },
       annotations: { readOnlyHint: false, openWorldHint: false },
     },

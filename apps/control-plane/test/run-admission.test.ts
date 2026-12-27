@@ -230,6 +230,43 @@ describe("automatic agent-run admission", () => {
     await app.close();
   });
 
+  it("answers a manual run at once and returns it again on a repeat", async () => {
+    const { app, store, release, webhook } = await heldApp();
+    await webhook("check_run", failure);
+    release[0]!();
+    await vi.waitFor(() => expect(store.runs()[0]?.finishedAt).toBeDefined());
+    const { workflowId, eventId } = store.runs()[0]!;
+    const request = () =>
+      app.inject({ method: "POST", url: "/agent-runs", payload: { workflowId, eventId } });
+    const first = await request();
+    expect(first.statusCode).toBe(202);
+    expect(first.json()).toMatchObject({ status: "running" });
+    expect((await request()).json().id).toBe(first.json().id);
+    expect(release).toHaveLength(2);
+    release[1]!();
+    await app.close();
+  });
+
+  it("reports a relay that is still starting instead of holding the request", async () => {
+    const app = await createApp({
+      persistAudit: false,
+      relayWaitMs: 10,
+      relayController: {
+        ensure: () => new Promise(() => undefined),
+        status: () => ({ state: "starting", provider: "github" }),
+        close: async () => undefined,
+      },
+    });
+    const response = await app.inject({
+      method: "POST",
+      url: "/relay/ensure",
+      payload: { provider: "github" },
+    });
+    expect(response.statusCode).toBe(202);
+    expect(response.json()).toMatchObject({ state: "starting" });
+    await app.close();
+  });
+
   const pullRequest = {
     action: "opened",
     number: 5,

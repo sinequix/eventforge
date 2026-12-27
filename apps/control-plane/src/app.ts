@@ -65,6 +65,9 @@ const NOT_STARTED = "Not started:";
 
 type RunSource = "webhook" | "manual";
 
+/** Below the 10 second timeout of the MCP and Hermes clients. */
+const RELAY_WAIT_MS = 8_000;
+
 /**
  * Repositories the built-in GitHub workflows may propose writes for. Explicit
  * EVENTFORGE_ALLOWED_REPOS (comma separated) wins; otherwise the configured
@@ -139,6 +142,8 @@ export type AppOptions = {
   notifier?: WebhookNotifier | null;
   /** Durable store status for /health (EVENTFORGE_STORE=cloudflare). */
   stateStatus?: () => StateStoreStatus;
+  /** How long POST /relay/ensure waits before answering that the relay is still starting. */
+  relayWaitMs?: number;
 };
 
 declare module "fastify" {
@@ -1140,6 +1145,16 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       !authFor(request, workflow.workspaceId).scopes.includes("eventforge:operate")
     )
       return reply.status(403).send({ error: "eventforge:operate scope required." });
+    // A repeated request, such as a client retry, joins the run that is already under way.
+    const inFlight = store
+      .runs()
+      .find(
+        (candidate) =>
+          candidate.workflowId === workflow.id &&
+          candidate.eventId === event.id &&
+          (candidate.status === "queued" || candidate.status === "running"),
+      );
+    if (inFlight) return reply.status(202).send(inFlight);
     if (!runQueue.canAccept(event.workspaceId))
       return reply.status(429).send({ error: "Agent-run queue is full." });
     const quota = consumeAgentQuota(event.workspaceId);
@@ -1149,7 +1164,9 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
         .status(429)
         .send({ error: "Agent-run quota exceeded." });
     const run = createRun(workflow, event);
-    await scheduleRun(run, workflow, event);
+    void scheduleRun(run, workflow, event)?.catch((error: unknown) =>
+      app.log.error({ err: error, runId: run.id }, "manual agent run failed"),
+    );
     return reply.status(202).send(store.runs().find((candidate) => candidate.id === run.id));
   });
 
@@ -1304,7 +1321,20 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       .safeParse(request.body);
     if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() });
     try {
-      return await options.relayController.ensure(parsed.data.provider);
+      // Starting a tunnel can outlast a client's timeout, so answer "starting" and carry on.
+      const ensured = options.relayController.ensure(parsed.data.provider);
+      let timer: NodeJS.Timeout | undefined;
+      const relay = await Promise.race([
+        ensured,
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), options.relayWaitMs ?? RELAY_WAIT_MS);
+        }),
+      ]).finally(() => clearTimeout(timer));
+      if (relay) return relay;
+      ensured.catch((error: unknown) =>
+        app.log.error({ err: error }, "local relay startup failed"),
+      );
+      return reply.status(202).send(options.relayController.status());
     } catch (error) {
       request.log.error({ err: error }, "local relay startup failed");
       return reply.status(502).send({ error: "Local relay failed to start." });
