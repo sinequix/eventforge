@@ -1,7 +1,8 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createControlPlaneRequest } from "./control-plane.js";
+import { createApprovalWatcher } from "./approvals.js";
+import { createControlPlaneRequest, type ControlPlaneRequest } from "./control-plane.js";
 import { DaemonPortInUseError, LocalMemoryDaemon } from "./local-daemon.js";
 import { isAllowedNavigation, isSafeExternalUrl } from "./security.js";
 
@@ -10,17 +11,38 @@ let mainWindow: BrowserWindow | undefined;
 let daemon: LocalMemoryDaemon | undefined;
 let quitting = false;
 let daemonUnavailable: string | undefined;
+let approvalTimer: NodeJS.Timeout | undefined;
+let notification: Notification | undefined;
+const APPROVAL_POLL_MS = 15_000;
 const controlPlaneUrl = process.env.EVENTFORGE_API_URL ?? "http://127.0.0.1:4310";
 // Only the main process needs the token, so it is removed from the environment to avoid
 // passing it on to renderer and helper processes.
 const apiToken = process.env.EVENTFORGE_API_TOKEN;
 delete process.env.EVENTFORGE_API_TOKEN;
 
-function registerIpc(): void {
+function registerIpc(): ControlPlaneRequest {
   const request = createControlPlaneRequest({ baseUrl: controlPlaneUrl, token: apiToken });
   ipcMain.handle("eventforge:request", (_event, path: unknown, init: unknown) =>
     request(path, init),
   );
+  return request;
+}
+
+function watchApprovals(request: ControlPlaneRequest): void {
+  const poll = createApprovalWatcher({
+    request,
+    setBadge: (pending) => app.setBadgeCount(pending),
+    notify: (content) => {
+      if (!Notification.isSupported()) return;
+      // Held so that the click handler is not collected with the notification.
+      notification = new Notification(content);
+      // A click opens the console and nothing else: it decides no approval.
+      notification.on("click", () => void createWindow());
+      notification.show();
+    },
+  });
+  void poll();
+  approvalTimer = setInterval(() => void poll(), APPROVAL_POLL_MS);
 }
 
 function rendererPath(): string {
@@ -78,7 +100,7 @@ async function createWindow(): Promise<void> {
 }
 
 async function start(): Promise<void> {
-  registerIpc();
+  const request = registerIpc();
   daemon = new LocalMemoryDaemon(join(app.getPath("userData"), "data"));
   try {
     await daemon.start();
@@ -87,6 +109,7 @@ async function start(): Promise<void> {
     daemonUnavailable = error.message;
   }
   await createWindow();
+  watchApprovals(request);
   // Not awaited: the warning must not hold up the app.
   if (daemonUnavailable)
     void dialog.showMessageBox({
@@ -100,6 +123,7 @@ async function start(): Promise<void> {
 async function shutdown(): Promise<void> {
   if (quitting) return;
   quitting = true;
+  clearInterval(approvalTimer);
   await daemon?.stop();
 }
 

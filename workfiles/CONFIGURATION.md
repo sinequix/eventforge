@@ -260,6 +260,10 @@ opened from the Finder or a desktop launcher does not see your shell profile.
 The app also serves its local memory at `http://127.0.0.1:4311`. If that port is
 taken, the app opens with a warning and without that service.
 
+While it runs, the app asks the control plane for pending approvals every 15
+seconds, shows their number on the dock badge, and notifies you of new ones with
+their title. Clicking the notification opens the console; it approves nothing.
+
 ### Local control plane and console
 
 | Variable                     | Meaning                                                                                         |
