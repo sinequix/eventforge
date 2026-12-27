@@ -1,7 +1,13 @@
 import { createHmac, randomUUID } from "node:crypto";
 
 export type NotificationStatus =
-  "completed" | "waiting_for_approval" | "approved" | "rejected" | "failed";
+  | "completed"
+  | "waiting_for_approval"
+  | "approved"
+  | "rejected"
+  | "failed"
+  | "expiring"
+  | "expired";
 
 export type RunNotification = {
   event: {
@@ -12,7 +18,14 @@ export type RunNotification = {
     signatureStatus: string;
   };
   run: { id: string; workflowId: string; status: string; summary?: string };
-  proposal: { id: string; title: string; status: string; type: string } | null;
+  proposal: {
+    id: string;
+    title: string;
+    status: string;
+    type: string;
+    /** Sent with the expiry notifications. */
+    expiresAt?: string;
+  } | null;
   repo: string | null;
   status: NotificationStatus;
   link: string | null;

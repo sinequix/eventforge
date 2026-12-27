@@ -571,8 +571,48 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     }
   }
 
+  /**
+   * Announces once that a proposal is about to expire or has expired. Carries ids and fixed
+   * fields only: no summary, proposal body or provider link.
+   */
+  function notifyExpiry(actionId: string, status: "expiring" | "expired"): void {
+    if (!notifier) return;
+    const marker = status === "expiring" ? "expiryWarnedAt" : "expiredNotifiedAt";
+    try {
+      const action = store.actionById(actionId);
+      if (!action || action[marker]) return;
+      const event = store.eventById(action.eventId);
+      const run = store.runs().find((candidate) => candidate.actionProposalId === actionId);
+      if (!event || !run) return;
+      store.markExpiryNotice(actionId, marker);
+      // The delivery id is an unsigned provider header, so it is left out.
+      notifier.notify({
+        event: {
+          id: event.id,
+          provider: event.provider,
+          topic: event.topic,
+          signatureStatus: event.signatureStatus,
+        },
+        run: { id: run.id, workflowId: run.workflowId, status: run.status },
+        proposal: {
+          id: action.id,
+          title: action.title,
+          status: action.status,
+          type: action.type,
+          expiresAt: action.expiresAt,
+        },
+        repo: event.repository ?? null,
+        status,
+        link: null,
+      });
+    } catch (error) {
+      app.log.warn({ err: error, actionId }, "expiry notification could not be queued");
+    }
+  }
+
   /** Closes the run that was waiting on a proposal nobody decided in time. */
   function settleExpired(actionId: string): void {
+    notifyExpiry(actionId, "expired");
     const run = store
       .runs()
       .find((item) => item.actionProposalId === actionId && item.status === "waiting_for_approval");
@@ -589,6 +629,11 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
 
   function expireProposals(): void {
     for (const action of store.expireActions()) settleExpired(action.id);
+    if (!runtime.expiryWarningMinutes) return;
+    const soon = Date.now() + runtime.expiryWarningMinutes * 60_000;
+    for (const action of store.actions())
+      if (action.status === "pending" && action.expiresAt && Date.parse(action.expiresAt) <= soon)
+        notifyExpiry(action.id, "expiring");
   }
 
   function createRun(workflow: WorkflowDefinition, event: EventEnvelope): AgentRun {

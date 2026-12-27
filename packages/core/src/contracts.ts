@@ -249,6 +249,9 @@ export const ActionProposalSchema = z.object({
   decisionReason: z.string().optional(),
   decidedAt: z.string().datetime().optional(),
   expiresAt: z.string().datetime().optional(),
+  /** When the one-time notifications about expiry were sent. Not part of the version. */
+  expiryWarnedAt: z.string().datetime().optional(),
+  expiredNotifiedAt: z.string().datetime().optional(),
   createdAt: z.string().datetime(),
   auditEventIds: z.array(z.string()).default([]),
 });

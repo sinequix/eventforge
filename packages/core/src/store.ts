@@ -212,6 +212,13 @@ export class EventForgeStore {
   actionById(id: string): ActionProposal | undefined {
     return this.#actions.find((action) => action.id === id);
   }
+  /** Records that a notification about expiry went out. The version does not change. */
+  markExpiryNotice(id: string, field: "expiryWarnedAt" | "expiredNotifiedAt", now = new Date()) {
+    const action = this.actionById(id);
+    if (!action) return;
+    action[field] = now.toISOString();
+    this.#emit("actions", action.id, this.#actionWorkspace(action), action);
+  }
   addRun(run: AgentRun): AgentRun {
     this.#runs.unshift(run);
     this.#emit("runs", run.id, this.#runWorkspace(run), run);
