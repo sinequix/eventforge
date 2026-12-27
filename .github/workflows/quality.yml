@@ -37,6 +37,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm quality
+      - name: End-to-end smoke of the local control plane
+        timeout-minutes: 5
+        run: pnpm smoke
       - name: Verify committed plugin bundle is current
         run: git diff --exit-code -- plugins/eventforge/server/eventforge-mcp.mjs plugins/eventforge/server/eventforge-standalone.cjs plugins/eventforge/server/eventforge-mcp-http.cjs
       # The lockfile already fails this gate: transitive high and critical
@@ -118,6 +121,15 @@ jobs:
   hermes-plugin:
     name: Hermes plugin tests
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test EventForge Hermes tools and hooks
+        run: python3 -m unittest discover -s plugins/hermes-eventforge/tests -v
+
+  hermes-plugin-macos:
+    name: Hermes plugin tests (macOS)
+    runs-on: macos-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
