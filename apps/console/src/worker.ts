@@ -183,6 +183,40 @@ const disabledAnalyticsConfig = JSON.stringify({
   gaMeasurementId: "",
 });
 
+const UPSTREAM_TIMEOUT_MS = 15_000;
+
+function badGateway(): Response {
+  return new Response(
+    JSON.stringify({
+      type: "about:blank",
+      title: "Bad Gateway",
+      status: 502,
+      code: "UPSTREAM_UNAVAILABLE",
+      detail: "The service is temporarily unavailable. Try again shortly.",
+    }),
+    {
+      status: 502,
+      headers: { ...securityHeaders, "content-type": "application/problem+json; charset=utf-8" },
+    },
+  );
+}
+
+// One attempt only: most of these requests are not safe to repeat.
+async function fetchUpstream(request: Request): Promise<Response> {
+  const abort = new AbortController();
+  // Covers the wait for a response, not the time to stream its body.
+  const timer = setTimeout(() => abort.abort(), UPSTREAM_TIMEOUT_MS);
+  try {
+    const response = await fetch(request, { signal: abort.signal });
+    // 520 to 530 are the edge's own error pages for an unreachable origin.
+    return response.status >= 520 && response.status <= 530 ? badGateway() : response;
+  } catch {
+    return badGateway();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // The static HTML carries the Ahrefs tag for its crawler. The console and
 // loopback hosts get the document without it.
 async function withoutAnalyticsTag(request: Request, env: Env): Promise<Response> {
@@ -218,7 +252,7 @@ async function route(request: Request, env: Env): Promise<Response> {
       redirect: "manual",
     });
     proxied.headers.set("x-forwarded-host", url.hostname);
-    return fetch(proxied);
+    return fetchUpstream(proxied);
   }
 
   if (isConsolePath(url.pathname)) {
