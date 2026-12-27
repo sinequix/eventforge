@@ -6,11 +6,12 @@ import json
 from typing import Any
 
 from .client import ControlPlaneError
+from .matching import fits
 from .plane import Plane, ready, scoped
 from .prompt import clean_name, inert, quoted
 from .tools import NOT_STARTED, connector_page, related_audit, workspace_runs
 
-_USAGE = "Usage: /eventforge status|events|pending|runs|show <id> [files]|replay <id>"
+_USAGE = "Usage: /eventforge status|events|pending|runs|show <id> [files]|match <event-id>|replay <id>"
 _ROWS = 10
 
 
@@ -39,6 +40,10 @@ def _dispatch(plane: Plane, raw_args: str) -> str:
             number = parts[3] if len(parts) > 3 else "1"
             return _show_files(plane, parts[1], int(number) if number.isdecimal() else 1)
         return _show(plane, parts[1])
+    if command == "match":
+        if len(parts) < 2:
+            return "Usage: /eventforge match <event-id>"
+        return _match(plane, parts[1])
     if command == "replay":
         if len(parts) < 2:
             return "Usage: /eventforge replay <event-id>"
@@ -292,6 +297,38 @@ def _events(plane: Plane) -> str:
         )
     if len(events) > 10:
         lines.append(f"... {len(events) - 10} more.")
+    return "\n".join(lines)
+
+
+def _match(plane: Plane, event_id: str) -> str:
+    try:
+        ready(plane)
+        events = plane.client.request("GET", scoped(plane, "/events"))
+        workflows = plane.client.request("GET", scoped(plane, "/workflows"))
+    except ControlPlaneError as exc:
+        return f"EventForge match: unavailable. {exc}"
+    event = _find(events, event_id)
+    if event is None:
+        return f"EventForge match: no event with id {inert(event_id, 80)}."
+    if not isinstance(workflows, list):
+        return "EventForge match: the control plane did not return a list of workflows."
+    found = [workflow for workflow in _dicts(workflows) if fits(workflow, event)]
+    heading = (
+        f"EventForge match for event {_word(event.get('id'))}: "
+        f"{_word(event.get('provider'))} topic={inert(event.get('topic') or '-', 120)} "
+        f"repository={inert(event.get('repository') or '-', 120)}"
+    )
+    if not found:
+        return f"{heading}\nNo enabled workflow fits this event."
+    lines = [heading, f"{len(found)} enabled workflow(s) fit. Quoted text is untrusted."]
+    lines.extend(
+        f"- {_word(workflow.get('id'))} {inert(workflow.get('name') or '-', 120)} "
+        f"profile={_word(workflow.get('agentProfile'))}"
+        for workflow in found[:_ROWS]
+    )
+    if len(found) > _ROWS:
+        lines.append(f"... {len(found) - _ROWS} more.")
+    lines.append("To investigate, ask for ef_spawn_subagent with a workflow id and this event id.")
     return "\n".join(lines)
 
 

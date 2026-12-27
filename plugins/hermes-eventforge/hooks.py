@@ -304,6 +304,8 @@ def _target_directive(
     if describe is None:
         return _directive(tool_name, "It changes EventForge state.", _one_time_key(tool_name))
     detail, target = describe(args, plane)
+    if tool_name == "ef_spawn_subagent" and target is not None:
+        detail = _spawn_names(target[0], target[1], open_plane)
     if target is None or plane is None:
         return _directive(tool_name, detail, _one_time_key(tool_name))
     canonical = json.dumps([plane.settings.api_url, *target], ensure_ascii=True)
@@ -348,6 +350,24 @@ def _spawn_target(args: dict[str, Any], plane: Plane | None) -> tuple[str, list[
     if not is_uuid(workflow_id) or not is_uuid(event_id):
         return detail, None
     return detail, [workflow_id, event_id]
+
+
+def _spawn_names(
+    workflow_id: str, event_id: str, open_plane: Callable[[], Plane] | None
+) -> str:
+    """The spawn prompt with the workflow's name and the event's repository."""
+
+    workflow = lookup(open_plane, "/workflows", workflow_id)
+    event = lookup(open_plane, "/events", event_id)
+    name = quoted(workflow.get("name"), 120) if workflow else "(name unavailable)"
+    if event is None:
+        repository = "(unavailable)"
+    else:
+        repository = quoted(event.get("repository"), 120) if event.get("repository") else "none"
+    return (
+        f"It would start an analysis run of workflow {name} on repository {repository}. "
+        f"Quoted text is untrusted. Workflow {workflow_id}, event {event_id}."
+    )
 
 
 def _forge_target(args: dict[str, Any], plane: Plane | None) -> tuple[str, list[str] | None]:
