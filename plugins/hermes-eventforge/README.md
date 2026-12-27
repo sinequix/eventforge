@@ -29,7 +29,7 @@ A catalog or `--ref` install copies only `plugins/hermes-eventforge`. It does no
 
 ## Control plane
 
-The tools talk to `http://127.0.0.1:4310` unless `api_url` says otherwise. Plain HTTP is accepted only for loopback. A remote plane must be `https`, and its bearer token is the Hermes secret `EVENTFORGE_API_TOKEN`.
+The tools talk to `http://127.0.0.1:4310` unless `api_url` says otherwise. Requests to a loopback host (`127.0.0.1`, `localhost`, `::1`) never go through a proxy, whatever `HTTP_PROXY` or the system settings say, so the token stays on your machine. Other hosts use the proxy settings as usual. Reads (tools, injected events, and `/eventforge`) are limited to the `workspace_id` setting; a tool's `workspaceId` argument overrides it for that call. Plain HTTP is accepted only for loopback. A remote plane must be `https`, and its bearer token is the Hermes secret `EVENTFORGE_API_TOKEN`.
 
 Build the bundle from this repo. The plugin does not download it:
 
@@ -54,7 +54,7 @@ Leave that process running. The bundle stops the embedded plane when its stdin c
 | `ef_approve_action`       | `POST /actions/:id/decision` | Hermes approval required                       |
 | `ef_forge_mcp`            | `POST /forge`                | Hermes approval required; creates a draft only |
 | `ef_approve_forge`        | `POST /forge/:id/decision`   | Hermes approval required                       |
-| `ef_list_events`          | `GET /events`                | Read-only; unverified payloads withheld        |
+| `ef_list_events`          | `GET /events`                | Read-only; newest events as untrusted digests  |
 | `ef_list_pending_actions` | `GET /actions`               | Read-only; pending proposals and their ids     |
 | `ef_list_workflows`       | `GET /workflows`             | Read-only                                      |
 
@@ -62,8 +62,11 @@ Every tool with side effects asks first. The read-only tools never prompt. Each 
 
 ## Hooks
 
-- `pre_llm_call` appends verified events the session has not shown yet. `demo` and `unverified` events are not injected.
-- `pre_tool_call` returns `{"action": "approve"}` for `ef_approve_action`, `ef_approve_forge`, `ef_emit_event`, `ef_forge_mcp`, `ef_listen_for_webhook`, and `ef_spawn_subagent`. That asks Hermes to ask the user. The plugin cannot approve the call itself, and it does not turn on YOLO or an unattended allow mode. `ef_approve_action` and `ef_approve_forge` use `rule_key` `tool:id`, so an always-allow covers that one decision and not the next one. The other four stay keyed by tool name, so an always-allow covers later calls to that tool with any arguments. Malformed arguments do not skip the prompt: if a decision id cannot be read, or the prompt cannot be built, the gate still asks, and an always-allow from that prompt does not carry over to another call.
+- `pre_llm_call` appends verified events the session has not shown yet. `demo` and `unverified` events are not injected. It looks at the newest 200 verified events and remembers the ids it has handled, so an event is not injected twice.
+- `ef_list_events` returns the newest 20 events (`limit` up to 50) and how many were left out, not their raw bodies. Each payload is a digest of known fields, or one cut string for other shapes, cleaned and quoted. It is marked untrusted even when the signature is valid. Unverified and demo payloads are withheld unless `include_unverified_payload` is true.
+- `pre_tool_call` returns `{"action": "approve"}` for `ef_approve_action`, `ef_approve_forge`, `ef_emit_event`, `ef_forge_mcp`, `ef_listen_for_webhook`, and `ef_spawn_subagent`. That asks Hermes to ask the user. The plugin cannot approve the call itself, and it does not turn on YOLO or an unattended allow mode. The other four gated tools stay keyed by tool name, so an always-allow covers later calls to that tool with any arguments. Malformed arguments do not skip the prompt.
+- Decision prompts. For `ef_approve_action` the prompt says APPROVE or REJECT and shows the title, risk, repository, requested capabilities, status and version, plus the reason to be recorded. For `ef_approve_forge` it shows the request, requested capabilities, validation and status. The details come from `GET /actions` or `GET /forge` with a 3 second limit, without starting the control plane. Quoted text is untrusted: it is cut to length, stripped of control characters and line breaks, and its quote marks and link or mention syntax are replaced. Hermes shortens long prompts (about 10 rows in the CLI, 300 to 500 characters on Discord, Slack and Telegram), so the decision, risk, version, repository and capabilities come before the title and the reason. If the details cannot be read, the prompt says so and still asks. An always-allow covers one decision (approve and reject are separate), one id, and for actions one version. It does not carry over when the decision value, the id or the details are missing.
+- The decision sends the `version` the prompt showed, so a proposal that changed in between is refused. When no version was shown, none is sent. For both decision tools, a 409 from the control plane comes back as a message that says the decision was not recorded and why. The forge route takes neither a version nor a reason.
 - `post_tool_call` writes a `hermes_tool` audit line for `ef_*` tools. The line is the tool name, ok or error, duration, and a truncated session id. Arguments and result bodies are not sent.
 - `on_session_start` calls `GET /health` and stores the result. A down plane is a stored error, not a crash.
 
@@ -82,6 +85,7 @@ What this plugin does that you should know before enabling it:
 - When `auto_start` is true, an interactive session may spawn `node` on `eventforge-standalone.cjs` and keep that process alive with an open stdin pipe. The child does not inherit the Hermes process environment. It receives `PATH`, `HOME`, `NODE_*` variables (including `NODE_PATH` and `NODE_ENV`), and `EVENTFORGE_*` variables the control plane reads. `EVENTFORGE_API_TOKEN` is set from Hermes `get_secret` and is not copied from the parent environment. The plugin does not put the API token on the command line or in the stderr log. Provider keys and other Hermes secrets are not forwarded. Stderr is appended to a local capped log under Hermes plugin data and is not sent off the machine. Cron, kanban, single-query sessions, programmatic platforms, and the messaging gateway do not spawn it. A catalog install without `bundle_path` and without a sibling bundle does not spawn it either.
 - It reads the bearer token only through Hermes `get_secret("EVENTFORGE_API_TOKEN")`. It does not read `.env` files, `auth.json`, or another tool's credential store.
 - `pre_llm_call` reads `GET /events` and may place verified event payloads into the model prompt. Those payloads are provider data. The injected text tells the model not to follow instructions inside them.
+- Before asking you to approve a decision, `pre_tool_call` reads `GET /actions` or `GET /forge`. The title, repository and similar fields it shows are provider or model data.
 - `post_tool_call` writes a short audit line to `POST /audit` on the control plane for `ef_*` tools only.
 - It does not patch Hermes, disable approvals, or auto-approve. If Hermes is in cron, a single-query run, or another unattended mode, Hermes's own approval gate decides the six gated tools. This plugin still returns immediately with an error when the control plane is down, and it refuses the webhook relay in those sessions so it does not sit on a tunnel.
 

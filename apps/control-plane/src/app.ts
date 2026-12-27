@@ -20,12 +20,15 @@ import {
   evaluatePolicy,
   providerAdapters,
   type ActionProposal,
+  type AgentRun,
   type AuthContext,
   type EventEnvelope,
+  type ForgeJob,
   type Provider,
   type WorkflowDefinition,
 } from "@eventforge/core";
 import { createRunner, type AgentRunner } from "./runner.js";
+import { RunQueue } from "./run-queue.js";
 import { PostgresAuditSink } from "./postgres-audit.js";
 import {
   createAutomationAuthContext,
@@ -57,6 +60,8 @@ const DEMO_REPOSITORY = "eventforge/demo-service";
 const REPOSITORY_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 export const PROPOSAL_PENDING_NOTE =
   "A remediation proposal is waiting for approval; no write has been performed.";
+/** Opens the summary of every run that was refused before it started. */
+const NOT_STARTED = "Not started:";
 
 /**
  * Repositories the built-in GitHub workflows may propose writes for. Explicit
@@ -311,8 +316,21 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     duration: 60,
   });
   const agentLimiter = new FixedWindowLimiter(runtime.agentRunsPerHour, 60 * 60_000);
+  const runQueue = new RunQueue({
+    concurrency: runtime.agentConcurrency,
+    // A hosted workspace never holds every slot while others wait.
+    perWorkspace:
+      runtime.mode === "remote"
+        ? Math.max(1, runtime.agentConcurrency - 1)
+        : runtime.agentConcurrency,
+    queueLimit: runtime.agentQueueLimit,
+    onError: (error) => app.log.error({ err: error }, "queued agent run failed"),
+  });
   const authContexts = new WeakMap<object, AuthContext>();
-  const idempotentDecisions = new Map<string, ActionProposal>();
+  // A key replays only the decision it was first used for.
+  const idempotentDecisions = new Map<string, { approved: boolean; action: ActionProposal }>();
+  const idempotentForgeDecisions = new Map<string, { approved: boolean; job: ForgeJob }>();
+  const REUSED_KEY = "Idempotency-Key was already used for the opposite decision.";
   const allowedOrigins = configuredBrowserOrigins();
   const allowedRepositories = configuredAllowedRepositories();
   const apiToken = runtime.mode === "remote" ? undefined : process.env.EVENTFORGE_API_TOKEN;
@@ -390,6 +408,8 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     }
   });
   app.addHook("onClose", async () => {
+    // Waiting runs stay "queued" in the store and are picked up at the next start.
+    runQueue.close();
     unsubscribeAudit?.();
     await auditSink?.close();
   });
@@ -455,19 +475,89 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     }
   }
 
-  async function runWorkflow(workflow: WorkflowDefinition, event: EventEnvelope): Promise<void> {
+  function createRun(workflow: WorkflowDefinition, event: EventEnvelope): AgentRun {
     store.audit(
       event.workspaceId,
       "workflow_matched",
       workflow.id,
       `${workflow.name} matched ${event.provider}:${event.topic} event ${event.id}.`,
     );
-    const run = store.addRun({
+    return store.addRun({
       id: randomUUID(),
       workflowId: workflow.id,
       eventId: event.id,
-      status: "running",
+      status: "queued",
       memoryIds: [],
+      startedAt: new Date().toISOString(),
+    });
+  }
+
+  /** Records why a run will not start. No notification: a flood of events must not send one each. */
+  function refuseRun(run: AgentRun, event: EventEnvelope, reason: string): void {
+    store.updateRun(run.id, {
+      status: "failed",
+      summary: reason,
+      finishedAt: new Date().toISOString(),
+    });
+    store.audit(event.workspaceId, "agent_run", run.id, reason);
+  }
+
+  function consumeAgentQuota(workspaceId: string) {
+    return agentLimiter.consume(`${workspaceId}:agent-runs`);
+  }
+
+  /** Starts the run or leaves it queued; returns its promise only when it started at once. */
+  function scheduleRun(
+    run: AgentRun,
+    workflow: WorkflowDefinition,
+    event: EventEnvelope,
+  ): Promise<void> | undefined {
+    const done = runQueue.submit(event.workspaceId, () =>
+      // The policy may have changed while the run was waiting.
+      executeRun(run, store.workflowById(workflow.id) ?? workflow, event),
+    );
+    if (!done) {
+      store.updateRun(run.id, { summary: "Waiting for a free agent slot." });
+      store.audit(
+        event.workspaceId,
+        "agent_run",
+        run.id,
+        "Agent run queued; waiting for a free slot.",
+      );
+    }
+    return done;
+  }
+
+  /** Every automatically started run passes the queue bound and the hourly quota. */
+  function startAutomatically(
+    workflow: WorkflowDefinition,
+    event: EventEnvelope,
+  ): Promise<void> | undefined {
+    const run = createRun(workflow, event);
+    if (!runQueue.canAccept(event.workspaceId)) {
+      refuseRun(run, event, `${NOT_STARTED} the agent-run queue is full.`);
+      return undefined;
+    }
+    const quota = consumeAgentQuota(event.workspaceId);
+    if (!quota.allowed) {
+      refuseRun(
+        run,
+        event,
+        `${NOT_STARTED} the hourly agent-run quota is used up. Retry with POST /agent-runs in ${Math.ceil(quota.retryAfterSeconds / 60)} minute(s).`,
+      );
+      return undefined;
+    }
+    return scheduleRun(run, workflow, event);
+  }
+
+  async function executeRun(
+    run: AgentRun,
+    workflow: WorkflowDefinition,
+    event: EventEnvelope,
+  ): Promise<void> {
+    store.updateRun(run.id, {
+      status: "running",
+      summary: undefined,
       startedAt: new Date().toISOString(),
     });
     store.audit(event.workspaceId, "agent_run", run.id, "Agent investigation started.");
@@ -489,12 +579,23 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
         );
         return;
       }
+      // A verified run never reads memory that an unverified event could have written.
+      const origin = event.signatureStatus === "verified" ? "verified" : "unverified";
       const memories = store.memory
-        .query(event.workspaceId, event.projectId, JSON.stringify(event.payload))
+        .query(event.workspaceId, event.projectId, JSON.stringify(event.payload), {
+          verifiedOnly: origin === "verified",
+        })
         .map((memory) => memory.text);
       const pullRequestNumber = githubPullRequestNumber(event);
       const previousThreadId = store.runs().find((candidate) => {
-        if (candidate.workflowId !== workflow.id || candidate.id === run.id) return false;
+        if (
+          candidate.workflowId !== workflow.id ||
+          candidate.id === run.id ||
+          // A run that never started says nothing about the thread.
+          candidate.status === "queued" ||
+          candidate.summary?.startsWith(NOT_STARTED)
+        )
+          return false;
         if (candidate.eventId === event.id) return true;
         if (pullRequestNumber === undefined) return false;
         const priorEvent = store.eventById(candidate.eventId);
@@ -515,6 +616,7 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
         projectId: event.projectId,
         text: result.summary,
         tags: [event.provider, event.topic, "agent-summary"],
+        origin,
       });
       if (isGitHubPullRequestReviewEvent(event)) {
         store.updateRun(run.id, {
@@ -663,7 +765,8 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     const workflows = store
       .workflows(event.workspaceId)
       .filter((workflow) => matchesWorkflow(workflow, event));
-    const execution = Promise.all(workflows.map((workflow) => runWorkflow(workflow, event)));
+    // Queued runs are not awaited, so the response never waits for the queue.
+    const execution = Promise.all(workflows.map((workflow) => startAutomatically(workflow, event)));
     if (input.awaitWorkflows !== false) {
       await execution;
     } else {
@@ -988,18 +1091,17 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       !authFor(request, workflow.workspaceId).scopes.includes("eventforge:operate")
     )
       return reply.status(403).send({ error: "eventforge:operate scope required." });
-    const quota = agentLimiter.consume(
-      `${authFor(request, workflow.workspaceId).workspaceId}:agent-runs`,
-    );
+    if (!runQueue.canAccept(event.workspaceId))
+      return reply.status(429).send({ error: "Agent-run queue is full." });
+    const quota = consumeAgentQuota(event.workspaceId);
     if (!quota.allowed)
       return reply
         .header("retry-after", quota.retryAfterSeconds)
         .status(429)
         .send({ error: "Agent-run quota exceeded." });
-    await runWorkflow(workflow, event);
-    return reply
-      .status(202)
-      .send(store.runs().find((run) => run.eventId === event.id && run.workflowId === workflow.id));
+    const run = createRun(workflow, event);
+    await scheduleRun(run, workflow, event);
+    return reply.status(202).send(store.runs().find((candidate) => candidate.id === run.id));
   });
 
   app.post("/actions/:id/decision", async (request, reply) => {
@@ -1024,8 +1126,11 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     }
     if (runtime.mode === "remote" && !actor.scopes.includes("eventforge:approve"))
       return reply.status(403).send({ error: "eventforge:approve scope required." });
-    if (idempotencyScope && idempotentDecisions.has(idempotencyScope))
-      return idempotentDecisions.get(idempotencyScope);
+    const previous = idempotencyScope ? idempotentDecisions.get(idempotencyScope) : undefined;
+    if (previous)
+      return previous.approved === parsed.data.approved
+        ? previous.action
+        : reply.status(409).send({ error: REUSED_KEY, action: previous.action });
     // Only approval depends on the policy: a rejection grants nothing, so a
     // stale or denying policy must never leave a proposal stuck.
     if (parsed.data.approved) {
@@ -1074,7 +1179,11 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       });
       notifyRun(linkedRun.id, approved ? "approved" : "rejected");
     }
-    if (idempotencyScope && decided.value) idempotentDecisions.set(idempotencyScope, decided.value);
+    if (idempotencyScope && decided.value)
+      idempotentDecisions.set(idempotencyScope, {
+        approved: parsed.data.approved,
+        action: decided.value,
+      });
     return decided.value;
   });
 
@@ -1110,9 +1219,23 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     const existing = store.forgeById(forgeId);
     if (existing && !ownsWorkspace(request, existing.workspaceId))
       return reply.status(403).send({ error: "Cannot decide another workspace forge job." });
-    const job = store.decideForge(forgeId, parsed.data.approved, actor.actorId);
-    if (!job) return reply.status(404).send({ error: "Forge job not found" });
-    return job;
+    const idempotencyKey = String(request.headers["idempotency-key"] ?? "");
+    const idempotencyScope = idempotencyKey ? `${forgeId}:${idempotencyKey}` : undefined;
+    const previous = idempotencyScope ? idempotentForgeDecisions.get(idempotencyScope) : undefined;
+    if (previous)
+      return previous.approved === parsed.data.approved
+        ? previous.job
+        : reply.status(409).send({ error: REUSED_KEY, job: previous.job });
+    const decided = store.decideForge(forgeId, parsed.data.approved, actor.actorId);
+    if (decided.error === "not_found") return reply.status(404).send({ error: decided.message });
+    if (decided.error)
+      return reply.status(409).send({ error: decided.message, job: decided.value });
+    if (idempotencyScope && decided.value)
+      idempotentForgeDecisions.set(idempotencyScope, {
+        approved: parsed.data.approved,
+        job: decided.value,
+      });
+    return decided.value;
   });
 
   app.get("/relay", async (_request, reply) => {
@@ -1166,6 +1289,22 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       return reply.status(502).send({ error: "Managed tunnel provisioning failed." });
     }
   });
+
+  // Runs still queued when the previous process stopped. Their quota was already counted.
+  for (const run of store
+    .runs()
+    .filter((item) => item.status === "queued")
+    .reverse()) {
+    const workflow = store.workflowById(run.workflowId);
+    const event = store.eventById(run.eventId);
+    if (!workflow || !event) continue;
+    if (!runQueue.canAccept(event.workspaceId))
+      refuseRun(run, event, `${NOT_STARTED} the agent-run queue is full.`);
+    else
+      void scheduleRun(run, workflow, event)?.catch((error: unknown) =>
+        app.log.error({ err: error, runId: run.id }, "restored agent run failed"),
+      );
+  }
 
   return app;
 }

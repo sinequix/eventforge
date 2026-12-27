@@ -86,13 +86,21 @@ class HookTest(unittest.TestCase):
         self.assertEqual(settings_mod.context_chars(800), 800)
 
     def test_pre_tool_call_escalates_and_does_not_approve(self):
+        fake = FakeClient(
+            routes={
+                ("GET", "/actions"): [{"id": "aaaaaaaa-1111-1111-1111-111111111111", "version": 2}],
+                ("GET", "/forge"): [{"id": "bbbbbbbb-9999-9999-9999-999999999999"}],
+            }
+        )
         action = hooks.pre_tool_call(
             tool_name="ef_approve_action",
             args={"actionId": "aaaaaaaa-1111-1111-1111-111111111111", "approved": True},
+            open_plane=lambda: make_plane(fake),
         )
         forge = hooks.pre_tool_call(
             tool_name="ef_approve_forge",
             args={"forgeId": "bbbbbbbb-9999-9999-9999-999999999999", "approved": False},
+            open_plane=lambda: make_plane(fake),
         )
         spawn = hooks.pre_tool_call(tool_name="ef_spawn_subagent", args={"eventId": "evt"})
         draft = hooks.pre_tool_call(tool_name="ef_forge_mcp", args={"prompt": "status"})
@@ -100,8 +108,12 @@ class HookTest(unittest.TestCase):
             self.assertEqual(directive["action"], "approve")
             self.assertNotIn("approved", directive)
             self.assertIn("Hermes must approve", directive["message"])
-        self.assertEqual(action["rule_key"], "ef_approve_action:aaaaaaaa-1111-1111-1111-111111111111")
-        self.assertEqual(forge["rule_key"], "ef_approve_forge:bbbbbbbb-9999-9999-9999-999999999999")
+        self.assertEqual(
+            action["rule_key"], "ef_approve_action:approve:aaaaaaaa-1111-1111-1111-111111111111:v2"
+        )
+        self.assertEqual(
+            forge["rule_key"], "ef_approve_forge:reject:bbbbbbbb-9999-9999-9999-999999999999"
+        )
         self.assertEqual(spawn["rule_key"], "ef_spawn_subagent")
         self.assertEqual(draft["rule_key"], "ef_forge_mcp")
         self.assertNotEqual(action["rule_key"], spawn["rule_key"])
@@ -122,7 +134,8 @@ class HookTest(unittest.TestCase):
         pre = dict(ctx.hooks)["pre_tool_call"]
         forge_id = "cccccccc-2222-2222-2222-222222222222"
         directive = pre(tool_name="ef_approve_forge", args={"forgeId": forge_id})
-        self.assertEqual(directive["rule_key"], f"ef_approve_forge:{forge_id}")
+        self.assertEqual(directive["action"], "approve")
+        self.assertIn(forge_id, directive["message"])
 
     def test_post_tool_call_audits_without_the_result_body(self):
         fake = FakeClient(routes={("POST", "/audit"): {"kind": "hermes_tool"}})

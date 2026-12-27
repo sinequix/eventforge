@@ -1,46 +1,26 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { LocalMemoryDaemon } from "./local-daemon.js";
+import { createControlPlaneRequest } from "./control-plane.js";
+import { DaemonPortInUseError, LocalMemoryDaemon } from "./local-daemon.js";
 import { isAllowedNavigation, isSafeExternalUrl } from "./security.js";
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 let mainWindow: BrowserWindow | undefined;
 let daemon: LocalMemoryDaemon | undefined;
 let quitting = false;
+let daemonUnavailable: string | undefined;
 const controlPlaneUrl = process.env.EVENTFORGE_API_URL ?? "http://127.0.0.1:4310";
+// Only the main process needs the token, so it is removed from the environment to avoid
+// passing it on to renderer and helper processes.
+const apiToken = process.env.EVENTFORGE_API_TOKEN;
+delete process.env.EVENTFORGE_API_TOKEN;
 
 function registerIpc(): void {
-  ipcMain.handle("eventforge:request", async (_event, path: unknown, init: unknown) => {
-    if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//"))
-      throw new Error("Invalid EventForge API path.");
-    const options =
-      init && typeof init === "object"
-        ? (init as { method?: unknown; body?: unknown; headers?: unknown })
-        : {};
-    const method = options.method === undefined ? "GET" : String(options.method).toUpperCase();
-    if (method !== "GET" && method !== "POST")
-      throw new Error("Unsupported EventForge API method.");
-    if (options.body !== undefined && typeof options.body !== "string")
-      throw new Error("Invalid EventForge API body.");
-    if (typeof options.body === "string" && Buffer.byteLength(options.body) > 1_048_576)
-      throw new Error("EventForge API body exceeds the 1 MiB desktop limit.");
-    const suppliedHeaders =
-      options.headers && typeof options.headers === "object"
-        ? (options.headers as Record<string, unknown>)
-        : {};
-    const headers: Record<string, string> = {};
-    for (const name of ["content-type", "idempotency-key"]) {
-      const value = suppliedHeaders[name];
-      if (typeof value === "string") headers[name] = value;
-    }
-    const response = await fetch(new URL(path, controlPlaneUrl), {
-      method,
-      body: options.body as string | undefined,
-      headers,
-    });
-    return { ok: response.ok, status: response.status, body: await response.text() };
-  });
+  const request = createControlPlaneRequest({ baseUrl: controlPlaneUrl, token: apiToken });
+  ipcMain.handle("eventforge:request", (_event, path: unknown, init: unknown) =>
+    request(path, init),
+  );
 }
 
 function rendererPath(): string {
@@ -71,6 +51,8 @@ async function createWindow(): Promise<void> {
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
+      // Keeps the preload from pointing the console at whatever holds the daemon port.
+      additionalArguments: daemonUnavailable ? ["--eventforge-no-local-daemon"] : [],
     },
   });
   mainWindow = window;
@@ -98,8 +80,21 @@ async function createWindow(): Promise<void> {
 async function start(): Promise<void> {
   registerIpc();
   daemon = new LocalMemoryDaemon(join(app.getPath("userData"), "data"));
-  await daemon.start();
+  try {
+    await daemon.start();
+  } catch (error) {
+    if (!(error instanceof DaemonPortInUseError)) throw error;
+    daemonUnavailable = error.message;
+  }
   await createWindow();
+  // Not awaited: the warning must not hold up the app.
+  if (daemonUnavailable)
+    void dialog.showMessageBox({
+      type: "warning",
+      title: "EventForge",
+      message: "The local memory service is not running.",
+      detail: `${daemonUnavailable} Until you restart EventForge with the port free, other programs cannot read this app's local memory at http://127.0.0.1:4311. The console and its control plane connection are not affected.`,
+    });
 }
 
 async function shutdown(): Promise<void> {

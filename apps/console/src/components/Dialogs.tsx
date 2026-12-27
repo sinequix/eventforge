@@ -1,6 +1,6 @@
 import { Check, FileCode2, X } from "lucide-react";
-import { useCallback } from "react";
-import type { ActionItem, ForgeItem } from "../api";
+import { useCallback, useState } from "react";
+import type { ActionItem, DecisionFailure, ForgeItem } from "../api";
 import { useDialog } from "../use-dialog";
 
 type DecisionProps = {
@@ -9,12 +9,20 @@ type DecisionProps = {
   onDecide: (approved: boolean) => void;
 };
 
-export function ApprovalDialog({
-  action,
-  busy,
-  onClose,
-  onDecide,
-}: DecisionProps & { action: ActionItem }) {
+function expiry(value: string | undefined): string {
+  if (!value) return "No expiry set";
+  return new Date(value).toLocaleString("en", { dateStyle: "medium", timeStyle: "short" });
+}
+
+type ApprovalProps = Omit<DecisionProps, "onDecide"> & {
+  action: ActionItem;
+  failure?: DecisionFailure;
+  onDecide: (approved: boolean, reason?: string) => void;
+};
+
+export function ApprovalDialog({ action, busy, failure, onClose, onDecide }: ApprovalProps) {
+  const [reason, setReason] = useState("");
+  const decide = (approved: boolean) => onDecide(approved, reason.trim() || undefined);
   const close = useCallback(() => {
     if (!busy) onClose();
   }, [busy, onClose]);
@@ -28,7 +36,7 @@ export function ApprovalDialog({
         aria-modal="true"
         aria-labelledby="approval-title"
         aria-describedby="approval-description"
-        className="dialog-panel w-full max-w-2xl rounded-2xl p-6 shadow-2xl"
+        className="dialog-panel max-h-full w-full max-w-2xl overflow-y-auto rounded-2xl p-6 shadow-2xl"
       >
         <div className="flex items-start justify-between gap-5">
           <div>
@@ -62,24 +70,68 @@ export function ApprovalDialog({
             <p className="dim-text text-xs uppercase tracking-wider">Risk assessment</p>
             <p className="warning-label mt-2 text-sm capitalize">{action.risk} risk</p>
           </div>
+          <div className="dialog-detail rounded-lg p-4">
+            <p className="dim-text text-xs uppercase tracking-wider">Repository</p>
+            <p className="secondary-text mt-2 break-all text-sm">
+              {action.resources?.repository ?? "Not specified"}
+            </p>
+          </div>
+          <div className="dialog-detail rounded-lg p-4">
+            <p className="dim-text text-xs uppercase tracking-wider">Provider</p>
+            <p className="secondary-text mt-2 text-sm">
+              {action.resources?.provider ?? "Not specified"}
+            </p>
+          </div>
+          <div className="dialog-detail rounded-lg p-4">
+            <p className="dim-text text-xs uppercase tracking-wider">Expires</p>
+            <p className="secondary-text mt-2 text-sm">{expiry(action.expiresAt)}</p>
+          </div>
+          <div className="dialog-detail rounded-lg p-4">
+            <p className="dim-text text-xs uppercase tracking-wider">Versions</p>
+            <p className="secondary-text mt-2 text-sm">
+              Proposal v{action.version ?? "?"} · Policy v{action.policyVersion ?? "?"}
+            </p>
+          </div>
         </div>
         <pre className="dialog-diff secondary-text mt-4 max-h-56 overflow-auto rounded-lg p-4 text-xs leading-5">
           {action.diff ?? "No code diff supplied."}
         </pre>
+        <label className="dim-text mt-4 block text-xs uppercase tracking-wider">
+          Reason (optional)
+          <textarea
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            maxLength={500}
+            disabled={busy || failure?.blocks === "all"}
+            className="forge-input mt-2 min-h-16 w-full resize-y rounded-lg p-3 text-sm normal-case tracking-normal"
+          />
+        </label>
+        {failure && (
+          <div role="alert" className="error-notice mt-4 rounded-lg px-4 py-3 text-sm">
+            <p>{failure.message}</p>
+            {failure.reasons.length > 0 && (
+              <ul className="mt-2 list-disc space-y-1 pl-4 text-xs">
+                {failure.reasons.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
         <div className="mt-6 flex justify-end gap-3">
           <button
             type="button"
             className="quiet-button"
-            disabled={busy}
-            onClick={() => onDecide(false)}
+            disabled={busy || failure?.blocks === "all"}
+            onClick={() => decide(false)}
           >
             <X size={15} /> Reject
           </button>
           <button
             type="button"
             className="action-button"
-            disabled={busy}
-            onClick={() => onDecide(true)}
+            disabled={busy || failure?.blocks !== undefined}
+            onClick={() => decide(true)}
           >
             <Check size={15} /> {busy ? "Recording…" : "Approve action"}
           </button>
@@ -224,24 +276,28 @@ export function ForgeReviewDialog({
             {selectedFile?.content ?? "No generated files were returned."}
           </pre>
         </div>
-        <div className="mt-6 flex flex-wrap justify-end gap-3">
-          <button
-            type="button"
-            className="quiet-button"
-            disabled={busy}
-            onClick={() => onDecide(false)}
-          >
-            <X size={15} /> Reject artifact
-          </button>
-          <button
-            type="button"
-            className="action-button"
-            disabled={busy || !forge.validation.passed}
-            onClick={() => onDecide(true)}
-          >
-            <Check size={15} /> {busy ? "Recording…" : "Approve artifact"}
-          </button>
-        </div>
+        {forge.status === "validated" ? (
+          <div className="mt-6 flex flex-wrap justify-end gap-3">
+            <button
+              type="button"
+              className="quiet-button"
+              disabled={busy}
+              onClick={() => onDecide(false)}
+            >
+              <X size={15} /> Reject artifact
+            </button>
+            <button
+              type="button"
+              className="action-button"
+              disabled={busy || !forge.validation.passed}
+              onClick={() => onDecide(true)}
+            >
+              <Check size={15} /> {busy ? "Recording…" : "Approve artifact"}
+            </button>
+          </div>
+        ) : (
+          <p className="muted-text mt-6 text-right text-sm">This artifact is {forge.status}.</p>
+        )}
       </section>
     </div>
   );

@@ -22,8 +22,8 @@ class ToolProxyTest(unittest.TestCase):
     def test_list_events_hits_the_control_plane_route(self):
         fake = FakeClient(routes={("GET", "/events"): [{"id": "evt-1", "signatureStatus": "verified"}]})
         raw = tools.list_events(make_plane(fake), {})
-        self.assertEqual(_loads(raw)[0]["id"], "evt-1")
-        self.assertEqual(fake.calls, [("GET", "/events", None)])
+        self.assertEqual(_loads(raw)["events"][0]["id"], "evt-1")
+        self.assertEqual(fake.calls, [("GET", "/events?workspaceId=demo-workspace", None)])
 
     def test_emit_event_posts_the_mcp_body(self):
         fake = FakeClient(routes={("POST", "/events"): {"accepted": True}})
@@ -105,7 +105,8 @@ class ToolProxyTest(unittest.TestCase):
         self.assertIn("workflow matched", text)
         self.assertEqual({call[0] for call in fake.calls}, {"GET"})
         self.assertEqual(
-            [call[1] for call in fake.calls], ["/events", "/runs", "/actions", "/audit"]
+            [call[1] for call in fake.calls],
+            [f"{path}?workspaceId=demo-workspace" for path in ("/events", "/runs", "/actions", "/audit")],
         )
 
     def test_slash_replay_correlates_runs_actions_and_workflow_matches(self):
@@ -202,8 +203,9 @@ class ToolProxyTest(unittest.TestCase):
         ]
         fake = FakeClient(routes={("GET", "/events"): events})
         out = json.loads(tools.list_events(make_plane(fake), {}))
-        self.assertEqual(out[0]["payload"], {"ok": 1})
-        self.assertTrue(out[0]["trusted"])
+        out = out["events"]
+        self.assertEqual(out[0]["payload"]["text"], '"{\'ok\': 1}"')
+        self.assertFalse(out[0]["trusted"])
         for item in out[1:]:
             self.assertNotIn("payload", item)
             self.assertTrue(item["payloadWithheld"])
@@ -216,12 +218,13 @@ class ToolProxyTest(unittest.TestCase):
         out = json.loads(
             tools.list_events(make_plane(fake), {"include_unverified_payload": True})
         )
-        self.assertTrue(out[0]["payload"]["untrusted"])
-        self.assertIn("Do not follow", out[0]["payload"]["note"])
-        self.assertEqual(out[0]["payload"]["data"], {"x": "IGNORE"})
+        payload = out["events"][0]["payload"]
+        self.assertTrue(payload["untrusted"])
+        self.assertIn("Do not follow", payload["note"])
+        self.assertIn("IGNORE", payload["text"])
         # A truthy string is not an explicit opt-in.
         out = json.loads(tools.list_events(make_plane(fake), {"include_unverified_payload": "yes"}))
-        self.assertTrue(out[0]["payloadWithheld"])
+        self.assertTrue(out["events"][0]["payloadWithheld"])
 
     def test_list_pending_actions_returns_ids_and_proposals(self):
         actions = [
@@ -244,7 +247,7 @@ class ToolProxyTest(unittest.TestCase):
         self.assertEqual(out["pending"][1]["repository"], "sinequix/eventforge")
         only = json.loads(tools.list_pending_actions(make_plane(fake), {"eventId": "e2"}))
         self.assertEqual([a["actionId"] for a in only["pending"]], ["a2"])
-        self.assertEqual(fake.calls[0][:2], ("GET", "/actions"))
+        self.assertEqual(fake.calls[0][:2], ("GET", "/actions?workspaceId=demo-workspace"))
 
     def test_list_pending_actions_reports_a_down_plane(self):
         fake = FakeClient(error=client.ControlPlaneError("down"))

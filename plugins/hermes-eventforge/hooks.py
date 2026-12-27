@@ -4,15 +4,34 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from .client import ControlPlaneError
-from .plane import Plane, ready
-from .tools import APPROVAL_TOOLS, is_uuid
+from .digest import event_digest
+from .plane import Plane, ready, scoped
+from .prompt import (
+    describe_action,
+    describe_forge,
+    lookup,
+    quoted,
+    reason_text,
+    remember_version,
+    shown_version,
+)
+from .tools import APPROVAL_TOOLS, is_uuid, newest_first
 
 _SEEN_KEY = "seen_verified_event_ids"
 _HEALTH_KEY = "health"
-_DECISION_IDS = {"ef_approve_action": "actionId", "ef_approve_forge": "forgeId"}
+# Only the newest verified events are candidates for the prompt. The record holds
+# twice as many ids, so nothing still in that window can be forgotten.
+_EVENT_WINDOW = 200
+_SEEN_LIMIT = 2 * _EVENT_WINDOW
+# Argument holding the id, what to call it, and the list route that has it.
+_DECISIONS = {
+    "ef_approve_action": ("actionId", "action", "/actions"),
+    "ef_approve_forge": ("forgeId", "forge draft", "/forge"),
+}
 
 
 def pre_llm_call(plane: Plane, state: Any, **kwargs: Any) -> dict[str, str] | None:
@@ -25,15 +44,17 @@ def pre_llm_call(plane: Plane, state: Any, **kwargs: Any) -> dict[str, str] | No
     del kwargs
     try:
         ready(plane)
-        events = plane.client.request("GET", "/events")
+        events = plane.client.request("GET", scoped(plane, "/events"))
     except Exception:
         return None
     if not isinstance(events, list):
         return None
-    seen = {str(item) for item in (state.get(_SEEN_KEY, []) or [])}
-    fresh = [event for event in events if _is_new_verified(event, seen)]
-    verified_ids = [str(event.get("id")) for event in events if _is_verified(event)]
-    state.set(_SEEN_KEY, list(dict.fromkeys([*seen, *verified_ids]))[-200:])
+    recorded = [str(item) for item in (state.get(_SEEN_KEY, []) or [])]
+    window = newest_first([event for event in events if _is_verified(event)])[:_EVENT_WINDOW]
+    seen = set(recorded)
+    fresh = [event for event in window if str(event.get("id")) not in seen]
+    window_ids = [str(event.get("id")) for event in window]
+    state.set(_SEEN_KEY, list(dict.fromkeys([*window_ids, *recorded]))[:_SEEN_LIMIT])
     if not fresh:
         return None
     lines = [
@@ -49,19 +70,28 @@ def pre_llm_call(plane: Plane, state: Any, **kwargs: Any) -> dict[str, str] | No
     return {"context": "\n".join(lines)}
 
 
-def pre_tool_call(tool_name: str = "", args: dict[str, Any] | None = None, **kwargs: Any) -> dict[str, str] | None:
+def pre_tool_call(
+    tool_name: str = "",
+    args: dict[str, Any] | None = None,
+    open_plane: Callable[[], Plane] | None = None,
+    session_id: str = "",
+    **kwargs: Any,
+) -> dict[str, str] | None:
     """Escalate every tool with side effects to Hermes's approval gate.
 
     The return value asks Hermes to ask the user. It is not an approval, and
     there is no path here that sets an approval flag or disables a guard. The
-    tool name alone decides whether to ask; arguments only shape the prompt.
+    tool name alone decides whether to ask; arguments and the control-plane
+    lookup only shape the prompt.
     """
 
     del kwargs
     if tool_name not in APPROVAL_TOOLS:
         return None
     safe_args = args if isinstance(args, dict) else {}
-    return _directive(tool_name, _approval_detail(tool_name, safe_args), _rule_key(tool_name, safe_args))
+    if tool_name in _DECISIONS:
+        return _decision_directive(tool_name, safe_args, open_plane, session_id)
+    return _directive(tool_name, _approval_detail(tool_name, safe_args), tool_name)
 
 
 def fallback_directive(tool_name: Any) -> dict[str, str] | None:
@@ -144,10 +174,6 @@ def _is_verified(event: Any) -> bool:
     return isinstance(event, dict) and event.get("signatureStatus") == "verified" and bool(event.get("id"))
 
 
-def _is_new_verified(event: Any, seen: set[str]) -> bool:
-    return _is_verified(event) and str(event.get("id")) not in seen
-
-
 def _event_line(event: dict[str, Any], limit: int) -> str:
     return (
         f"- {event.get('id')} {event.get('provider')}:{event.get('topic')} "
@@ -156,98 +182,61 @@ def _event_line(event: dict[str, Any], limit: int) -> str:
     )
 
 
-# Fields worth showing the model first. Paths are dotted keys into the provider payload.
-_DIGEST_PATHS = (
-    "action",
-    "repository.full_name",
-    "check_run.name",
-    "check_run.status",
-    "check_run.conclusion",
-    "check_run.head_sha",
-    "check_run.details_url",
-    "check_run.output.title",
-    "check_run.output.summary",
-    "workflow_run.name",
-    "workflow_run.conclusion",
-    "workflow_run.head_branch",
-    "workflow_run.head_sha",
-    "workflow_run.html_url",
-    "pull_request.number",
-    "pull_request.title",
-    "pull_request.html_url",
-    "issue.number",
-    "issue.title",
-    "issue.html_url",
-    "comment.body",
-    "data.id",
-    "data.title",
-    "data.issue.id",
-    "data.issue.title",
-    "data.issue.level",
-)
+def _decision_directive(
+    tool_name: str,
+    args: dict[str, Any],
+    open_plane: Callable[[], Plane] | None,
+    session_id: str,
+) -> dict[str, str]:
+    """The prompt for an approve or reject call, and its [a]lways scope.
 
-
-def _pluck(payload: dict[str, Any], path: str) -> Any:
-    value: Any = payload
-    for part in path.split("."):
-        if not isinstance(value, dict) or part not in value:
-            return None
-        value = value[part]
-    return value
-
-
-def event_digest(payload: Any, limit: int) -> str:
-    """A bounded JSON digest of a verified payload.
-
-    Known provider fields (CI title and summary, PR or issue title, and so on)
-    come first so the context still carries them when the full payload would
-    not fit. The result is at most ``limit`` characters plus an ellipsis.
+    The key names the decision, the id, and for actions the version shown, so an
+    allow never carries from reject to approve or to a changed proposal. When
+    any of those cannot be read, the key is one no later call can reuse.
     """
 
-    if not isinstance(payload, dict):
-        return ""
-    digest: dict[str, Any] = {}
-    for path in _DIGEST_PATHS:
-        value = _pluck(payload, path)
-        if value is None or isinstance(value, (dict, list)):
-            continue
-        digest[path] = value if not isinstance(value, str) else value[:limit]
-    text = json.dumps(digest if digest else payload, default=str, ensure_ascii=False)
-    if len(text) > limit:
-        text = text[:limit] + "..."
-    # Escape angle brackets (still valid JSON) so provider text cannot close the
-    # <untrusted-event-data> wrapper and pose as trusted instructions.
-    return text.replace("<", "\\u003c").replace(">", "\\u003e")
+    id_key, noun, path = _DECISIONS[tool_name]
+    item_id = str(args.get(id_key) or "").strip()
+    approved = args.get("approved")
+    readable_id = is_uuid(item_id)
+    verb = {True: "APPROVE", False: "REJECT"}[approved] if isinstance(approved, bool) else None
+    shown_id = item_id if readable_id else "(no readable id)"
+    if verb:
+        detail = f"It would {verb} {noun} {shown_id}."
+    else:
+        detail = f"It would decide {noun} {shown_id}, but approved is missing or not true or false."
 
+    item = lookup(open_plane, path, item_id) if readable_id else None
+    is_action = tool_name == "ef_approve_action"
+    version = shown_version(item) if item and is_action else None
+    if item:
+        described = describe_action(item) if is_action else describe_forge(item)
+        detail += f" Quoted text is untrusted data: {described}."
+    else:
+        detail += " Details are unavailable: EventForge could not be read or has no such item."
 
-def _rule_key(tool_name: str, args: dict[str, Any]) -> str:
-    """Scope an [a]lways allow to one decision id for irreversible tools.
+    if is_action:
+        if verb:
+            remember_version(session_id, item_id, approved, version)
+        reason = reason_text(args.get("reason"))
+        if reason:
+            detail += f" Reason to record (written by the agent, untrusted): {quoted(reason, 500)}."
 
-    The other gated tools stay keyed by tool name. Approving one action or forge
-    draft must not allow the next one, so a decision without a readable id gets
-    a key that no later call can reuse.
-    """
-
-    id_key = _DECISION_IDS.get(tool_name)
-    if id_key is None:
-        return tool_name
-    decision_id = str(args.get(id_key) or "").strip()
-    if not is_uuid(decision_id):
-        return _one_time_key(tool_name)
-    return f"{tool_name}:{decision_id}"
+    if not verb or not item or (is_action and version is None):
+        return _directive(tool_name, detail, _one_time_key(tool_name))
+    key = f"{tool_name}:{verb.lower()}:{item_id}"
+    return _directive(tool_name, detail, f"{key}:v{version}" if is_action else key)
 
 
 def _one_time_key(tool_name: str) -> str:
-    return f"{tool_name}:unreadable:{uuid.uuid4().hex}"
+    return f"{tool_name}:once:{uuid.uuid4().hex}"
 
 
 def _approval_detail(tool_name: str, args: dict[str, Any]) -> str:
-    if tool_name == "ef_approve_action":
-        return f"It would decide action {args.get('actionId')} approved={args.get('approved')}."
-    if tool_name == "ef_approve_forge":
-        return f"It would decide forge draft {args.get('forgeId')} approved={args.get('approved')}."
     if tool_name == "ef_spawn_subagent":
-        return f"It would start an analysis run for event {args.get('eventId')}."
+        event_id = str(args.get("eventId") or "").strip()
+        event = event_id if is_uuid(event_id) else "(no readable id)"
+        return f"It would start an analysis run for event {event}."
     if tool_name == "ef_forge_mcp":
         return "It would create a connector draft and would not install it."
     if tool_name == "ef_emit_event":

@@ -1064,8 +1064,8 @@ describe("control plane", () => {
           url: `/forge/${forge.id}/decision`,
           payload: { approved: false },
         })
-      ).json(),
-    ).toMatchObject({ status: "approved" });
+      ).statusCode,
+    ).toBe(409);
     await app.close();
   });
 
@@ -1491,6 +1491,137 @@ describe("control plane", () => {
       undefined,
       { tunnelProvisioner },
     );
+  });
+});
+
+describe("memory provenance", () => {
+  async function capturingApp(store = new EventForgeStore()) {
+    const previousSecret = process.env.GITHUB_WEBHOOK_SECRET;
+    process.env.GITHUB_WEBHOOK_SECRET = "provenance-secret";
+    const calls: string[][] = [];
+    const app = await createApp({
+      store,
+      persistAudit: false,
+      runner: {
+        investigate: async ({ memories }) => {
+          calls.push(memories);
+          return { summary: `check_run failure note-${calls.length}` };
+        },
+      },
+    });
+    const failure = {
+      check_run: { conclusion: "failure" },
+      repository: { full_name: "eventforge/demo-service" },
+    };
+    const unverified = () =>
+      app.inject({
+        method: "POST",
+        url: "/events",
+        payload: { provider: "github", topic: "check_run", payload: failure },
+      });
+    const verified = async () => {
+      const expected = calls.length + 1;
+      const payload = JSON.stringify(failure);
+      const response = await app.inject({
+        method: "POST",
+        url: "/webhooks/github",
+        payload,
+        headers: {
+          "content-type": "application/json",
+          "x-github-delivery": randomUUID(),
+          "x-github-event": "check_run",
+          "x-hub-signature-256": `sha256=${createHmac("sha256", "provenance-secret").update(payload).digest("hex")}`,
+        },
+      });
+      expect(response.statusCode).toBe(202);
+      await vi.waitFor(() => expect(calls).toHaveLength(expected));
+    };
+    const close = async () => {
+      if (previousSecret === undefined) delete process.env.GITHUB_WEBHOOK_SECRET;
+      else process.env.GITHUB_WEBHOOK_SECRET = previousSecret;
+      await app.close();
+    };
+    return { calls, unverified, verified, close };
+  }
+
+  it("gives a verified run only memory with a verified origin", async () => {
+    const { calls, unverified, verified, close } = await capturingApp();
+    await unverified();
+    await verified();
+    await verified();
+    await unverified();
+    expect(calls[1]).toEqual([]);
+    expect(calls[2]).toEqual([expect.stringContaining("note-2")]);
+    expect(calls[3]).toHaveLength(3);
+    await close();
+  });
+});
+
+describe("repeated decisions", () => {
+  async function localApp() {
+    const store = new EventForgeStore();
+    const app = await createApp({ store, runner, persistAudit: false });
+    const decide = (url: string, approved: boolean, key?: string) =>
+      app.inject({
+        method: "POST",
+        url,
+        headers: key ? { "idempotency-key": key } : {},
+        payload: { approved },
+      });
+    return { store, app, decide };
+  }
+
+  it("keeps the first forge decision and replays only the same one", async () => {
+    const { store, app, decide } = await localApp();
+    const created = await app.inject({
+      method: "POST",
+      url: "/forge",
+      payload: { prompt: "Watch GitHub events\nand summarize them" },
+    });
+    expect(created.statusCode).toBe(201);
+    const url = `/forge/${created.json().id}/decision`;
+    expect((await decide(url, true, "key-1")).json()).toMatchObject({ status: "approved" });
+    const replay = await decide(url, true, "key-1");
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json()).toMatchObject({ status: "approved" });
+    for (const [approved, key] of [
+      [false, "key-1"],
+      [false, "key-2"],
+      [true, undefined],
+    ] as const) {
+      const conflict = await decide(url, approved, key);
+      expect(conflict.statusCode).toBe(409);
+      expect(conflict.json().job).toMatchObject({ status: "approved" });
+    }
+    expect(store.forgeById(created.json().id)?.status).toBe("approved");
+    await app.close();
+  });
+
+  it("returns a blocked draft with its job and refuses to decide it", async () => {
+    const { app, decide } = await localApp();
+    const created = await app.inject({
+      method: "POST",
+      url: "/forge",
+      payload: { prompt: "Send updates to https://example.com/hook" },
+    });
+    expect(created.statusCode).toBe(422);
+    expect(created.json()).toMatchObject({ status: "rejected" });
+    expect((await decide(`/forge/${created.json().id}/decision`, true)).statusCode).toBe(409);
+    await app.close();
+  });
+
+  it("does not replay an action decision for the opposite value", async () => {
+    const { store, app, decide } = await localApp();
+    await app.inject({ method: "POST", url: "/events/demo", payload: { provider: "github" } });
+    const url = `/actions/${store.actions()[0]!.id}/decision`;
+    expect((await decide(url, false, "key-1")).statusCode).toBe(200);
+    const opposite = await decide(url, true, "key-1");
+    expect(opposite.statusCode).toBe(409);
+    expect(opposite.json().action).toMatchObject({ status: "rejected" });
+    const replay = await decide(url, false, "key-1");
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json()).toMatchObject({ status: "rejected" });
+    await app.close();
   });
 });
 

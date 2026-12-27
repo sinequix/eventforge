@@ -36,7 +36,8 @@ export function getConnectionStatus(
   const loaded = resources.filter((resource) => resource.updatedAt !== undefined).length;
   const failed = resources.filter((resource) => resource.error !== undefined).length;
   if (loaded === 0 && failed === 0) return "connecting";
-  if (loaded === 0) return "offline";
+  // Cached data stays on screen, but it says nothing about reachability.
+  if (loaded === 0 || failed === resources.length) return "offline";
   return failed > 0 ? "degraded" : "online";
 }
 
@@ -73,8 +74,10 @@ export function useDashboard(pollInterval = 5_000) {
   const inFlight = useRef<Promise<void> | undefined>(undefined);
   const controller = useRef<AbortController | undefined>(undefined);
 
+  // Replaces any fetch already running: its answers may predate a change, and
+  // aborting it keeps them from overwriting newer ones.
   const refresh = useCallback((): Promise<void> => {
-    if (inFlight.current) return inFlight.current;
+    controller.current?.abort();
     const nextController = new AbortController();
     controller.current = nextController;
     setRefreshing(true);
@@ -111,9 +114,21 @@ export function useDashboard(pollInterval = 5_000) {
   }, []);
 
   useEffect(() => {
-    void refresh();
-    const timer = window.setInterval(() => void refresh(), pollInterval);
+    let timer: number | undefined;
+    // A hidden tab does not poll; returning to it fetches at once.
+    const follow = () => {
+      window.clearInterval(timer);
+      if (document.visibilityState === "hidden") return;
+      void refresh();
+      // The timer waits for a slow fetch instead of replacing it.
+      timer = window.setInterval(() => {
+        if (!inFlight.current) void refresh();
+      }, pollInterval);
+    };
+    follow();
+    document.addEventListener("visibilitychange", follow);
     return () => {
+      document.removeEventListener("visibilitychange", follow);
       window.clearInterval(timer);
       controller.current?.abort();
       controller.current = undefined;

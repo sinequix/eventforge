@@ -88,6 +88,19 @@ jobs:
       - run: docker compose --profile cloudflare-tunnel config --quiet
       - run: helm lint deploy/helm/eventforge
       - run: helm template eventforge deploy/helm/eventforge > /dev/null
+      - name: Reject duplicate keys in rendered manifests
+        # bash sets pipefail, so a failed render fails the step.
+        shell: bash
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_*.py'
+          helm template eventforge deploy/helm/eventforge | python3 scripts/check-yaml-keys.py
+          helm template eventforge deploy/helm/eventforge \
+            --set replicaCount=2,ingress.enabled=true,ingress.clusterIssuer=issuer \
+            --set networkPolicy.enabled=true,cloudflareTunnel.enabled=true \
+            --set providerSecrets.github.webhookEnabled=true,providerSecrets.github.appCredentialsEnabled=true \
+            --set providerSecrets.linear.webhookEnabled=true,providerSecrets.linear.oauthEnabled=true \
+            --set providerSecrets.sentry.webhookEnabled=true,providerSecrets.sentry.authTokenEnabled=true \
+            | python3 scripts/check-yaml-keys.py
       - name: Verify private-edge remains fail-closed without portable adapters
         run: |
           helm template eventforge deploy/helm/eventforge --set privateEdge.enabled=true 2>&1 | grep -q 'privateEdge.enabled is blocked'

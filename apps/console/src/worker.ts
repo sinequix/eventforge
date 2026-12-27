@@ -1,3 +1,5 @@
+import { isLoopbackHost, removeAhrefsTag } from "../scripts/analytics-rules.mjs";
+
 interface AssetsBinding {
   fetch(request: Request): Promise<Response>;
 }
@@ -21,6 +23,11 @@ const securityHeaders = {
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
 };
+
+// Added next to the policy from _headers, and browsers enforce both, so this can
+// only narrow it: no analytics script may run on the console, including one the
+// edge injects into the HTML.
+const consoleScriptPolicy = "script-src 'self' https://challenges.cloudflare.com";
 
 function withHsts(headers: Headers): Headers {
   if (!headers.has("strict-transport-security")) {
@@ -176,114 +183,183 @@ const disabledAnalyticsConfig = JSON.stringify({
   gaMeasurementId: "",
 });
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
+const UPSTREAM_TIMEOUT_MS = 15_000;
 
-    // Same-origin proxy for the auth/API surface. Keeping this on the console
-    // origin is what lets the session cookie be SameSite=Strict instead of a
-    // cross-site None cookie.
-    if (url.pathname.startsWith("/api/") && env.API_ORIGIN) {
-      const upstream = new URL(url.pathname + url.search, env.API_ORIGIN);
-      const proxied = new Request(upstream, {
-        method: request.method,
-        headers: request.headers,
-        body: request.body,
-        redirect: "manual",
-      });
-      proxied.headers.set("x-forwarded-host", url.hostname);
-      return fetch(proxied);
-    }
+function badGateway(): Response {
+  return new Response(
+    JSON.stringify({
+      type: "about:blank",
+      title: "Bad Gateway",
+      status: 502,
+      code: "UPSTREAM_UNAVAILABLE",
+      detail: "The service is temporarily unavailable. Try again shortly.",
+    }),
+    {
+      status: 502,
+      headers: { ...securityHeaders, "content-type": "application/problem+json; charset=utf-8" },
+    },
+  );
+}
 
-    if (isConsolePath(url.pathname)) {
-      // Pass the original request: `not_found_handling: single-page-application`
-      // serves index.html for /console. Fetching /index.html directly would be
-      // redirected to / by the assets binding.
-      return env.ASSETS.fetch(request);
-    }
+// One attempt only: most of these requests are not safe to repeat.
+async function fetchUpstream(request: Request): Promise<Response> {
+  const abort = new AbortController();
+  // Covers the wait for a response, not the time to stream its body.
+  const timer = setTimeout(() => abort.abort(), UPSTREAM_TIMEOUT_MS);
+  try {
+    const response = await fetch(request, { signal: abort.signal });
+    // 520 to 530 are the edge's own error pages for an unreachable origin.
+    return response.status >= 520 && response.status <= 530 ? badGateway() : response;
+  } catch {
+    return badGateway();
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
-    // Serve the prerendered document at the canonical path. The assets binding
-    // would otherwise 307 /ai-info to /ai-info/.
-    if (url.pathname === "/ai-info") {
-      return env.ASSETS.fetch(new Request(new URL("/ai-info/", url), { method: "GET" }));
-    }
+// The static HTML carries the Ahrefs tag for its crawler. The console and
+// loopback hosts get the document without it.
+async function withoutAnalyticsTag(request: Request, env: Env): Promise<Response> {
+  // The asset validators describe the HTML with the tag. Ignore the browser's and
+  // send none, so a copy that still has the tag is never revalidated into use.
+  const requestHeaders = new Headers(request.headers);
+  for (const name of ["if-none-match", "if-modified-since", "range"]) requestHeaders.delete(name);
+  const response = await route(new Request(request, { headers: requestHeaders }), env);
+  if (!response.headers.get("content-type")?.includes("text/html")) return response;
 
-    if (url.pathname === "/analytics-config.json" && isPreProductionHost(url.hostname)) {
-      return new Response(disabledAnalyticsConfig, {
-        headers: {
-          ...securityHeaders,
-          "cache-control": "no-store",
-          "content-type": "application/json; charset=utf-8",
-        },
-      });
-    }
+  const headers = new Headers(response.headers);
+  for (const name of ["etag", "last-modified", "content-length"]) headers.delete(name);
+  const body = request.method === "HEAD" ? null : removeAhrefsTag(await response.text());
+  return new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
 
-    if (url.pathname === "/robots.txt") {
-      return new Response(robotsTxt, {
-        headers: {
-          ...securityHeaders,
-          "cache-control": "public, max-age=300",
-          "content-type": "text/plain; charset=utf-8",
-        },
-      });
-    }
-    if (["/sitemap.xml", "/sitemap-index.xml", "/sitemap_index.xml"].includes(url.pathname)) {
-      return new Response(sitemapXml, {
-        headers: {
-          ...securityHeaders,
-          "cache-control": "public, max-age=300",
-          "content-type": "application/xml; charset=utf-8",
-        },
-      });
-    }
-    if (url.pathname === "/.well-known/oauth-authorization-server") {
-      return new Response(oauthAuthorizationServer, {
-        headers: {
-          ...securityHeaders,
-          "cache-control": "public, max-age=300",
-          "content-type": "application/json; charset=utf-8",
-        },
-      });
-    }
+async function route(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
 
-    if (url.pathname === "/" && request.headers.get("accept")?.includes("text/markdown")) {
-      return markdownResponse();
-    }
+  // Same-origin proxy for the auth/API surface. Keeping this on the console
+  // origin is what lets the session cookie be SameSite=Strict instead of a
+  // cross-site None cookie.
+  if (url.pathname.startsWith("/api/") && env.API_ORIGIN) {
+    const upstream = new URL(url.pathname + url.search, env.API_ORIGIN);
+    const proxied = new Request(upstream, {
+      method: request.method,
+      headers: request.headers,
+      body: request.body,
+      redirect: "manual",
+    });
+    proxied.headers.set("x-forwarded-host", url.hostname);
+    return fetchUpstream(proxied);
+  }
 
+  if (isConsolePath(url.pathname)) {
+    // Pass the original request: `not_found_handling: single-page-application`
+    // serves index.html for /console. Fetching /index.html directly would be
+    // redirected to / by the assets binding.
     const response = await env.ASSETS.fetch(request);
-    if (
-      url.pathname !== "/" &&
-      url.pathname !== "/.well-known/api-catalog" &&
-      url.pathname !== "/.well-known/openid-configuration" &&
-      url.pathname !== "/.well-known/oauth-authorization-server" &&
-      url.pathname !== "/.well-known/oauth-protected-resource" &&
-      url.pathname !== "/waitlist"
-    ) {
-      return new Response(response.body, {
-        status: response.status,
-        statusText: response.statusText,
-        headers: withHsts(new Headers(response.headers)),
-      });
-    }
-
     const headers = withHsts(new Headers(response.headers));
-    if (url.pathname === "/") headers.set("link", homepageLinks);
-    if (url.pathname === "/.well-known/api-catalog") {
-      headers.set("content-type", "application/linkset+json; charset=utf-8");
-    }
-    if (url.pathname === "/.well-known/oauth-protected-resource") {
-      headers.set("content-type", "application/json; charset=utf-8");
-    }
-    if (url.pathname === "/.well-known/openid-configuration") {
-      headers.set("content-type", "application/json; charset=utf-8");
-    }
-    if (url.pathname === "/.well-known/oauth-authorization-server") {
-      headers.set("content-type", "application/json; charset=utf-8");
-    }
+    headers.append("content-security-policy", consoleScriptPolicy);
+    headers.set("referrer-policy", "strict-origin");
     return new Response(response.body, {
       status: response.status,
       statusText: response.statusText,
       headers,
     });
+  }
+
+  // Serve the prerendered document at the canonical path. The assets binding
+  // would otherwise 307 /ai-info to /ai-info/.
+  if (url.pathname === "/ai-info") {
+    return env.ASSETS.fetch(new Request(new URL("/ai-info/", url), { method: "GET" }));
+  }
+
+  if (url.pathname === "/analytics-config.json" && isPreProductionHost(url.hostname)) {
+    return new Response(disabledAnalyticsConfig, {
+      headers: {
+        ...securityHeaders,
+        "cache-control": "no-store",
+        "content-type": "application/json; charset=utf-8",
+      },
+    });
+  }
+
+  if (url.pathname === "/robots.txt") {
+    return new Response(robotsTxt, {
+      headers: {
+        ...securityHeaders,
+        "cache-control": "public, max-age=300",
+        "content-type": "text/plain; charset=utf-8",
+      },
+    });
+  }
+  if (["/sitemap.xml", "/sitemap-index.xml", "/sitemap_index.xml"].includes(url.pathname)) {
+    return new Response(sitemapXml, {
+      headers: {
+        ...securityHeaders,
+        "cache-control": "public, max-age=300",
+        "content-type": "application/xml; charset=utf-8",
+      },
+    });
+  }
+  if (url.pathname === "/.well-known/oauth-authorization-server") {
+    return new Response(oauthAuthorizationServer, {
+      headers: {
+        ...securityHeaders,
+        "cache-control": "public, max-age=300",
+        "content-type": "application/json; charset=utf-8",
+      },
+    });
+  }
+
+  if (url.pathname === "/" && request.headers.get("accept")?.includes("text/markdown")) {
+    return markdownResponse();
+  }
+
+  const response = await env.ASSETS.fetch(request);
+  if (
+    url.pathname !== "/" &&
+    url.pathname !== "/.well-known/api-catalog" &&
+    url.pathname !== "/.well-known/openid-configuration" &&
+    url.pathname !== "/.well-known/oauth-authorization-server" &&
+    url.pathname !== "/.well-known/oauth-protected-resource" &&
+    url.pathname !== "/waitlist"
+  ) {
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: withHsts(new Headers(response.headers)),
+    });
+  }
+
+  const headers = withHsts(new Headers(response.headers));
+  if (url.pathname === "/") headers.set("link", homepageLinks);
+  if (url.pathname === "/.well-known/api-catalog") {
+    headers.set("content-type", "application/linkset+json; charset=utf-8");
+  }
+  if (url.pathname === "/.well-known/oauth-protected-resource") {
+    headers.set("content-type", "application/json; charset=utf-8");
+  }
+  if (url.pathname === "/.well-known/openid-configuration") {
+    headers.set("content-type", "application/json; charset=utf-8");
+  }
+  if (url.pathname === "/.well-known/oauth-authorization-server") {
+    headers.set("content-type", "application/json; charset=utf-8");
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const { hostname, pathname } = new URL(request.url);
+    const analyticsFree =
+      !pathname.startsWith("/api/") && (isConsolePath(pathname) || isLoopbackHost(hostname));
+    return analyticsFree ? withoutAnalyticsTag(request, env) : route(request, env);
   },
 };

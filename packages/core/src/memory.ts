@@ -7,6 +7,8 @@ export type MemoryRecord = {
   text: string;
   tags: string[];
   createdAt: string;
+  /** Provenance of the event the text derives from. Anything but "verified" is unverified. */
+  origin?: "verified" | "unverified";
 };
 
 export class ScopedMemory {
@@ -39,10 +41,16 @@ export class ScopedMemory {
     return record;
   }
 
-  query(workspaceId: string, projectId: string, query: string, limit = 8): MemoryRecord[] {
+  query(
+    workspaceId: string,
+    projectId: string,
+    query: string,
+    { limit = 8, verifiedOnly = false }: { limit?: number; verifiedOnly?: boolean } = {},
+  ): MemoryRecord[] {
     const terms = query.toLowerCase().split(/\W+/).filter(Boolean);
     return this.#records
       .filter((record) => record.workspaceId === workspaceId && record.projectId === projectId)
+      .filter((record) => !verifiedOnly || record.origin === "verified")
       .map((record) => ({
         record,
         score: terms.reduce(

@@ -101,7 +101,6 @@ spec:
 {{- end }}
           readinessProbe: { httpGet: { path: /health, port: http }, initialDelaySeconds: 5 }
           livenessProbe: { httpGet: { path: /health, port: http }, initialDelaySeconds: 15 }
-          securityContext: {{- toYaml .Values.containerSecurityContext | nindent 12 }}
           volumeMounts:
             - { name: tmp, mountPath: /tmp }
             - { name: eventforge-home, mountPath: /home/node }
