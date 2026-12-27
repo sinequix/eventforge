@@ -327,6 +327,7 @@ describe("replacing a forgotten password", () => {
   async function byLink(t: Awaited<ReturnType<typeof setup>>, at = used) {
     const id = "66666666-6666-4666-8666-666666666666";
     t.db.sqlite.exec(`update email_challenges set id = '${id}' where identity_id = '${ANA}'`);
+    t.db.sqlite.exec(`update identity_passwords set updated_at = '${ago(60 * MINUTE)}'`);
     vi.setSystemTime(new Date(at));
     const response = await t.send("verify", JSON.stringify({ token: t.links[ANA] }));
     vi.setSystemTime(NOW);
@@ -346,6 +347,18 @@ describe("replacing a forgotten password", () => {
     expect(result.status).toBe(200);
     await expect(verifyPassword(NEW, t.stored()!)).resolves.toBe(true);
     expect(t.sessions()).toHaveLength(1);
+  });
+
+  it("works once per emailed link", async () => {
+    const t = await setup();
+    const headers = await byLink(t);
+    expect((await t.change({ newPassword: NEW }, headers)).status).toBe(200);
+    const stored = t.stored();
+
+    const again = await t.change({ newPassword: `${NEW} again` }, headers);
+
+    expect(again.body.code).toBe("CURRENT_PASSWORD_REQUIRED");
+    expect(t.stored()).toEqual(stored);
   });
 
   it("needs the current password once that sign-in is ten minutes old", async () => {

@@ -85,7 +85,8 @@ What still needs a person, a real account, a browser or a cluster is under "Stil
 - API5: scheduled cleanup of expired sign-in links, expired sessions and failed deliveries older
   than 30 days. Off by default; `RETENTION_CLEANUP` accepts `report` and `delete`. Waitlist data is
   not covered, because no retention period is defined for it.
-- API11: a forgotten password can be replaced within 10 minutes of signing in with an emailed link.
+- API11: a forgotten password can be replaced within 10 minutes of signing in with an emailed link,
+  once per link.
   **Owner review before deploying:** whoever controls the mailbox can then change the password, not
   only sign in.
 - API12, API13: duplicate queue messages respect the retry wait, and overlapping publishers do not

@@ -595,7 +595,8 @@ export type PasswordChange =
  * Sets or replaces the caller's password, which the route has already held to
  * the password rules. Replacing one needs the current password, counted against
  * the same lockout as sign-in, unless it is left out by a session that came from
- * an emailed link moments ago: that is how a forgotten password is replaced.
+ * an emailed link moments ago: that is how a forgotten password is replaced. Such a
+ * session can do so once, and not after anyone else changed the password.
  */
 export async function changePassword(
   env: AuthEnv,
@@ -608,14 +609,15 @@ export async function changePassword(
   const identityId = caller.identity.id;
   const existing = await db
     .prepare(
-      "select algorithm, iterations, salt, hash from identity_passwords where identity_id = ?",
+      "select algorithm, iterations, salt, hash, updated_at from identity_passwords where identity_id = ?",
     )
     .bind(identityId)
-    .first<PasswordRecord>();
+    .first<PasswordRecord & { updated_at: string }>();
 
   const recent = now.getTime() - Date.parse(caller.session.createdAt) < RECENT_SIGN_IN_MS;
   if (existing && currentPassword === undefined) {
-    if (!recent || !(await signedInByEmailLink(db, caller)))
+    const unchanged = Date.parse(existing.updated_at) < Date.parse(caller.session.createdAt);
+    if (!recent || !unchanged || !(await signedInByEmailLink(db, caller)))
       return { ok: false, reason: "current_required" };
   } else if (existing && currentPassword !== undefined) {
     // A password that is sent is always checked, however the caller signed in.
