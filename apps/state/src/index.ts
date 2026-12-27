@@ -7,6 +7,7 @@ import {
   MAX_RECORD_BYTES,
   WORKSPACE_PATTERN,
   parseChanges,
+  readBounded,
   type Change,
   type Collection,
   type StoredRecord,
@@ -79,7 +80,7 @@ export class WorkspaceState extends DurableObject<Env> {
         const body = JSON.stringify(change.body);
         const dedupeKey =
           change.collection === "events"
-            ? String((change.body as { dedupeKey?: unknown }).dedupeKey ?? "") || null
+            ? (change.body as { dedupeKey?: string }).dedupeKey || null
             : null;
         if (dedupeKey) {
           const owner = sql
@@ -213,10 +214,8 @@ export default {
     const stub = workspaceStub(env, workspace);
 
     if (match[2] === "changes" && request.method === "POST") {
-      const length = Number(request.headers.get("content-length") ?? 0);
-      if (length > MAX_BODY_BYTES) return json({ error: "Body too large." }, 413);
-      const text = await request.text();
-      if (text.length > MAX_BODY_BYTES) return json({ error: "Body too large." }, 413);
+      const text = await readBounded(request, MAX_BODY_BYTES);
+      if (text === null) return json({ error: "Body too large." }, 413);
       let body: unknown;
       try {
         body = JSON.parse(text);

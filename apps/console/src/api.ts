@@ -14,7 +14,7 @@ declare global {
   }
 }
 
-class ApiError extends Error {
+export class ApiError extends Error {
   constructor(
     message: string,
     readonly status?: number,
@@ -42,6 +42,69 @@ function optionalString(value: unknown, field: string): string | undefined {
   return value === undefined ? undefined : string(value, field);
 }
 
+function optionalNumber(value: unknown, field: string): number | undefined {
+  if (value === undefined || typeof value === "number") return value;
+  throw new ApiError(`Invalid response field: ${field}.`);
+}
+
+/** What a refused decision means, and which decisions it rules out. */
+export type DecisionFailure = {
+  message: string;
+  reasons: string[];
+  blocks?: "approve" | "all";
+};
+
+export function explainDecisionError(error: unknown): DecisionFailure {
+  const status = error instanceof ApiError ? error.status : undefined;
+  let body: { error?: unknown; reasons?: unknown; action?: { status?: unknown } } = {};
+  try {
+    body = Object(JSON.parse(error instanceof Error ? error.message : ""));
+  } catch {
+    // Not a JSON body; the status alone decides the wording.
+  }
+  const detail = typeof body.error === "string" ? body.error : "";
+  const reasons = Array.isArray(body.reasons)
+    ? body.reasons.filter((reason): reason is string => typeof reason === "string")
+    : [];
+  const refused = (message: string, blocks?: DecisionFailure["blocks"]): DecisionFailure => ({
+    message,
+    reasons,
+    blocks,
+  });
+
+  if (status === 403)
+    return Array.isArray(body.reasons)
+      ? refused("The current policy denies this action. You can still reject it.", "approve")
+      : refused(`You are not allowed to decide this action. ${detail}`.trim(), "all");
+  if (status === 409) {
+    if (detail.includes("current policy"))
+      return refused(
+        "The policy changed after this was proposed, so it can no longer be approved. You can still reject it.",
+        "approve",
+      );
+    // A decision also moves the version on, so the returned proposal says more
+    // than the message about the version does.
+    const state = body.action?.status;
+    const decided =
+      typeof state === "string" && state !== "pending" ? state : /already (\w+)/.exec(detail)?.[1];
+    if (decided) return refused(`This proposal is already ${decided}.`, "all");
+    if (detail.includes("expired"))
+      return refused("This proposal expired before it was decided.", "all");
+    if (detail.includes("version"))
+      return refused(
+        "This proposal changed since you opened it. Close this dialog and open it again to review the current version.",
+        "all",
+      );
+    if (detail.includes("workflow"))
+      return refused(
+        "The workflow behind this proposal no longer exists, so it cannot be decided.",
+        "all",
+      );
+    return refused("The control plane refused this decision. Close this dialog and try again.");
+  }
+  return refused(detail || (error instanceof Error ? error.message : "Operation failed."));
+}
+
 function strings(value: unknown, field: string): string[] {
   if (!Array.isArray(value) || value.some((item) => typeof item !== "string"))
     throw new ApiError(`Invalid response field: ${field}.`);
@@ -59,7 +122,16 @@ function baseUrl(): string {
   return configuredBaseUrl ?? window.eventforgeDesktop?.controlPlaneUrl ?? "http://127.0.0.1:4310";
 }
 
-async function request<T>(path: string, parser: Parser<T>, init: RequestInit = {}): Promise<T> {
+/**
+ * `resultStatus` names an error status whose body can still be the resource, as
+ * when Forge answers 422 with the job it blocked.
+ */
+async function request<T>(
+  path: string,
+  parser: Parser<T>,
+  init: RequestInit = {},
+  resultStatus?: number,
+): Promise<T> {
   let response: Response;
   try {
     const headers = new Headers(init.headers);
@@ -89,6 +161,13 @@ async function request<T>(path: string, parser: Parser<T>, init: RequestInit = {
 
   if (!response.ok) {
     const detail = await response.text().catch(() => "");
+    if (response.status === resultStatus) {
+      try {
+        return parser(JSON.parse(detail));
+      } catch {
+        // Not the resource, so report it as an error below.
+      }
+    }
     throw new ApiError(detail || `Request failed with status ${response.status}.`, response.status);
   }
 
@@ -119,6 +198,17 @@ const parseAction: Parser<ActionItem> = (value) => {
     status: string(item.status, "action.status"),
     diff: optionalString(item.diff, "action.diff"),
     requiredCapabilities: strings(item.requiredCapabilities, "action.requiredCapabilities"),
+    version: optionalNumber(item.version, "action.version"),
+    policyVersion: optionalNumber(item.policyVersion, "action.policyVersion"),
+    expiresAt: optionalString(item.expiresAt, "action.expiresAt"),
+    resources: item.resources === undefined ? undefined : parseResources(item.resources),
+  };
+};
+const parseResources: Parser<NonNullable<ActionItem["resources"]>> = (value) => {
+  const item = record(value, "action resources");
+  return {
+    provider: optionalString(item.provider, "action.resources.provider"),
+    repository: optionalString(item.repository, "action.resources.repository"),
   };
 };
 const parseRun: Parser<RunItem> = (value) => {
@@ -187,6 +277,16 @@ function idempotencyKey(operation: string, id: string): string {
   return `${operation}:${id}:${crypto.randomUUID()}`;
 }
 
+/**
+ * Header values cannot carry newlines or emoji, so the prompt is hashed. The
+ * same prompt always yields the same key, which keeps a retry recognisable.
+ */
+async function forgeIdempotencyKey(prompt: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(prompt));
+  const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0"));
+  return `forge:${hex.join("")}`;
+}
+
 const passThrough = <T>(value: unknown) => value as T;
 
 export const api = {
@@ -206,20 +306,30 @@ export const api = {
       signal,
       headers: { "Idempotency-Key": idempotencyKey("demo", provider) },
     }),
-  decideAction: (id: string, approved: boolean, signal?: AbortSignal) =>
+  decideAction: (
+    id: string,
+    approved: boolean,
+    details: { version?: number; reason?: string } = {},
+    signal?: AbortSignal,
+  ) =>
     request(`/actions/${encodeURIComponent(id)}/decision`, passThrough, {
       method: "POST",
-      body: JSON.stringify({ approved }),
+      body: JSON.stringify({ approved, ...details }),
       signal,
       headers: { "Idempotency-Key": idempotencyKey("action", id) },
     }),
-  forge: (prompt: string, signal?: AbortSignal) =>
-    request("/forge", parseForge, {
-      method: "POST",
-      body: JSON.stringify({ prompt }),
-      signal,
-      headers: { "Idempotency-Key": idempotencyKey("forge", prompt) },
-    }),
+  forge: async (prompt: string, signal?: AbortSignal) =>
+    request(
+      "/forge",
+      parseForge,
+      {
+        method: "POST",
+        body: JSON.stringify({ prompt }),
+        signal,
+        headers: { "Idempotency-Key": await forgeIdempotencyKey(prompt) },
+      },
+      422,
+    ),
   decideForge: (id: string, approved: boolean, signal?: AbortSignal) =>
     request(`/forge/${encodeURIComponent(id)}/decision`, passThrough, {
       method: "POST",
@@ -245,6 +355,10 @@ export type ActionItem = {
   status: string;
   diff?: string;
   requiredCapabilities: string[];
+  version?: number;
+  policyVersion?: number;
+  expiresAt?: string;
+  resources?: { provider?: string; repository?: string };
 };
 export type RunItem = {
   id: string;

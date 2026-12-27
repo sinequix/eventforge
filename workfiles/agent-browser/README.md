@@ -354,6 +354,14 @@ Reusable pattern: after enabling production auth, curl
 the same-origin proxy and the cookie domain together. Confirm `captchaRequired`
 is true before calling the login form done.
 
+## 2026-12-27 — approval dialog details and refusals
+
+- Not yet run in a browser; covered by jsdom tests only.
+- To check: open a proposal and confirm repository, provider, expiry and both
+  versions. Change the workflow policy, then **Approve action**: the dialog
+  explains the refusal and **Reject** still works.
+- Blocked or decided Forge drafts show their state instead of decision buttons.
+
 ## 2026-12-27 — console dialogs keep focus
 
 - Not yet run in a browser; covered by jsdom tests only.
@@ -368,3 +376,10 @@ is true before calling the login form done.
 - Covered by unit tests only; not yet checked in a browser.
 
 Reusable pattern: on `/console`, expect no Ahrefs, PostHog or GA requests; on `https://eventforge.dev/`, expect the Ahrefs tag in the page source.
+
+## 2026-12-27 — blocked Forge drafts are listed
+
+- Not yet run in a browser; covered by jsdom tests only.
+- To check: submit a two-line prompt that mentions `process.env`. The draft
+  appears in Forge Studio as `rejected` with its scanner findings, no error
+  banner shows, and its review dialog offers no decision buttons.

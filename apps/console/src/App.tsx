@@ -13,7 +13,13 @@ import {
   ShieldCheck,
   Sun,
 } from "lucide-react";
-import { api, type ActionItem, type ForgeItem } from "./api";
+import {
+  api,
+  explainDecisionError,
+  type ActionItem,
+  type DecisionFailure,
+  type ForgeItem,
+} from "./api";
 import { ApprovalDialog, ForgeReviewDialog } from "./components/Dialogs";
 import { applyTheme, getInitialTheme, persistTheme, type Theme } from "./theme";
 import { type ConnectionStatus, type Resource, useDashboard } from "./use-dashboard";
@@ -53,10 +59,17 @@ export default function App() {
     "Connect Linear to GitHub and prepare a pull request when a high-priority issue is ready.",
   );
   const [selectedAction, setSelectedAction] = useState<ActionItem>();
+  const [decisionFailure, setDecisionFailure] = useState<DecisionFailure>();
   const [selectedForge, setSelectedForge] = useState<ForgeItem>();
   const [selectedForgeFile, setSelectedForgeFile] = useState<string>();
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
+  const [blockedDraft, setBlockedDraft] = useState<ForgeItem>();
 
+  // A refresh that was already running when the draft was blocked does not include it.
+  const forges =
+    blockedDraft && !state.forges.some((job) => job.id === blockedDraft.id)
+      ? [blockedDraft, ...state.forges]
+      : state.forges;
   const pending = useMemo(
     () => state.actions.filter((action) => action.status === "pending"),
     [state.actions],
@@ -82,10 +95,19 @@ export default function App() {
         `${provider.charAt(0).toUpperCase()}${provider.slice(1)} event processed. Review the pending proposal.`,
       );
     });
-  const decideAction = (approved: boolean) => {
+  const decideAction = (approved: boolean, reason?: string) => {
     if (!selectedAction) return;
     void perform(`action:${selectedAction.id}`, async () => {
-      await api.decideAction(selectedAction.id, approved);
+      setDecisionFailure(undefined);
+      try {
+        // The version the reviewer saw, so a proposal that moved on is refused.
+        const details = { version: selectedAction.version, reason };
+        await api.decideAction(selectedAction.id, approved, details);
+      } catch (caught) {
+        setDecisionFailure(explainDecisionError(caught));
+        await refresh();
+        return;
+      }
       setSelectedAction(undefined);
       await refresh();
       setNotice(
@@ -98,6 +120,7 @@ export default function App() {
   const forge = () =>
     void perform("forge", async () => {
       const job = await api.forge(forgePrompt);
+      setBlockedDraft(job.validation.passed ? undefined : job);
       await refresh();
       setNotice(
         job.status === "validated"
@@ -305,7 +328,10 @@ export default function App() {
                   <button
                     key={action.id}
                     className="approval-row group flex w-full items-center gap-3 rounded-xl p-4 text-left"
-                    onClick={() => setSelectedAction(action)}
+                    onClick={() => {
+                      setDecisionFailure(undefined);
+                      setSelectedAction(action);
+                    }}
                   >
                     <CircleAlert size={19} className="shrink-0" />
                     <div className="min-w-0 flex-1">
@@ -376,7 +402,7 @@ export default function App() {
               </button>
             </div>
             <div className="mt-4 space-y-2">
-              {state.forges.slice(0, 2).map((forge) => (
+              {forges.slice(0, 2).map((forge) => (
                 <div key={forge.id} className="soft-card rounded-lg p-3">
                   <div className="flex gap-2">
                     <FileCode2 size={16} className="forge-icon mt-0.5" />
@@ -392,6 +418,13 @@ export default function App() {
                       {forge.status}
                     </span>
                   </div>
+                  {forge.validation.findings.length > 0 && (
+                    <ul className="validation-fail mt-2 list-disc space-y-1 pl-4 text-xs">
+                      {forge.validation.findings.map((finding) => (
+                        <li key={finding}>{finding}</li>
+                      ))}
+                    </ul>
+                  )}
                   <div className="mt-3 flex items-center justify-between gap-3">
                     <span
                       className={`text-xs ${forge.validation.passed ? "validation-pass" : "validation-fail"}`}
@@ -432,6 +465,7 @@ export default function App() {
         <ApprovalDialog
           action={selectedAction}
           busy={busy === `action:${selectedAction.id}`}
+          failure={decisionFailure}
           onClose={() => setSelectedAction(undefined)}
           onDecide={decideAction}
         />
