@@ -97,7 +97,7 @@ export function useDashboard(pollInterval = 5_000) {
     controller.current = nextController;
     setRefreshing(true);
 
-    const operation = Promise.all(
+    const operation: Promise<void> = Promise.all(
       Object.entries(loaders).map(async ([untypedKey, loader]) => {
         const key = untypedKey as ResourceKey;
         if (!includeSlow && SLOW.has(key)) return;
@@ -117,7 +117,9 @@ export function useDashboard(pollInterval = 5_000) {
         }
       }),
     )
-      .then(() => undefined)
+      // Operations run side by side, so this fetch may have been replaced. Its
+      // caller is waiting for fresh data and gets it from the replacement.
+      .then(() => (controller.current === nextController ? undefined : inFlight.current))
       .finally(() => {
         if (controller.current === nextController) {
           controller.current = undefined;

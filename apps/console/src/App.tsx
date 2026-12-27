@@ -30,6 +30,7 @@ import { ThemeControl } from "./components/ThemeControl";
 import { Panel, ResourceBoundary } from "./components/ui";
 import { WorkflowsPanel } from "./components/WorkflowsPanel";
 import { type ConnectionStatus, useDashboard } from "./use-dashboard";
+import { useOperations } from "./use-operations";
 
 function providerColor(provider: string): string {
   return provider === "github"
@@ -56,7 +57,7 @@ export default function App() {
   );
   const [notice, setNotice] = useState<string>();
   const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState<string>();
+  const { isBusy, run: runOperation } = useOperations();
   const [forgePrompt, setForgePrompt] = useState(
     "Connect Linear to GitHub and prepare a pull request when a high-priority issue is ready.",
   );
@@ -76,18 +77,15 @@ export default function App() {
     () => state.actions.filter((action) => action.status === "pending"),
     [state.actions],
   );
-  const perform = async (key: string, operation: () => Promise<void>) => {
-    if (busy) return;
-    setBusy(key);
-    setError(undefined);
-    try {
-      await operation();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Operation failed.");
-    } finally {
-      setBusy(undefined);
-    }
-  };
+  const perform = (key: string, operation: () => Promise<void>) =>
+    runOperation(key, async () => {
+      setError(undefined);
+      try {
+        await operation();
+      } catch (caught) {
+        setError(caught instanceof Error ? caught.message : "Operation failed.");
+      }
+    });
   const runDemo = (provider: "github" | "linear" | "sentry") =>
     void perform(`demo:${provider}`, async () => {
       setNotice(`Receiving ${provider} event…`);
@@ -173,21 +171,21 @@ export default function App() {
           <div className="flex flex-wrap gap-2">
             <button
               className="action-button"
-              disabled={Boolean(busy)}
+              disabled={isBusy("demo:github")}
               onClick={() => runDemo("github")}
             >
-              <Play size={15} /> {busy === "demo:github" ? "Running…" : "Run GitHub CI demo"}
+              <Play size={15} /> {isBusy("demo:github") ? "Running…" : "Run GitHub CI demo"}
             </button>
             <button
               className="quiet-button"
-              disabled={Boolean(busy)}
+              disabled={isBusy("demo:linear")}
               onClick={() => runDemo("linear")}
             >
               Linear event
             </button>
             <button
               className="quiet-button"
-              disabled={Boolean(busy)}
+              disabled={isBusy("demo:sentry")}
               onClick={() => runDemo("sentry")}
             >
               Sentry alert
@@ -402,10 +400,10 @@ export default function App() {
               </p>
               <button
                 className="action-button shrink-0"
-                disabled={Boolean(busy) || forgePrompt.trim().length === 0}
+                disabled={isBusy("forge") || forgePrompt.trim().length === 0}
                 onClick={forge}
               >
-                <Braces size={15} /> {busy === "forge" ? "Forging…" : "Forge draft"}
+                <Braces size={15} /> {isBusy("forge") ? "Forging…" : "Forge draft"}
               </button>
             </div>
             <div className="mt-4 space-y-2">
@@ -459,7 +457,7 @@ export default function App() {
       {selectedAction && (
         <ApprovalDialog
           action={selectedAction}
-          busy={busy === `action:${selectedAction.id}`}
+          busy={isBusy(`action:${selectedAction.id}`)}
           failure={decisionFailure}
           onClose={() => setSelectedAction(undefined)}
           onDecide={decideAction}
@@ -477,7 +475,7 @@ export default function App() {
       {selectedForge && (
         <ForgeReviewDialog
           forge={selectedForge}
-          busy={busy === `forge:${selectedForge.id}`}
+          busy={isBusy(`forge:${selectedForge.id}`)}
           selectedFilePath={selectedForgeFile}
           onSelectFile={setSelectedForgeFile}
           onClose={() => setSelectedForge(undefined)}
