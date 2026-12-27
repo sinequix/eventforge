@@ -1,6 +1,7 @@
 import {
   type AuthEnv,
   authenticate,
+  changePassword,
   signInWithPassword,
   clearedSessionCookie,
   consoleOriginFor,
@@ -13,7 +14,7 @@ import {
   sessionCookieValue,
   verifySignIn,
 } from "./auth.js";
-import { captchaRequired, verifyTurnstile } from "./passwords.js";
+import { captchaRequired, passwordComplaint, verifyTurnstile } from "./passwords.js";
 
 // HTTP surface for hosted sign-in. Sign-in is live; self-serve signup is not.
 // See requestSignIn: unknown addresses never create identities.
@@ -274,6 +275,53 @@ export async function handleAuth(
     return list
       ? json({ sessions: await listSessions(env, caller) })
       : json({ ok: true, revoked: await revokeOtherSessions(env, caller) });
+  }
+
+  if (route === "password" && request.method === "POST") {
+    const caller = await authenticate(
+      env,
+      request,
+      request.headers.get(REQUEST_TOKEN_HEADER) ?? undefined,
+    );
+    if (!caller)
+      return fault(401, "UNAUTHENTICATED", "No valid session.", {
+        "set-cookie": clearedSessionCookie,
+      });
+
+    let body: { currentPassword?: unknown; newPassword?: unknown } | null | undefined;
+    try {
+      body = (await request.json()) as typeof body;
+    } catch {
+      body = undefined;
+    }
+    const newPassword = body?.newPassword;
+    const currentPassword = body?.currentPassword;
+    if (
+      typeof newPassword !== "string" ||
+      (currentPassword !== undefined && typeof currentPassword !== "string")
+    )
+      return fault(400, "INVALID_BODY", "Expected a JSON body with a newPassword.");
+    // Checked first, so a rejected new password costs no sign-in attempt.
+    const complaint = passwordComplaint(newPassword);
+    if (complaint) return fault(400, "WEAK_PASSWORD", complaint);
+
+    const result = await changePassword(env, caller, currentPassword, newPassword);
+    if (result.ok) return json({ ok: true, otherSessionsClosed: result.otherSessionsClosed });
+    // Not 401 for a wrong password: the session itself is still good.
+    switch (result.reason) {
+      case "current_required":
+        return fault(400, "CURRENT_PASSWORD_REQUIRED", "Enter your current password.");
+      case "current_invalid":
+        return fault(403, "INVALID_CURRENT_PASSWORD", "The current password was not accepted.");
+      case "sign_in_again":
+        return fault(
+          403,
+          "RECENT_SIGN_IN_REQUIRED",
+          "Sign in again with an emailed link, then set a password.",
+        );
+      case "conflict":
+        return fault(409, "PASSWORD_CHANGED", "The password changed meanwhile. Try again.");
+    }
   }
 
   if (route === "logout" && request.method === "POST") {
