@@ -172,6 +172,22 @@ describe("operations console", () => {
     expect(container.querySelector('[role="dialog"]')).toBeNull();
   });
 
+  it("empties the approval queue once every proposal is decided", async () => {
+    mockApi.actions.mockResolvedValue([{ ...action, status: "approved" }]);
+    act(() => root.render(<App />));
+    await flush();
+    expect(container.textContent).toContain("No pending writes.");
+  });
+
+  it("shows error and empty states for connectors and runs", async () => {
+    mockApi.connectors.mockRejectedValue(new Error("connectors unavailable"));
+    mockApi.runs.mockResolvedValue([]);
+    act(() => root.render(<App />));
+    await flush();
+    expect(container.textContent).toContain("Unable to load this panel: connectors unavailable");
+    expect(container.textContent).toContain("Investigations will appear here");
+  });
+
   it("shows the account button only for a hosted sign-in", async () => {
     act(() => root.render(<App />));
     await flush();

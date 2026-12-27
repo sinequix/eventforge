@@ -407,3 +407,11 @@ Reusable pattern: block `challenges.cloudflare.com` to see the bot-check alert, 
 - To check on a hosted sign-in: **Account** lists sessions, **Sign out other
   sessions** asks first and keeps this one, and saving a password clears both
   fields. The button is absent on localhost and in the desktop app.
+
+## 2026-12-27 — panel states and demo notices (not yet run)
+
+- Decide every proposal: the approval queue shows its empty text.
+- Stop the control plane before loading: connectors, runs and audit say they
+  could not load.
+- With the agent queue or quota full, a demo event notice says the run is queued
+  or was not started instead of asking to review a proposal.

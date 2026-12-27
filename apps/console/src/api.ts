@@ -276,6 +276,13 @@ const parseRun: Parser<RunItem> = (value) => {
     threadId: optionalString(item.threadId, "run.threadId"),
   };
 };
+const parseIngest: Parser<IngestResult> = (value) => {
+  const item = record(value, "event intake");
+  return {
+    duplicate: item.duplicate === true,
+    runs: item.runs === undefined ? undefined : array(parseRun, "runs")(item.runs),
+  };
+};
 const parseAudit: Parser<AuditItem> = (value) => {
   const item = record(value, "audit entry");
   return {
@@ -355,7 +362,7 @@ export const api = {
     request("/connectors", array(parseConnector, "connectors"), { signal }),
   forges: (signal?: AbortSignal) => request("/forge", array(parseForge, "forge jobs"), { signal }),
   demo: (provider: "github" | "linear" | "sentry", signal?: AbortSignal) =>
-    request("/events/demo", passThrough, {
+    request("/events/demo", parseIngest, {
       method: "POST",
       body: JSON.stringify({ provider }),
       signal,
@@ -422,6 +429,7 @@ export type RunItem = {
   startedAt: string;
   threadId?: string;
 };
+export type IngestResult = { duplicate: boolean; runs?: RunItem[] };
 export type AuditItem = { id: string; kind: string; message: string; createdAt: string };
 export type MemoryItem = { id: string; text: string; tags: string[]; createdAt: string };
 export type ConnectorItem = { provider: string; status: string; capabilities: string[] };

@@ -22,8 +22,10 @@ import {
 } from "./api";
 import { AccountDialog } from "./components/AccountDialog";
 import { ApprovalDialog, ForgeReviewDialog } from "./components/Dialogs";
+import { demoNotice } from "./components/demo-notice";
+import { Panel, ResourceBoundary } from "./components/ui";
 import { applyTheme, getInitialTheme, persistTheme, type Theme } from "./theme";
-import { type ConnectionStatus, type Resource, useDashboard } from "./use-dashboard";
+import { type ConnectionStatus, useDashboard } from "./use-dashboard";
 
 function relative(value: string): string {
   return new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(
@@ -92,11 +94,9 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   const runDemo = (provider: "github" | "linear" | "sentry") =>
     void perform(`demo:${provider}`, async () => {
       setNotice(`Receiving ${provider} event…`);
-      await api.demo(provider);
+      const result = await api.demo(provider);
       await refresh();
-      setNotice(
-        `${provider.charAt(0).toUpperCase()}${provider.slice(1)} event processed. Review the pending proposal.`,
-      );
+      setNotice(demoNotice(provider, result));
     });
   const decideAction = (approved: boolean, reason?: string) => {
     if (!selectedAction) return;
@@ -303,26 +303,28 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
             </ResourceBoundary>
           </Panel>
           <Panel title="Connector health" icon={<Braces size={17} />}>
-            <div className="space-y-2.5">
-              {state.connectors.map((connector) => (
-                <div
-                  key={connector.provider}
-                  className="soft-card flex items-center justify-between rounded-lg px-3.5 py-3"
-                >
-                  <div>
-                    <p className="text-sm capitalize">{connector.provider}</p>
-                    <p className="muted-text mt-0.5 text-xs">
-                      {connector.capabilities.join(" · ")}
-                    </p>
-                  </div>
-                  <span
-                    className={`status-pill ${connector.status === "configured" ? "status-ready" : "status-demo"}`}
+            <ResourceBoundary resource={resources.connectors} empty="No connectors reported.">
+              <div className="space-y-2.5">
+                {state.connectors.map((connector) => (
+                  <div
+                    key={connector.provider}
+                    className="soft-card flex items-center justify-between rounded-lg px-3.5 py-3"
                   >
-                    {connector.status}
-                  </span>
-                </div>
-              ))}
-            </div>
+                    <div>
+                      <p className="text-sm capitalize">{connector.provider}</p>
+                      <p className="muted-text mt-0.5 text-xs">
+                        {connector.capabilities.join(" · ")}
+                      </p>
+                    </div>
+                    <span
+                      className={`status-pill ${connector.status === "configured" ? "status-ready" : "status-demo"}`}
+                    >
+                      {connector.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </ResourceBoundary>
           </Panel>
         </section>
         <section className="mt-5 grid gap-5 xl:grid-cols-[1.2fr_1fr]">
@@ -332,7 +334,7 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
             action={<span className="warning-label text-xs">Default: approval required</span>}
           >
             <ResourceBoundary
-              resource={resources.actions}
+              resource={{ ...resources.actions, data: pending }}
               empty="No pending writes. EventForge will never auto-approve a new workflow."
             >
               <div className="space-y-3">
@@ -360,29 +362,34 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
             </ResourceBoundary>
           </Panel>
           <Panel title="Agent run log" icon={<Bot size={17} />}>
-            <div className="space-y-3">
-              {state.runs.length === 0 && (
-                <Empty text="Investigations will appear here with resumable Codex thread IDs." />
-              )}
-              {state.runs.slice(0, 4).map((run) => (
-                <div key={run.id} className="soft-card rounded-lg p-3.5">
-                  <div className="mb-2 flex items-center justify-between">
-                    <span className="status-pill status-demo">
-                      {run.status.replaceAll("_", " ")}
-                    </span>
-                    <span className="muted-text text-xs">{relative(run.startedAt)}</span>
-                  </div>
-                  <p className="secondary-text line-clamp-2 text-sm leading-5">
-                    {run.summary ?? "Starting investigation…"}
-                  </p>
-                  {run.threadId && (
-                    <p className="thread-id mt-2 truncate font-mono text-[11px]">
-                      Codex thread · {run.threadId}
+            <ResourceBoundary
+              resource={resources.runs}
+              empty="Investigations will appear here with resumable Codex thread IDs."
+            >
+              <div className="space-y-3">
+                {state.runs.slice(0, 4).map((run) => (
+                  <div key={run.id} className="soft-card rounded-lg p-3.5">
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="status-pill status-demo">
+                        {run.status.replaceAll("_", " ")}
+                      </span>
+                      <span className="muted-text text-xs">{relative(run.startedAt)}</span>
+                    </div>
+                    <p className="secondary-text line-clamp-2 text-sm leading-5">
+                      {run.summary ??
+                        (run.status === "queued"
+                          ? "Waiting for a free agent slot."
+                          : "Starting investigation…")}
                     </p>
-                  )}
-                </div>
-              ))}
-            </div>
+                    {run.threadId && (
+                      <p className="thread-id mt-2 truncate font-mono text-[11px]">
+                        Codex thread · {run.threadId}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </ResourceBoundary>
           </Panel>
         </section>
         <section className="mt-5 grid gap-5 xl:grid-cols-[1.15fr_.85fr]">
@@ -454,22 +461,24 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
             </div>
           </Panel>
           <Panel title="Memory & audit trail" icon={<Clock3 size={17} />}>
-            <div className="space-y-3">
-              {state.audit.length === 0 && (
-                <Empty text="Audit entries appear for every event, run, forge, and approval." />
-              )}
-              {state.audit.slice(0, 5).map((entry) => (
-                <div key={entry.id} className="flex gap-3">
-                  <div className="audit-dot mt-1.5 h-2 w-2 shrink-0 rounded-full" />
-                  <div>
-                    <p className="secondary-text text-sm leading-5">{entry.message}</p>
-                    <p className="dim-text mt-1 text-xs">
-                      {entry.kind.replaceAll("_", " ")} · {relative(entry.createdAt)}
-                    </p>
+            <ResourceBoundary
+              resource={resources.audit}
+              empty="Audit entries appear for every event, run, forge, and approval."
+            >
+              <div className="space-y-3">
+                {state.audit.slice(0, 5).map((entry) => (
+                  <div key={entry.id} className="flex gap-3">
+                    <div className="audit-dot mt-1.5 h-2 w-2 shrink-0 rounded-full" />
+                    <div>
+                      <p className="secondary-text text-sm leading-5">{entry.message}</p>
+                      <p className="dim-text mt-1 text-xs">
+                        {entry.kind.replaceAll("_", " ")} · {relative(entry.createdAt)}
+                      </p>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            </ResourceBoundary>
           </Panel>
         </section>
       </section>
@@ -545,33 +554,6 @@ function Metric({
     </div>
   );
 }
-function Panel({
-  title,
-  icon,
-  action,
-  children,
-}: {
-  title: string;
-  icon: React.ReactNode;
-  action?: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="panel rounded-2xl p-5">
-      <div className="mb-4 flex items-center justify-between">
-        <h3 className="panel-title flex items-center gap-2 text-sm font-medium">
-          {icon}
-          {title}
-        </h3>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
-function Empty({ text }: { text: string }) {
-  return <div className="empty-state rounded-lg px-4 py-7 text-center text-sm">{text}</div>;
-}
 function ConnectionBadge({ status }: { status: ConnectionStatus }) {
   return (
     <span
@@ -579,34 +561,5 @@ function ConnectionBadge({ status }: { status: ConnectionStatus }) {
     >
       <span className="connection-indicator h-1.5 w-1.5 rounded-full" /> Control plane {status}
     </span>
-  );
-}
-function ResourceBoundary<T>({
-  resource,
-  empty,
-  children,
-}: {
-  resource: Resource<T[]>;
-  empty: string;
-  children: React.ReactNode;
-}) {
-  if (resource.loading && resource.data.length === 0)
-    return <Empty text="Loading control plane…" />;
-  if (resource.error && resource.data.length === 0)
-    return (
-      <div className="resource-error rounded-lg px-4 py-5 text-sm" role="alert">
-        Unable to load this panel: {resource.error}
-      </div>
-    );
-  if (resource.data.length === 0) return <Empty text={empty} />;
-  return (
-    <>
-      {resource.error && (
-        <p className="resource-warning mb-3 text-xs" role="status">
-          Showing cached data · refresh failed
-        </p>
-      )}
-      {children}
-    </>
   );
 }
