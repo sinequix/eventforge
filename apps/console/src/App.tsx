@@ -22,8 +22,8 @@ import { AuditPanel } from "./components/AuditPanel";
 import { Brand } from "./components/Brand";
 import { ApprovalDialog, ForgeReviewDialog } from "./components/Dialogs";
 import { demoNotice } from "./components/demo-notice";
+import { EventFeed } from "./components/EventFeed";
 import { EventInspector } from "./components/EventInspector";
-import { relativeTime } from "./components/format";
 import { MemoryPanel } from "./components/MemoryPanel";
 import { RunLog } from "./components/RunLog";
 import { RuntimePanel } from "./components/RuntimePanel";
@@ -33,14 +33,6 @@ import { Panel, ResourceBoundary, ViewAll } from "./components/ui";
 import { WorkflowsPanel } from "./components/WorkflowsPanel";
 import { type ConnectionStatus, useDashboard } from "./use-dashboard";
 import { useOperations } from "./use-operations";
-
-function providerColor(provider: string): string {
-  return provider === "github"
-    ? "provider-github"
-    : provider === "linear"
-      ? "provider-linear"
-      : "provider-sentry";
-}
 
 const FORGE_PREVIEW = 2;
 // `POST /forge` refuses anything shorter.
@@ -274,52 +266,7 @@ export default function App() {
           />
         </section>
         <section className="mt-5 grid gap-5 xl:grid-cols-[1.4fr_.9fr]">
-          <Panel
-            title="Live event feed"
-            icon={<Activity size={17} />}
-            action={<span className="muted-text text-xs">Auto-refreshes every 5s</span>}
-          >
-            <ResourceBoundary
-              resource={resources.events}
-              empty="No events yet — run a demo to begin."
-            >
-              <div className="feed-list divide-y">
-                {state.events.slice(0, 7).map((event) => (
-                  <button
-                    type="button"
-                    key={event.id}
-                    className="flex w-full items-center gap-3 py-3.5 text-left"
-                    aria-haspopup="dialog"
-                    onClick={() => setInspected(event)}
-                  >
-                    <span
-                      className={`provider-badge rounded-md px-2 py-1 text-xs font-medium ${providerColor(event.provider)}`}
-                    >
-                      {event.provider}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium">
-                        {event.topic}{" "}
-                        <span
-                          className={
-                            event.signatureStatus === "verified" || event.signatureStatus === "demo"
-                              ? "muted-text font-normal"
-                              : "validation-fail font-semibold"
-                          }
-                        >
-                          · {event.signatureStatus}
-                        </span>
-                      </span>
-                      <span className="muted-text mt-0.5 block text-xs">
-                        {Object.keys(event.payload).length} normalized fields · secrets redacted
-                      </span>
-                    </span>
-                    <span className="muted-text text-xs">{relativeTime(event.receivedAt)}</span>
-                  </button>
-                ))}
-              </div>
-            </ResourceBoundary>
-          </Panel>
+          <EventFeed resource={resources.events} onOpen={setInspected} />
           <Panel title="Connector health" icon={<Braces size={17} />}>
             <ResourceBoundary resource={resources.connectors} empty="No connectors reported.">
               <div className="space-y-2.5">
