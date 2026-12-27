@@ -2,6 +2,7 @@ import { type IdentityRole, normalizeIdentityEmail } from "./identity.js";
 import {
   ATTEMPT_WINDOW_MS,
   DECOY_PASSWORD_RECORD,
+  hashPassword,
   LOCKOUT_MS,
   MAX_ATTEMPTS,
   type PasswordRecord,
@@ -497,6 +498,111 @@ async function reserveSignInAttempt(
     )
     .run();
   return Number(result.meta.changes ?? 0) > 0;
+}
+
+/**
+ * How recently an account without a password must have signed in to set one.
+ * Sessions are not extended by use, so their creation time is the sign-in time,
+ * and without a password that sign-in was an emailed link. An older session, or a
+ * copied one, cannot add a credential that outlives it.
+ */
+const RECENT_SIGN_IN_MS = 10 * 60_000;
+
+export type PasswordChange =
+  | { ok: true; otherSessionsClosed: boolean }
+  | {
+      ok: false;
+      reason: "current_required" | "current_invalid" | "sign_in_again" | "conflict";
+    };
+
+/**
+ * Sets or replaces the caller's password, which the route has already held to
+ * the password rules. Replacing one needs the current password, counted against
+ * the same lockout as sign-in.
+ */
+export async function changePassword(
+  env: AuthEnv,
+  caller: AuthenticatedCaller,
+  currentPassword: string | undefined,
+  newPassword: string,
+  now = new Date(),
+): Promise<PasswordChange> {
+  const db = env.CONTROL_DB;
+  const identityId = caller.identity.id;
+  const existing = await db
+    .prepare(
+      "select algorithm, iterations, salt, hash from identity_passwords where identity_id = ?",
+    )
+    .bind(identityId)
+    .first<PasswordRecord>();
+
+  if (existing) {
+    if (currentPassword === undefined) return { ok: false, reason: "current_required" };
+    const reserved = await reserveSignInAttempt(db, identityId, now.getTime());
+    // A locked account does the same work and gets the same answer as a wrong guess.
+    const matched = await verifyPassword(
+      currentPassword,
+      reserved ? existing : DECOY_PASSWORD_RECORD,
+    );
+    if (!reserved || !matched) return { ok: false, reason: "current_invalid" };
+  } else if (!(now.getTime() - Date.parse(caller.session.createdAt) < RECENT_SIGN_IN_MS)) {
+    return { ok: false, reason: "sign_in_again" };
+  }
+
+  const record = await hashPassword(newPassword);
+  const timestamp = now.toISOString();
+  // Both writes are conditional on what was checked above, so neither can
+  // overwrite a password set in the meantime.
+  const write = existing
+    ? db
+        .prepare(
+          "update identity_passwords set algorithm = ?, iterations = ?, salt = ?, hash = ?, updated_at = ? where identity_id = ? and hash = ?",
+        )
+        .bind(
+          record.algorithm,
+          record.iterations,
+          record.salt,
+          record.hash,
+          timestamp,
+          identityId,
+          existing.hash,
+        )
+    : db
+        .prepare(
+          "insert into identity_passwords (identity_id, algorithm, iterations, salt, hash, updated_at, created_at) values (?, ?, ?, ?, ?, ?, ?) on conflict(identity_id) do nothing",
+        )
+        .bind(
+          identityId,
+          record.algorithm,
+          record.iterations,
+          record.salt,
+          record.hash,
+          timestamp,
+          timestamp,
+        );
+  // One transaction: the password never changes while an emailed link stays usable.
+  const results = await db.batch([
+    write,
+    db
+      .prepare("update email_challenges set used_at = ? where identity_id = ? and used_at is null")
+      .bind(timestamp, identityId),
+    db.prepare("delete from identity_login_attempts where identity_id = ?").bind(identityId),
+  ]);
+  if (Number(results[0]?.meta.changes ?? 0) === 0) return { ok: false, reason: "conflict" };
+
+  // The password is stored by now, so a failure here must not read as a failed change.
+  try {
+    await revokeOtherSessions(env, caller);
+    return { ok: true, otherSessionsClosed: true };
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "password_session_revocation_failed",
+        error: error instanceof Error ? error.name : "unknown",
+      }),
+    );
+    return { ok: true, otherSessionsClosed: false };
+  }
 }
 
 /**
