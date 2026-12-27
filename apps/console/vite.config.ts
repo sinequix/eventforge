@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { removeAhrefsTag } from "./scripts/analytics-rules.mjs";
+import { hermesCommandsPlugin } from "./scripts/hermes-commands.mjs";
 import { mcpToolsPlugin } from "./scripts/mcp-tools.mjs";
 
 // The hosted build keeps the Ahrefs tag from index.html. The dev server, which
@@ -19,6 +20,7 @@ export default defineConfig(({ command, mode }) => ({
     react(),
     tailwindcss(),
     mcpToolsPlugin(),
+    hermesCommandsPlugin(),
     withoutAhrefs(command === "serve" || mode === "desktop"),
   ],
   server: { port: 5173 },

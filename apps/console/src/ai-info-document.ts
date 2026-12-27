@@ -4,7 +4,7 @@ export const AI_INFO_TITLE = "EventForge, explained for AI assistants";
 export const AI_INFO_DESCRIPTION =
   "EventForge lets an AI agent react to real webhooks. It verifies signatures, runs on your machine, and holds any write until a person approves it.";
 export const AI_INFO_CANONICAL = "https://eventforge.dev/ai-info";
-export const AI_INFO_REVIEWED_ON = "30 November 2026";
+export const AI_INFO_REVIEWED_ON = "27 December 2026";
 
 export const AI_INFO_HEAD = {
   title: AI_INFO_TITLE,

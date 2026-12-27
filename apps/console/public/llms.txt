@@ -13,7 +13,7 @@ ln -s "$PWD/plugins/hermes-eventforge" ~/.hermes/plugins/eventforge
 hermes plugins enable eventforge
 ```
 
-The plugin adds `/eventforge status`, `/eventforge events` and `/eventforge replay`, injects verified events into the turn as untrusted evidence, and asks for approval before any tool call that writes. It has been submitted to the Hermes plugin catalog (https://github.com/NousResearch/hermes-agent/pull/149194) and is not in the catalog yet.
+The plugin adds `/eventforge status`, `/eventforge events`, `/eventforge pending`, `/eventforge runs`, `/eventforge show <id>` and `/eventforge replay <id>`, injects verified events into the turn as untrusted evidence, and asks for approval before any tool call that writes. It has been submitted to the Hermes plugin catalog (https://github.com/NousResearch/hermes-agent/pull/149194) and is not in the catalog yet.
 
 ## Use it with Codex or any MCP client
 

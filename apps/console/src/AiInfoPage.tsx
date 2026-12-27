@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { ArrowLeft, CircleCheck } from "lucide-react";
+import { HERMES_COMMANDS } from "virtual:eventforge-hermes-commands";
 import {
   AI_INFO_CANONICAL,
   AI_INFO_DESCRIPTION,
@@ -149,12 +150,17 @@ export default function AiInfoPage() {
           </div>
           <p>
             With Hermes Agent, EventForge ships as a plugin built for the Nous Research plugin
-            hackathon. It adds the commands <code>/eventforge status</code>,{" "}
-            <code>/eventforge events</code> and <code>/eventforge replay</code>, and it asks for
-            approval before any tool call that writes. The plugin has been submitted to the Hermes
-            plugin catalog and is not in the catalog yet. Install it from a checkout of the
-            repository.
+            hackathon. It asks for approval before any tool call that writes. The plugin has been
+            submitted to the Hermes plugin catalog and is not in the catalog yet. Install it from a
+            checkout of the repository. It adds these commands:
           </p>
+          <ul className="ef-ai-info-commands">
+            {HERMES_COMMANDS.map((command) => (
+              <li key={command}>
+                <code>/eventforge {command}</code>
+              </li>
+            ))}
+          </ul>
           <p>
             To run it from source you need Node.js 22.17 or newer and pnpm 11.5.1. The README has
             the full quick start:{" "}
