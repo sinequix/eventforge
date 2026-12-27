@@ -56,11 +56,11 @@ EventForge is the operational control plane for every hook, from receipt to veri
 
 ## Operating surfaces
 
-EventForge provides a local, credential-free MCP server for development and a hosted API for authenticated production operations. The local launcher is installed with:
+EventForge provides a local, credential-free MCP server. The hosted MCP endpoint is a read-only demo with sample data, and hosted customer operations are gated. The local launcher is installed with:
 
 codex mcp add eventforge -- npx -y --package github:sinequix/eventforge eventforge-mcp
 
-The hosted console and remote MCP transport are intentionally sign-in gated. Public pages and discovery metadata contain no customer payloads or secrets.
+The hosted console is sign-in gated. Public pages and discovery metadata contain no customer payloads or secrets.
 `;
 
 const robotsTxt = `User-agent: *
@@ -113,48 +113,16 @@ const sitemapXml = `<?xml version="1.0" encoding="UTF-8"?>
 </urlset>
 `;
 
-const oauthAuthorizationServer = JSON.stringify({
-  issuer: "https://eventforge.dev",
-  authorization_endpoint: "https://api.eventforge.dev/oauth/authorize",
-  token_endpoint: "https://api.eventforge.dev/oauth/token",
-  jwks_uri: "https://api.eventforge.dev/.well-known/jwks.json",
-  grant_types_supported: ["authorization_code", "refresh_token"],
-  response_types_supported: ["code"],
-  code_challenge_methods_supported: ["S256"],
-  scopes_supported: ["eventforge:read", "eventforge:operate", "eventforge:approve"],
-  agent_auth: {
-    skill: "https://eventforge.dev/auth.md",
-    register_uri: "https://api.eventforge.dev/oauth/register",
-    identity_types_supported: ["user", "service", "anonymous"],
-    credential_types_supported: ["oauth2-bearer", "api-key"],
-    claims_supported: ["sub", "workspace_id", "scopes"],
-    claim_uri: "https://api.eventforge.dev/oauth/claims",
-    revocation_uri: "https://api.eventforge.dev/oauth/revoke",
-    anonymous: {
-      credential_types_supported: ["api-key"],
-      claim_uri: "https://api.eventforge.dev/oauth/claims",
-    },
-    registration_methods: [
-      {
-        type: "oauth2-authorization-code",
-        register_uri: "https://api.eventforge.dev/oauth/register",
-        identity_type: "service",
-        credential_type: "oauth2-bearer",
-        token_endpoint: "https://api.eventforge.dev/oauth/token",
-      },
-      {
-        type: "api-key",
-        register_uri: "https://api.eventforge.dev/oauth/register",
-        identity_type: "service",
-        credential_type: "api-key",
-      },
-    ],
-  },
-});
+const retiredPaths = new Set([
+  "/.well-known/openid-configuration",
+  "/.well-known/oauth-authorization-server",
+  "/.well-known/oauth-protected-resource",
+  "/openapi.json",
+]);
 
 const homepageLinks = [
   '<https://eventforge.dev/sitemap.xml>; rel="sitemap"',
-  '<https://eventforge.dev/.well-known/api-catalog>; rel="service-desc"; type="application/linkset+json"',
+  '<https://eventforge.dev/.well-known/api-catalog>; rel="api-catalog"; type="application/linkset+json"',
   '<https://github.com/sinequix/eventforge/blob/master/workfiles/CONFIGURATION.md>; rel="service-doc"; type="text/markdown"',
   '<https://api.eventforge.dev/health>; rel="status"',
 ].join(", ");
@@ -304,13 +272,12 @@ async function route(request: Request, env: Env): Promise<Response> {
       },
     });
   }
-  if (url.pathname === "/.well-known/oauth-authorization-server") {
-    return new Response(oauthAuthorizationServer, {
-      headers: {
-        ...securityHeaders,
-        "cache-control": "public, max-age=300",
-        "content-type": "application/json; charset=utf-8",
-      },
+  // Nothing serves these. Without an explicit 404 the single-page fallback would
+  // answer them with the HTML shell and a 200.
+  if (retiredPaths.has(url.pathname)) {
+    return new Response("Not found\n", {
+      status: 404,
+      headers: { ...securityHeaders, "content-type": "text/plain; charset=utf-8" },
     });
   }
 
@@ -319,34 +286,10 @@ async function route(request: Request, env: Env): Promise<Response> {
   }
 
   const response = await env.ASSETS.fetch(request);
-  if (
-    url.pathname !== "/" &&
-    url.pathname !== "/.well-known/api-catalog" &&
-    url.pathname !== "/.well-known/openid-configuration" &&
-    url.pathname !== "/.well-known/oauth-authorization-server" &&
-    url.pathname !== "/.well-known/oauth-protected-resource" &&
-    url.pathname !== "/waitlist"
-  ) {
-    return new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers: withHsts(new Headers(response.headers)),
-    });
-  }
-
   const headers = withHsts(new Headers(response.headers));
   if (url.pathname === "/") headers.set("link", homepageLinks);
   if (url.pathname === "/.well-known/api-catalog") {
     headers.set("content-type", "application/linkset+json; charset=utf-8");
-  }
-  if (url.pathname === "/.well-known/oauth-protected-resource") {
-    headers.set("content-type", "application/json; charset=utf-8");
-  }
-  if (url.pathname === "/.well-known/openid-configuration") {
-    headers.set("content-type", "application/json; charset=utf-8");
-  }
-  if (url.pathname === "/.well-known/oauth-authorization-server") {
-    headers.set("content-type", "application/json; charset=utf-8");
   }
   return new Response(response.body, {
     status: response.status,
