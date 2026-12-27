@@ -136,6 +136,14 @@ For the shortest walkthrough, run the demo event, inspect the resulting agent ru
 
 To exercise the Codex SDK instead of the deterministic runner, provide `OPENAI_API_KEY` externally and start the API with `EVENTFORGE_RUNNER=codex pnpm dev`. Analysis remains read-only and any proposed write remains approval-gated.
 
+## Check a local setup
+
+```bash
+pnpm run doctor
+```
+
+It reports Node.js, `gh`, `cloudflared`, control-plane health, runner, API token, relay and GitHub webhook state. It reads only, starts no service, and prints no secret. Use `pnpm run doctor`, not `pnpm doctor`, which is pnpm's own command.
+
 ## Quality and package checks
 
 ```bash
