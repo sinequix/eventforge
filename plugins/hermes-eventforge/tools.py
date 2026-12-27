@@ -11,6 +11,7 @@ from typing import Any
 
 from .client import ControlPlaneError
 from .plane import Plane, ready
+from .prompt import clean, reason_text
 
 _UUID = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
@@ -140,11 +141,37 @@ def spawn_subagent(plane: Plane, args: dict[str, Any]) -> str:
     return _call(plane, "POST", "/agent-runs", {"workflowId": workflow_id, "eventId": event_id})
 
 
-def approve_action(plane: Plane, args: dict[str, Any]) -> str:
+def approve_action(plane: Plane, args: dict[str, Any], version: int | None = None) -> str:
+    """Record a decision. ``version`` is the one the Hermes prompt showed."""
+
     action_id = _uuid(args, "actionId")
     if not action_id or not isinstance(args.get("approved"), bool):
         return _error("actionId must be a UUID and approved must be a boolean.")
-    return _call(plane, "POST", f"/actions/{action_id}/decision", {"approved": args["approved"]})
+    reason = reason_text(args.get("reason"))
+    if reason is None:
+        return _error("reason must be text of at most 500 characters.")
+    body: dict[str, Any] = {"approved": args["approved"]}
+    if version is not None:
+        body["version"] = version
+    if reason:
+        body["reason"] = reason
+    try:
+        ready(plane)
+        return _ok(plane.client.request("POST", f"/actions/{action_id}/decision", body))
+    except ControlPlaneError as exc:
+        if exc.status != 409:
+            return _error(str(exc))
+        said = clean(exc.detail)[:300] or "The action cannot be decided in its current state."
+        return _ok(
+            {
+                "ok": False,
+                "status": 409,
+                "error": f"EventForge did not record this decision: {said} Tell the user, and call "
+                "ef_list_pending_actions again before deciding.",
+            }
+        )
+    except Exception as exc:
+        return _error(f"EventForge tool failed: {exc}")
 
 
 def forge_mcp(plane: Plane, args: dict[str, Any]) -> str:
@@ -353,6 +380,11 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
                 {
                     "actionId": {"type": "string", "description": "Action UUID."},
                     "approved": {"type": "boolean", "description": "True to approve, false to reject."},
+                    "reason": {
+                        "type": "string",
+                        "maxLength": 500,
+                        "description": "Optional reason, recorded with the decision and shown in the prompt.",
+                    },
                 },
                 ["actionId", "approved"],
             ),

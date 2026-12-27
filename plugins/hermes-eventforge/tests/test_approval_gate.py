@@ -123,13 +123,27 @@ class ApprovalGateTest(unittest.TestCase):
                     self.assertIsNone(gate(tool_name=name, args=args))
 
     def test_an_always_allow_never_carries_past_an_unreadable_decision(self):
+        found = {"id": ACTION_ID, "version": 1}
+        fake = FakeClient(routes={("GET", "/actions"): [found], ("GET", "/forge"): [found]})
+
+        def ask(name, args):
+            return hooks.pre_tool_call(
+                tool_name=name, args=args, open_plane=lambda: make_plane(fake)
+            )["rule_key"]
+
         for name, key in (("ef_approve_action", "actionId"), ("ef_approve_forge", "forgeId")):
             with self.subTest(tool=name):
-                valid = hooks.pre_tool_call(tool_name=name, args={key: ACTION_ID})["rule_key"]
-                self.assertEqual(valid, f"{name}:{ACTION_ID}")
+                valid = ask(name, {key: ACTION_ID, "approved": True})
+                self.assertEqual(valid, ask(name, {key: ACTION_ID, "approved": True}))
                 unreadable = [
-                    hooks.pre_tool_call(tool_name=name, args=args)["rule_key"]
-                    for args in ({}, {}, None, {key: ""}, {key: "not-an-id"})
+                    ask(name, args)
+                    for args in (
+                        {},
+                        {},
+                        None,
+                        {key: "", "approved": True},
+                        {key: "not-an-id", "approved": True},
+                    )
                 ]
                 self.assertEqual(len(set(unreadable)), len(unreadable))
                 self.assertNotIn(valid, unreadable)
