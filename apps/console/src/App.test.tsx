@@ -197,7 +197,7 @@ describe("operations console", () => {
     act(() => root.render(<App />));
     await flush();
     expect(container.textContent).toContain("Control plane degraded");
-    expect(container.textContent).toContain("Audit entries appear for every event");
+    expect(container.textContent).toContain("Unable to load this panel: audit unavailable");
   });
 
   it("surfaces mutation errors and allows dismissing them", async () => {
