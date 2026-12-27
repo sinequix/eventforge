@@ -73,7 +73,6 @@ export async function ensureEmbeddedControlPlane(): Promise<EmbeddedControlPlane
       store,
       Number(process.env.EVENTFORGE_STATE_HYDRATE_TIMEOUT_MS ?? 60_000),
     );
-    stateSync.attach(store);
   }
 
   const relayController = new LocalRelayController(() =>
@@ -89,12 +88,33 @@ export async function ensureEmbeddedControlPlane(): Promise<EmbeddedControlPlane
     relayController,
     tunnelProvisioner: createTunnelProvisionerFromEnv(),
     stateStatus: stateSync ? () => stateSync.status() : undefined,
+    deferStartup: true,
   });
+  let listening = false;
   app.addHook("onClose", async () => {
     await relayController.close();
-    await stateSync?.close();
+    // Never listened: the running instance owns the stored state and the spool.
+    if (listening) await stateSync?.close();
   });
-  await app.listen({ host: process.env.EVENTFORGE_HOST, port });
+  try {
+    await app.listen({ host: process.env.EVENTFORGE_HOST, port });
+  } catch (error) {
+    await app.close();
+    if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
+    // Another client may have won the race; it answers 503 until it has started.
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      if (await isEventForgeApi(baseUrl))
+        return { baseUrl, close: async () => undefined, started: false };
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+    throw new Error(
+      `Port ${port} is in use and no healthy EventForge answers at ${baseUrl}. Stop the process that holds it or set EVENTFORGE_API_URL to a free loopback port.`,
+      { cause: error },
+    );
+  }
+  listening = true;
+  stateSync?.attach(store);
+  app.startEventForge();
   console.error(`EventForge started automatically at ${baseUrl}`);
 
   return { baseUrl, close: () => app.close(), started: true };

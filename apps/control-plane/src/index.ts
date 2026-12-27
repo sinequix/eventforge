@@ -43,17 +43,19 @@ const store = new EventForgeStore();
 if (stateSync) {
   // Fails startup (systemd restarts us) rather than serving an empty, non-durable plane.
   await stateSync.hydrate(store, Number(process.env.EVENTFORGE_STATE_HYDRATE_TIMEOUT_MS ?? 60_000));
-  stateSync.attach(store);
 }
 const app = await createApp({
   store,
   relayController,
   tunnelProvisioner: createTunnelProvisionerFromEnv(),
   stateStatus: stateSync ? () => stateSync.status() : undefined,
+  deferStartup: true,
 });
+let listening = false;
 app.addHook("onClose", async () => {
   await relayController.close();
-  await stateSync?.close();
+  // Never listened: the running instance owns the stored state and the spool.
+  if (listening) await stateSync?.close();
 });
 // With a durable store, drain queued writes on shutdown (systemd sends SIGTERM).
 if (stateSync)
@@ -63,7 +65,20 @@ if (stateSync)
         .then(() => app.close())
         .finally(() => process.exit(0));
     });
-await app.listen({ host: runtime.bindHost, port });
+try {
+  await app.listen({ host: runtime.bindHost, port });
+} catch (error) {
+  await app.close();
+  if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
+  throw new Error(
+    `Port ${port} is already in use. Stop the process that holds it or set PORT. Nothing was changed.`,
+    { cause: error },
+  );
+}
+listening = true;
+// Attach before start, so every startup change is persisted.
+stateSync?.attach(store);
+app.startEventForge();
 if (process.env.EVENTFORGE_GITHUB_LOCAL_WEBHOOK === "true") {
   try {
     await relayController.ensure("github");

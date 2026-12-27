@@ -26,7 +26,8 @@ it persists its state in the `eventforge-state` Worker (`apps/state`).
 - **Startup.** The plane hydrates every workspace (paged: at most 1000 records or 1 MiB of stored
   JSON per call, and always at least one record) and replays the spool on top. If the Worker stays unreachable for `EVENTFORGE_STATE_HYDRATE_TIMEOUT_MS`, the
   process exits non-zero instead of serving an empty plane. On SIGTERM it drains queued writes for up
-  to 5 s, and the spool covers anything left.
+  to 5 s, and the spool covers anything left. Nothing is written (built-ins, expiry, run recovery,
+  spool replay) until the port is bound, so a second plane on a used port changes nothing.
 - **Built-in workflows** have deterministic ids (`builtinWorkflowId`), so persisted runs and
   proposals keep resolving. Name, trigger and filters come from code and configuration on every
   start; the stored policy and enabled flag are kept, so edits survive restarts. Configuration only

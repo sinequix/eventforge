@@ -150,11 +150,19 @@ export type AppOptions = {
   stateStatus?: () => StateStoreStatus;
   /** How long POST /relay/ensure waits before answering that the relay is still starting. */
   relayWaitMs?: number;
+  /**
+   * Writes nothing to the store until `app.startEventForge()` is called, so a process
+   * whose port is taken leaves stored state alone. Call it right after listen succeeds.
+   */
+  deferStartup?: boolean;
 };
 
 declare module "fastify" {
   interface FastifyRequest {
     rawBody?: string | Buffer;
+  }
+  interface FastifyInstance {
+    startEventForge(): void;
   }
 }
 
@@ -361,18 +369,22 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     ...workflow,
     id: builtinWorkflowId(workflow.workspaceId, key),
   });
-  reconcileBuiltinWorkflows(
-    store,
-    [
-      builtin("ci-check-run", createDefaultWorkflow(allowedRepositories)),
-      builtin("ci-workflow-run", createWorkflowRunFailureWorkflow(allowedRepositories)),
-      builtin("issues", createIssueReviewWorkflow("issues", allowedRepositories)),
-      builtin("issue-comments", createIssueReviewWorkflow("issue_comment", allowedRepositories)),
-      builtin("pull-requests", createPullRequestReviewWorkflow(allowedRepositories)),
-    ],
-    process.env.EVENTFORGE_ALLOWED_REPOS?.trim() ? allowedRepositories : undefined,
-    app.log,
-  );
+  const builtins = [
+    builtin("ci-check-run", createDefaultWorkflow(allowedRepositories)),
+    builtin("ci-workflow-run", createWorkflowRunFailureWorkflow(allowedRepositories)),
+    builtin("issues", createIssueReviewWorkflow("issues", allowedRepositories)),
+    builtin("issue-comments", createIssueReviewWorkflow("issue_comment", allowedRepositories)),
+    builtin("pull-requests", createPullRequestReviewWorkflow(allowedRepositories)),
+  ];
+  const restrictedRepositories = process.env.EVENTFORGE_ALLOWED_REPOS?.trim()
+    ? allowedRepositories
+    : undefined;
+  let started = false;
+  // Until start() has run, nothing is served: a change made then could be lost.
+  app.addHook("onRequest", async (_request, reply) => {
+    if (!started)
+      return reply.header("retry-after", 1).status(503).send({ error: "EventForge is starting." });
+  });
 
   await app.register(cors, {
     origin: (origin, callback) =>
@@ -436,9 +448,7 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       return reply.status(403).send({ error: "eventforge:read scope required." });
     }
   });
-  // Reads also sweep, so this only bounds how late an untouched proposal is recorded.
-  const expiryTimer = setInterval(() => expireProposals(), EXPIRY_SWEEP_MS);
-  expiryTimer.unref();
+  let expiryTimer: NodeJS.Timeout | undefined;
   app.addHook("onClose", async () => {
     clearInterval(expiryTimer);
     // Waiting runs stay "queued" in the store and are picked up at the next start.
@@ -1507,39 +1517,55 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     }
   });
 
-  expireProposals();
-
-  // Runs the previous process left unfinished. Nothing is still working on a "running" one,
-  // and the quota of a queued one was already counted.
-  for (const run of store
-    .runs()
-    .filter((item) => item.status === "queued" || item.status === "running")
-    .reverse()) {
-    const workflow = store.workflowById(run.workflowId);
-    const event = store.eventById(run.eventId);
-    const workspaceId = event?.workspaceId ?? workflow?.workspaceId;
-    if (run.status === "running" || !workflow || !event) {
-      const reason =
-        run.status === "running"
-          ? "Interrupted by a control plane restart."
-          : `${NOT_STARTED} its workflow or event no longer exists.`;
-      store.updateRun(run.id, {
-        status: "failed",
-        summary: reason,
-        finishedAt: new Date().toISOString(),
-      });
-      if (workspaceId) store.audit(workspaceId, "agent_run", run.id, reason);
-      continue;
+  /**
+   * Runs the previous process left unfinished. Nothing is still working on a "running" one,
+   * and the quota of a queued one was already counted.
+   */
+  function recoverRuns(): void {
+    for (const run of store
+      .runs()
+      .filter((item) => item.status === "queued" || item.status === "running")
+      .reverse()) {
+      const workflow = store.workflowById(run.workflowId);
+      const event = store.eventById(run.eventId);
+      const workspaceId = event?.workspaceId ?? workflow?.workspaceId;
+      if (run.status === "running" || !workflow || !event) {
+        const reason =
+          run.status === "running"
+            ? "Interrupted by a control plane restart."
+            : `${NOT_STARTED} its workflow or event no longer exists.`;
+        store.updateRun(run.id, {
+          status: "failed",
+          summary: reason,
+          finishedAt: new Date().toISOString(),
+        });
+        if (workspaceId) store.audit(workspaceId, "agent_run", run.id, reason);
+        continue;
+      }
+      if (!workflow.enabled)
+        refuseRun(run, event, `${NOT_STARTED} the workflow was disabled while the run waited.`);
+      else if (!runQueue.canAccept(event.workspaceId))
+        refuseRun(run, event, `${NOT_STARTED} the agent-run queue is full.`);
+      else
+        void scheduleRun(run, workflow, event)?.catch((error: unknown) =>
+          app.log.error({ err: error, runId: run.id }, "restored agent run failed"),
+        );
     }
-    if (!workflow.enabled)
-      refuseRun(run, event, `${NOT_STARTED} the workflow was disabled while the run waited.`);
-    else if (!runQueue.canAccept(event.workspaceId))
-      refuseRun(run, event, `${NOT_STARTED} the agent-run queue is full.`);
-    else
-      void scheduleRun(run, workflow, event)?.catch((error: unknown) =>
-        app.log.error({ err: error, runId: run.id }, "restored agent run failed"),
-      );
   }
+
+  /** Everything that writes to the store on startup. */
+  function start(): void {
+    if (started) return;
+    started = true;
+    reconcileBuiltinWorkflows(store, builtins, restrictedRepositories, app.log);
+    expireProposals();
+    recoverRuns();
+    // Reads also sweep, so this only bounds how late an untouched proposal is recorded.
+    expiryTimer = setInterval(() => expireProposals(), EXPIRY_SWEEP_MS);
+    expiryTimer.unref();
+  }
+  app.decorate("startEventForge", start);
+  if (!options.deferStartup) start();
 
   return app;
 }
