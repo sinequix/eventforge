@@ -433,5 +433,5 @@ codex mcp remove eventforge
 
 Then remove any matching `mcp_servers.eventforge` block from
 `~/.codex/config.toml`. Removing the MCP registration does not delete local
-EventForge data or provider webhooks; clean those up separately when using the
-GitHub relay.
+EventForge data or provider webhooks. In a checkout that used the GitHub relay,
+`pnpm relay:cleanup` removes the recorded webhook after showing it and asking.
