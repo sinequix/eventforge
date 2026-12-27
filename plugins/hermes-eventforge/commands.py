@@ -8,7 +8,7 @@ from typing import Any
 from .client import ControlPlaneError
 from .plane import Plane, ready, scoped
 from .prompt import clean_name, inert, quoted
-from .tools import NOT_STARTED, connector_page, workspace_runs
+from .tools import NOT_STARTED, connector_page, related_audit, workspace_runs
 
 _USAGE = "Usage: /eventforge status|events|pending|runs|show <id> [files]|replay <id>"
 _ROWS = 10
@@ -353,27 +353,6 @@ def _replay(plane: Plane, event_id: str) -> str:
 
 
 _AUDIT_LIMIT = 30
-
-
-def related_audit(event_id: str, runs: list[dict[str, Any]], actions: list[dict[str, Any]], audit: Any) -> list[dict[str, Any]]:
-    """Audit entries for the event, its runs, and its action proposals, oldest first.
-
-    Correlation is by id: the event id (as subject or in the message, which is
-    how ``workflow_matched`` names the event), every run id for the event, and
-    every action id proposed for it.
-    """
-
-    subjects = {event_id}
-    subjects.update(str(run.get("id")) for run in runs if run.get("id"))
-    subjects.update(str(action.get("id")) for action in actions if action.get("id"))
-    # /audit lists newest first; reversing keeps insertion order for entries
-    # that share a timestamp once the stable sort below runs.
-    matched = [
-        item
-        for item in reversed(_dicts(audit))
-        if str(item.get("subjectId")) in subjects or event_id in str(item.get("message") or "")
-    ]
-    return sorted(matched, key=lambda item: str(item.get("createdAt") or ""))
 
 
 def _optional(plane: Plane, path: str) -> Any:

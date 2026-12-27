@@ -25,6 +25,7 @@ READ_ONLY_ARGS = {
     "ef_list_pending_actions": {},
     "ef_list_workflows": {},
     "ef_read_connector": {"forgeId": "11111111-1111-1111-1111-111111111111"},
+    "ef_get_event": {"eventId": "11111111-1111-1111-1111-111111111111"},
 }
 
 MALFORMED_ARGS = (None, "approve", ["actionId"], 7, object())

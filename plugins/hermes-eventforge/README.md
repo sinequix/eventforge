@@ -55,6 +55,7 @@ Leave that process running. The bundle stops the embedded plane when its stdin c
 | `ef_forge_mcp`            | `POST /forge`                | Hermes approval required; creates a draft only |
 | `ef_approve_forge`        | `POST /forge/:id/decision`   | Hermes approval required                       |
 | `ef_read_connector`       | `GET /forge`                 | Read-only; draft source and validation, paged  |
+| `ef_get_event`            | `GET /events`, `/runs`, ...  | Read-only; one event, runs, proposals, audit   |
 | `ef_list_events`          | `GET /events`                | Read-only; newest events as untrusted digests  |
 | `ef_list_pending_actions` | `GET /actions`               | Read-only; pending proposals, quoted text      |
 | `ef_list_workflows`       | `GET /workflows`             | Read-only                                      |
