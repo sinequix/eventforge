@@ -1470,6 +1470,37 @@ body {
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
+.ef-proof-strip span a {
+  color: inherit;
+}
+.ef-mcp-tools {
+  position: relative;
+  z-index: 1;
+  width: min(100%, 1180px);
+  margin: 0 auto;
+  padding: 46px 32px 24px;
+  border-top: 1px solid var(--line);
+  color: var(--paper-muted);
+}
+.ef-mcp-tools h2,
+.ef-mcp-tools h3 {
+  color: var(--paper);
+}
+.ef-mcp-tools dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 18px;
+  margin: 14px 0 34px;
+}
+.ef-mcp-tools dt {
+  color: var(--mint);
+  overflow-wrap: anywhere;
+}
+.ef-mcp-tools dd {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
 .ef-capabilities {
   padding: clamp(94px, 11vw, 160px) max(32px, calc((100vw - 1280px) / 2));
   border-top: 1px solid var(--line);

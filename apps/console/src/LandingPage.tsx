@@ -27,6 +27,7 @@ import {
   Waves,
   Workflow,
 } from "lucide-react";
+import { MCP_TOOLS } from "virtual:eventforge-mcp-tools";
 import { WaitlistForm } from "./WaitlistPage";
 import { CODEX_INSTALL_COMMAND } from "../scripts/install-command.mjs";
 
@@ -651,8 +652,10 @@ export default function LandingPage() {
 
       <section className="ef-proof-strip" aria-label="EventForge product facts">
         <div>
-          <strong>9</strong>
-          <span>stable MCP tools</span>
+          <strong>{MCP_TOOLS.length}</strong>
+          <span>
+            <a href="/features#mcp-tools">MCP tools: what each one does</a>
+          </span>
         </div>
         <div>
           <strong>3</strong>

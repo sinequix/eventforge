@@ -23,6 +23,7 @@ import {
   Users,
 } from "lucide-react";
 import { useEffect } from "react";
+import { MCP_TOOLS } from "virtual:eventforge-mcp-tools";
 import { captureEvent } from "./analytics";
 import { SiteHeader } from "./LandingPage";
 
@@ -352,6 +353,44 @@ export default function FeaturesPage() {
           </div>
         </section>
       ))}
+
+      <section className="ef-mcp-tools" id="mcp-tools" aria-labelledby="mcp-tools-title">
+        <span className="ef-section-label">MCP tools</span>
+        <h2 id="mcp-tools-title">What an agent can call</h2>
+        <p>
+          The local MCP server exposes these tools. This list is read from the server&apos;s source
+          when the site is built. The hosted MCP endpoint is a read-only demo with sample data.
+        </p>
+        {[
+          {
+            id: "mcp-tools-read",
+            title: "Read only",
+            note: "These only look things up.",
+            tools: MCP_TOOLS.filter((tool) => tool.readOnly),
+          },
+          {
+            id: "mcp-tools-act",
+            title: "These act",
+            note: "These can change something, such as starting an investigation or recording a decision.",
+            tools: MCP_TOOLS.filter((tool) => !tool.readOnly),
+          },
+        ].map(({ id, title, note, tools }) => (
+          <div id={id} key={id}>
+            <h3>{title}</h3>
+            <p>{note}</p>
+            <dl>
+              {tools.map((tool) => (
+                <div key={tool.name}>
+                  <dt>
+                    <code>{tool.name}</code>
+                  </dt>
+                  <dd>{tool.description}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        ))}
+      </section>
 
       <section className="ef-features-close">
         <h2>
