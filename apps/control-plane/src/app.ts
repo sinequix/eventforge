@@ -493,8 +493,12 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
         );
         return;
       }
+      // A verified run never reads memory that an unverified event could have written.
+      const origin = event.signatureStatus === "verified" ? "verified" : "unverified";
       const memories = store.memory
-        .query(event.workspaceId, event.projectId, JSON.stringify(event.payload))
+        .query(event.workspaceId, event.projectId, JSON.stringify(event.payload), {
+          verifiedOnly: origin === "verified",
+        })
         .map((memory) => memory.text);
       const pullRequestNumber = githubPullRequestNumber(event);
       const previousThreadId = store.runs().find((candidate) => {
@@ -519,6 +523,7 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
         projectId: event.projectId,
         text: result.summary,
         tags: [event.provider, event.topic, "agent-summary"],
+        origin,
       });
       if (isGitHubPullRequestReviewEvent(event)) {
         store.updateRun(run.id, {

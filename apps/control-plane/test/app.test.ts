@@ -1494,6 +1494,69 @@ describe("control plane", () => {
   });
 });
 
+describe("memory provenance", () => {
+  async function capturingApp(store = new EventForgeStore()) {
+    const previousSecret = process.env.GITHUB_WEBHOOK_SECRET;
+    process.env.GITHUB_WEBHOOK_SECRET = "provenance-secret";
+    const calls: string[][] = [];
+    const app = await createApp({
+      store,
+      persistAudit: false,
+      runner: {
+        investigate: async ({ memories }) => {
+          calls.push(memories);
+          return { summary: `check_run failure note-${calls.length}` };
+        },
+      },
+    });
+    const failure = {
+      check_run: { conclusion: "failure" },
+      repository: { full_name: "eventforge/demo-service" },
+    };
+    const unverified = () =>
+      app.inject({
+        method: "POST",
+        url: "/events",
+        payload: { provider: "github", topic: "check_run", payload: failure },
+      });
+    const verified = async () => {
+      const expected = calls.length + 1;
+      const payload = JSON.stringify(failure);
+      const response = await app.inject({
+        method: "POST",
+        url: "/webhooks/github",
+        payload,
+        headers: {
+          "content-type": "application/json",
+          "x-github-delivery": randomUUID(),
+          "x-github-event": "check_run",
+          "x-hub-signature-256": `sha256=${createHmac("sha256", "provenance-secret").update(payload).digest("hex")}`,
+        },
+      });
+      expect(response.statusCode).toBe(202);
+      await vi.waitFor(() => expect(calls).toHaveLength(expected));
+    };
+    const close = async () => {
+      if (previousSecret === undefined) delete process.env.GITHUB_WEBHOOK_SECRET;
+      else process.env.GITHUB_WEBHOOK_SECRET = previousSecret;
+      await app.close();
+    };
+    return { calls, unverified, verified, close };
+  }
+
+  it("gives a verified run only memory with a verified origin", async () => {
+    const { calls, unverified, verified, close } = await capturingApp();
+    await unverified();
+    await verified();
+    await verified();
+    await unverified();
+    expect(calls[1]).toEqual([]);
+    expect(calls[2]).toEqual([expect.stringContaining("note-2")]);
+    expect(calls[3]).toHaveLength(3);
+    await close();
+  });
+});
+
 describe("repeated decisions", () => {
   async function localApp() {
     const store = new EventForgeStore();
