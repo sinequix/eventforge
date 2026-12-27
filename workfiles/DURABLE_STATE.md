@@ -17,8 +17,8 @@ it persists its state in the `eventforge-state` Worker (`apps/state`).
   `CloudflareStateSync` writes it through in the background. Changes are coalesced per record, sent
   in batches of up to 200 records or 3,000,000 characters of record JSON, and appended to `EVENTFORGE_STATE_SPOOL` until
   acknowledged. Failures are retried with backoff (1 s to 30 s), logged with `err`, and reported in
-  `/health` under `store` (`connected`, `pending`, `lastError`). The request path never waits on
-  Cloudflare.
+  `/health` under `store` (`connected`, `pending`, `lastError`). Callers that are neither direct
+  loopback nor authenticated get only `store.mode`. The request path never waits on Cloudflare.
 - **Refused records.** A record is set aside (not retried, copied to `<spool>.rejected`) on `413`,
   on `422` with `RECORD_TOO_LARGE` or `RECORD_UNSERIALIZABLE`, or when it fails with an unexplained
   `422` three more times although other writes to its workspace succeed. Every other failure keeps

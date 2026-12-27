@@ -938,13 +938,37 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     };
   }
 
-  app.get("/health", async () => ({
-    ok: true,
-    service: "eventforge-control-plane",
-    runtime: runtime.mode,
-    runner: process.env.EVENTFORGE_RUNNER ?? "demo",
-    store: options.stateStatus?.() ?? { mode: "memory" },
-  }));
+  /**
+   * Store host, errors and counts are for a caller on this machine that did not come through
+   * the relay, or for an authenticated one. Tunnel traffic also arrives over loopback, so
+   * the Host header and the absence of forwarding headers decide.
+   */
+  async function maySeeHealthDetail(request: FastifyRequest): Promise<boolean> {
+    if (apiToken && bearerMatches(request.headers.authorization, apiToken)) return true;
+    if (runtime.mode === "remote") {
+      const auth = await options.authenticate?.(request);
+      return Boolean(auth && hasRecentMfa(auth) && auth.scopes.includes("eventforge:read"));
+    }
+    const forwarded = ["cf-connecting-ip", "cf-ray", "x-forwarded-for", "forwarded"].some(
+      (header) => request.headers[header] !== undefined,
+    );
+    return (
+      !forwarded &&
+      isLoopbackRequestHost(request.hostname) &&
+      ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(request.ip)
+    );
+  }
+
+  app.get("/health", async (request) => {
+    const store = options.stateStatus?.() ?? { mode: "memory" as const };
+    return {
+      ok: true,
+      service: "eventforge-control-plane",
+      runtime: runtime.mode,
+      runner: process.env.EVENTFORGE_RUNNER ?? "demo",
+      store: (await maySeeHealthDetail(request)) ? store : { mode: store.mode },
+    };
+  });
   /** Lists answer with a plain array; a further page is named in the x-next-cursor header. */
   function sendPage<T extends { id: string }>(
     request: FastifyRequest,
