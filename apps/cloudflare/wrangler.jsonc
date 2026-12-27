@@ -9,6 +9,8 @@
   "preview_urls": false,
   "upload_source_maps": true,
   "observability": { "enabled": true, "head_sampling_rate": 1 },
+  // RETENTION_CLEANUP ("off" | "report" | "delete") is deliberately unset in every
+  // environment, which means off. See src/retention.ts.
   "vars": {
     "ENVIRONMENT": "preview",
     "PUBLIC_INGRESS_ENABLED": "false",

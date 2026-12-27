@@ -1,5 +1,6 @@
 import { handleAuth } from "./auth-routes.js";
 import { encryptPayload, sha256, verifyHmac } from "./crypto.js";
+import { retentionMode, runRetention } from "./retention.js";
 import {
   DELIVERY_LEASE_MS,
   SafeDeliveryReason,
@@ -865,13 +866,20 @@ export default {
       }
     }
   },
-  async scheduled(
-    _controller: ScheduledController,
-    env: Env,
-    ctx: ExecutionContext,
-  ): Promise<void> {
+  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+    const delivery = Promise.all([publishOutbox(env), reconcileDeliveries(env)]);
+    const retention = retentionMode(env);
+    if (!retention) {
+      ctx.waitUntil(delivery.then(() => undefined));
+      return;
+    }
+    // Both are waited for, so a queue failure cannot cut the cleanup short.
     ctx.waitUntil(
-      Promise.all([publishOutbox(env), reconcileDeliveries(env)]).then(() => undefined),
+      Promise.allSettled([delivery, runRetention(env, retention, controller.scheduledTime)]).then(
+        ([queued]) => {
+          if (queued.status === "rejected") throw queued.reason;
+        },
+      ),
     );
   },
 } satisfies ExportedHandler<Env, IngestMessage>;
