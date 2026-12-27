@@ -46,6 +46,25 @@ def source_digest(files: list[tuple[str, str]]) -> str:
     return hashlib.sha256(canonical.encode("ascii")).hexdigest()
 
 
+def server_digest(job: dict[str, Any]) -> str | None:
+    """The control plane's ``filesDigest``, or ``None`` when it sent none.
+
+    It is the value a decision sends back. An older control plane has none.
+    """
+
+    value = job.get("filesDigest")
+    return value if isinstance(value, str) and 0 < len(value) <= 200 else None
+
+
+def shown_digest(job: dict[str, Any], files: list[tuple[str, str]] | None) -> str | None:
+    """The one digest people see: the server's, or the local one on an older plane."""
+
+    value = server_digest(job)
+    if value is None and files is not None:
+        value = source_digest(files)
+    return clean_name(value, DIGEST_SHOWN * 4)[:DIGEST_SHOWN] if value else None
+
+
 def file_names(files: list[tuple[str, str]]) -> str:
     shown = ", ".join(quoted(path, 60) for path, _content in files[:_NAMES_SHOWN])
     hidden = len(files) - _NAMES_SHOWN

@@ -16,7 +16,7 @@ from .hooks import (
     pre_tool_call,
 )
 from .plane import open_plane
-from .prompt import take_version
+from .prompt import take_source, take_version
 from .tools import TOOL_SPECS
 
 _SKILL = Path(__file__).resolve().parent / "skills" / "triage" / "SKILL.md"
@@ -34,6 +34,8 @@ def register(ctx: Any) -> None:
             extra = {}
             if _spec.name == "ef_approve_action":
                 extra["version"] = take_version(kwargs.get("session_id"), safe_args)
+            elif _spec.name == "ef_approve_forge":
+                extra["shown"] = take_source(kwargs.get("session_id"), safe_args)
             try:
                 plane = _plane()
             except Exception as exc:
