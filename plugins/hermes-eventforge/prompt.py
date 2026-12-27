@@ -72,9 +72,13 @@ def inert(value: Any, limit: int) -> str:
     broken for surfaces that show the reply as plain text.
     """
 
-    text = quoted(value, limit).replace("://", "(:)//")
-    text = _WWW.sub(r"\1(.)", text)
-    return f"`{text}`"
+    return f"`{defang(quoted(value, limit))}`"
+
+
+def defang(text: str) -> str:
+    """``text`` with no scheme or ``www.`` a platform would turn into a link."""
+
+    return _WWW.sub(r"\1(.)", text.replace("://", "(:)//"))
 
 
 def reason_text(value: Any) -> str | None:

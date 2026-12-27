@@ -9,7 +9,7 @@ from .client import ControlPlaneError
 from .doctor import doctor
 from .matching import fits
 from .plane import Plane, ready, scoped
-from .prompt import clean_name, inert, quoted
+from .prompt import clean_name, defang, inert, quoted
 from .tools import NOT_STARTED, connector_page, related_audit, workspace_runs
 
 _USAGE = "Usage: /eventforge status|doctor|events|pending|runs|show <id> [files]|match <event-id>|replay <id>"
@@ -244,7 +244,7 @@ def _run_state(run: dict[str, Any]) -> str:
 def _word(value: Any) -> str:
     """A short field from the control plane: cleaned, cut, and never empty."""
 
-    return "-" if value is None or value == "" else clean_name(value, 80)
+    return "-" if value is None or value == "" else defang(clean_name(value, 80))
 
 
 def _words(values: Any) -> str:
