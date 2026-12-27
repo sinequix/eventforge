@@ -336,6 +336,20 @@ const parseRun: Parser<RunItem> = (value) => {
     startedAt: string(item.startedAt, "run.startedAt"),
     threadId: optionalString(item.threadId, "run.threadId"),
     eventId: optionalString(item.eventId, "run.eventId"),
+    workflowId: optionalString(item.workflowId, "run.workflowId"),
+    actionProposalId: optionalString(item.actionProposalId, "run.actionProposalId"),
+    finishedAt: optionalString(item.finishedAt, "run.finishedAt"),
+    structuredResult:
+      item.structuredResult === undefined ? undefined : parseRunResult(item.structuredResult),
+  };
+};
+const parseRunResult: Parser<NonNullable<RunItem["structuredResult"]>> = (value) => {
+  const item = record(value, "run result");
+  return {
+    findings: strings(item.findings, "run.structuredResult.findings"),
+    risk: string(item.risk, "run.structuredResult.risk"),
+    requestedActions: strings(item.requestedActions, "run.structuredResult.requestedActions"),
+    validation: strings(item.validation, "run.structuredResult.validation"),
   };
 };
 const parseHealth: Parser<HealthItem> = (value) => {
@@ -572,6 +586,15 @@ export type RunItem = {
   startedAt: string;
   threadId?: string;
   eventId?: string;
+  workflowId?: string;
+  actionProposalId?: string;
+  finishedAt?: string;
+  structuredResult?: {
+    findings: string[];
+    risk: string;
+    requestedActions: string[];
+    validation: string[];
+  };
 };
 export type IngestResult = { duplicate: boolean; runs?: RunItem[] };
 export type HealthItem = { ok: boolean; runtime: string; runner: string; storeMode: string };

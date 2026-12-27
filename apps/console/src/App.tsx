@@ -17,6 +17,7 @@ import {
   type DecisionFailure,
   type EventItem,
   type ForgeItem,
+  type RunItem,
 } from "./api";
 import { AuditPanel } from "./components/AuditPanel";
 import { Brand } from "./components/Brand";
@@ -25,6 +26,7 @@ import { demoNotice } from "./components/demo-notice";
 import { EventFeed } from "./components/EventFeed";
 import { EventInspector } from "./components/EventInspector";
 import { MemoryPanel } from "./components/MemoryPanel";
+import { RunDialog } from "./components/RunDialog";
 import { RunLog } from "./components/RunLog";
 import { RuntimePanel } from "./components/RuntimePanel";
 import { ThemeControl } from "./components/ThemeControl";
@@ -68,6 +70,7 @@ export default function App() {
   const [blockedDraft, setBlockedDraft] = useState<ForgeItem>();
   const [inspected, setInspected] = useState<EventItem>();
   const [allForges, setAllForges] = useState(false);
+  const [openedRun, setOpenedRun] = useState<RunItem>();
 
   const locked = needsApiToken(Object.values(resources));
   const promptTooShort = forgePrompt.trim().length < MIN_PROMPT;
@@ -86,6 +89,11 @@ export default function App() {
   const currentForge = openedForge && forges.find((job) => job.id === openedForge.id);
   const currentEvent =
     inspected && (state.events.find((event) => event.id === inspected.id) ?? inspected);
+  const currentRun = openedRun && (state.runs.find((run) => run.id === openedRun.id) ?? openedRun);
+  const openAction = (action: ActionItem) => {
+    setDecisionFailure(undefined);
+    setOpenedAction(action);
+  };
   const perform = (key: string, operation: () => Promise<void>) =>
     runOperation(key, async () => {
       setError(undefined);
@@ -307,10 +315,7 @@ export default function App() {
                   <button
                     key={action.id}
                     className="approval-row group flex w-full items-center gap-3 rounded-xl p-4 text-left"
-                    onClick={() => {
-                      setDecisionFailure(undefined);
-                      setOpenedAction(action);
-                    }}
+                    onClick={() => openAction(action)}
                   >
                     <CircleAlert size={19} className="shrink-0" />
                     <div className="min-w-0 flex-1">
@@ -326,7 +331,7 @@ export default function App() {
               </div>
             </ResourceBoundary>
           </Panel>
-          <RunLog resource={resources.runs} />
+          <RunLog resource={resources.runs} onOpen={setOpenedRun} />
         </section>
         <section className="mt-5 grid gap-5 xl:grid-cols-[1.15fr_.85fr]">
           <Panel
@@ -426,6 +431,23 @@ export default function App() {
           failure={decisionFailure}
           onClose={() => setOpenedAction(undefined)}
           onDecide={decideAction}
+        />
+      )}
+      {currentRun && (
+        <RunDialog
+          run={currentRun}
+          event={state.events.find((event) => event.id === currentRun.eventId)}
+          action={state.actions.find((action) => action.id === currentRun.actionProposalId)}
+          // One dialog at a time: the run closes as the linked record opens.
+          onOpenEvent={(event) => {
+            setOpenedRun(undefined);
+            setInspected(event);
+          }}
+          onOpenAction={(action) => {
+            setOpenedRun(undefined);
+            openAction(action);
+          }}
+          onClose={() => setOpenedRun(undefined)}
         />
       )}
       {currentEvent && (

@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { RunItem } from "../api";
 import { RunLog } from "./RunLog";
 
@@ -16,7 +16,8 @@ describe("run log", () => {
     globalThis.IS_REACT_ACT_ENVIRONMENT = true;
     const container = document.createElement("div");
     const root = createRoot(container);
-    act(() => root.render(<RunLog resource={{ data: runs, loading: false }} />));
+    const onOpen = vi.fn();
+    act(() => root.render(<RunLog resource={{ data: runs, loading: false }} onOpen={onOpen} />));
     expect(container.textContent).not.toContain("Summary 5");
 
     act(() =>
@@ -25,6 +26,13 @@ describe("run log", () => {
         .click(),
     );
     expect(container.textContent).toContain("Summary 5");
+
+    act(() =>
+      Array.from(container.querySelectorAll("button"))
+        .find((button) => button.textContent?.includes("Summary 5"))!
+        .click(),
+    );
+    expect(onOpen).toHaveBeenCalledWith(runs[5]);
     act(() => root.unmount());
   });
 });
