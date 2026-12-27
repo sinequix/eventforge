@@ -47,6 +47,8 @@ export type AuthEnv = {
   ENVIRONMENT: string;
   AUTH_MAIL_FROM?: string;
   AUTH_CONSOLE_ORIGIN?: string;
+  /** "true" emails the owner about account changes. Anything else is off. */
+  SECURITY_NOTIFICATION_EMAILS?: string;
 };
 
 type EmailMessage = {
@@ -227,6 +229,45 @@ function verificationEmail(challengeUrl: string, expiresAt: Date) {
     text: `Sign in to EventForge:\n\n${challengeUrl}\n\nThis link expires in ${minutes} minutes (${expiresAt.toISOString()}) and can be used once.\nIf you did not request it, ignore this email.\n`,
     html: `<p>Sign in to EventForge:</p><p><a href="${challengeUrl}">Complete sign-in</a></p><p>This link expires in ${minutes} minutes and can be used once. If you did not request it, ignore this email.</p>`,
   };
+}
+
+/**
+ * Tells the owner their password changed, when that setting is on. The message
+ * carries no link and no code, so it cannot be turned into a sign-in.
+ *
+ * There is no notice for a sign-in from a new device: sessions keep only a coarse
+ * device kind and country, and are forgotten when they end, so nothing stored can
+ * tell a new device from a familiar one.
+ */
+export async function notifyPasswordChanged(
+  env: AuthEnv,
+  email: string,
+  at = new Date(),
+): Promise<void> {
+  if (env.SECURITY_NOTIFICATION_EMAILS !== "true" || !env.EMAIL) return;
+  const lines = [
+    `The password for your EventForge account was changed at ${at.toISOString()}.`,
+    "If you made this change, there is nothing to do.",
+    "If you did not, sign in with an emailed link and set a new password.",
+  ];
+  try {
+    await env.EMAIL.send({
+      to: email,
+      from: { email: env.AUTH_MAIL_FROM ?? "no-reply@mail.eventforge.dev", name: "EventForge" },
+      subject: "Your EventForge password was changed",
+      text: `${lines.join("\n")}\n`,
+      html: lines.map((line) => `<p>${line}</p>`).join(""),
+    });
+  } catch (error) {
+    // The change stands whether or not the notice leaves. Name only: a message
+    // can quote the recipient.
+    console.error(
+      JSON.stringify({
+        event: "security_notice_failed",
+        error: error instanceof Error ? error.name : "unknown",
+      }),
+    );
+  }
 }
 
 export type RequestOutcome = { accepted: true; devToken?: string };

@@ -92,6 +92,7 @@ async function setup({ password = true, signedInAt = ago(MINUTE) } = {}) {
     IDENTITY_AUTHORITY: { getByName: (name: string) => authorities.get(name)! },
     ENVIRONMENT: "production",
   } as unknown as AuthEnv;
+  const background: Promise<unknown>[] = [];
 
   function send(path: string, body: string, headers: Record<string, string> = {}) {
     const url = new URL(`https://api.eventforge.dev/api/auth/${path}`);
@@ -108,7 +109,7 @@ async function setup({ password = true, signedInAt = ago(MINUTE) } = {}) {
       }),
       env,
       url,
-      { waitUntil: () => {} },
+      { waitUntil: (promise) => void background.push(promise) },
     );
   }
   async function change(body: unknown, headers?: Record<string, string>) {
@@ -138,6 +139,8 @@ async function setup({ password = true, signedInAt = ago(MINUTE) } = {}) {
       ipLabel: "AR",
     });
   return {
+    env,
+    background,
     db,
     authority,
     links,
@@ -363,6 +366,50 @@ describe("replacing a forgotten password", () => {
     const result = await t.change({ newPassword: NEW });
 
     expect(result.body.code).toBe("CURRENT_PASSWORD_REQUIRED");
+  });
+});
+
+describe("the password change notice", () => {
+  const mail = (t: Awaited<ReturnType<typeof setup>>, setting?: string) => {
+    const send = vi.fn(async (_message: { text: string; html: string }) => undefined);
+    Object.assign(t.env, { EMAIL: { send }, SECURITY_NOTIFICATION_EMAILS: setting });
+    return send;
+  };
+
+  it.each([undefined, "", "1", "TRUE", "false"])(
+    "is not sent with the setting %j",
+    async (value) => {
+      const t = await setup();
+      const send = mail(t, value);
+
+      await t.change(change);
+      await Promise.all(t.background);
+
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
+  it("carries no link or code when the setting is on", async () => {
+    const t = await setup();
+    const send = mail(t, "true");
+
+    await t.change(change);
+    await Promise.all(t.background);
+
+    expect(send).toHaveBeenCalledOnce();
+    const { text, html } = send.mock.calls[0]![0];
+    expect(text + html).not.toMatch(/https?:|href|token|[a-f0-9]{32}/);
+  });
+
+  it("never fails the change", async () => {
+    const t = await setup();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mail(t, "true").mockRejectedValue(new Error("mail down"));
+
+    const result = await t.change(change);
+
+    expect(result.status).toBe(200);
+    await expect(Promise.all(t.background)).resolves.toBeDefined();
   });
 });
 

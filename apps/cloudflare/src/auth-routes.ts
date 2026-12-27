@@ -6,6 +6,7 @@ import {
   clearedSessionCookie,
   consoleOriginFor,
   listSessions,
+  notifyPasswordChanged,
   requestSignIn,
   revokeOtherSessions,
   revokeOwnSession,
@@ -333,7 +334,11 @@ export async function handleAuth(
     if (complaint) return fault(400, "WEAK_PASSWORD", complaint);
 
     const result = await changePassword(env, caller, currentPassword, newPassword);
-    if (result.ok) return json({ ok: true, otherSessionsClosed: result.otherSessionsClosed });
+    if (result.ok) {
+      // After the response, so mail can neither delay nor fail the change.
+      ctx.waitUntil(notifyPasswordChanged(env, caller.identity.normalizedEmail));
+      return json({ ok: true, otherSessionsClosed: result.otherSessionsClosed });
+    }
     // Not 401 for a wrong password: the session itself is still good.
     switch (result.reason) {
       case "current_required":
