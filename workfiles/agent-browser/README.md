@@ -407,3 +407,10 @@ Reusable pattern: block `challenges.cloudflare.com` to see the bot-check alert, 
 - To check on a hosted sign-in: **Account** lists sessions, **Sign out other
   sessions** asks first and keeps this one, and saving a password clears both
   fields. The button is absent on localhost and in the desktop app.
+
+## 2026-12-27 — public site accuracy
+
+- `/features` marks only signed ingress and the event inbox as Available. Landing
+  pricing cards carry a **Planned** badge and the Free button reads **Run it
+  locally**.
+- Covered by unit tests only; not yet checked in a browser.

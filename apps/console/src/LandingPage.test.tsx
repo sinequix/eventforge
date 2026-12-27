@@ -49,6 +49,28 @@ it("renders the public product story and working console entrypoint", () => {
   container.remove();
 });
 
+it("presents pricing as planned packaging and claims no unshipped surface", () => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  act(() => root.render(<LandingPage />));
+  const pricing = container.querySelector("#pricing")!;
+  expect(pricing.textContent).toContain("Planned hosted packaging: nothing here is on sale yet.");
+  const cards = [...pricing.querySelectorAll(".ef-price-card")];
+  expect(cards.length).toBeGreaterThan(0);
+  for (const card of cards) {
+    expect(card.querySelector(".ef-price-badge")?.textContent).toBe("Planned");
+  }
+  expect(container.textContent).not.toContain("Most teams start here");
+  expect(container.textContent).not.toContain("Start free");
+  const surfaces = container.querySelector(".ef-surface-row")?.textContent ?? "";
+  expect(surfaces).not.toContain("OpenTelemetry");
+  expect(surfaces).not.toContain("CLI");
+  act(() => root.unmount());
+  container.remove();
+});
+
 it("publishes an llms.txt that matches the approved home copy", () => {
   const llms = readFileSync(resolve(process.cwd(), "public/llms.txt"), "utf8");
   expect(llms.startsWith("# EventForge\n")).toBe(true);

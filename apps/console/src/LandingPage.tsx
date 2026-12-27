@@ -61,15 +61,15 @@ const capabilities = [
     text: "Accept signed GitHub, Linear, Sentry, and custom events, preserve the raw payload, and keep provider identity attached from the first byte.",
     icon: Fingerprint,
     tone: "mint",
-    status: "Available now",
+    status: "Available self-hosted",
   },
   {
     label: "02 / Understand",
     title: "Operational context",
-    text: "Trace an event through policy, memory, agent investigation, approval, and audit so operators see what happened before choosing what happens next.",
+    text: "In the self-hosted control plane, follow an event through agent investigation, approval, and audit so operators see what happened before choosing what happens next.",
     icon: DatabaseZap,
     tone: "signal",
-    status: "Available now",
+    status: "Available self-hosted",
   },
   {
     label: "03 / Recover",
@@ -538,11 +538,9 @@ export default function LandingPage() {
           <a href="/features">See all 24 capabilities and their status →</a>
         </p>
         <div className="ef-surface-row">
-          <span>Equal operating surfaces</span>
+          <span>Operating surfaces</span>
           <strong>API</strong>
-          <strong>CLI</strong>
           <strong>MCP</strong>
-          <strong>OpenTelemetry</strong>
           <strong>Console</strong>
         </div>
       </section>
@@ -588,8 +586,9 @@ export default function LandingPage() {
             </h2>
           </div>
           <p>
-            Retries, filtering, monitoring, alerts, and manual diagnosis stay free. Pay as your team
-            adds retention, collaboration, governance, private execution, and bounded reactions.
+            Planned hosted packaging: nothing here is on sale yet. The plan is to keep retries,
+            filtering, monitoring, alerts, and manual diagnosis free, and to charge for retention,
+            collaboration, governance, private execution, and bounded reactions.
           </p>
         </div>
         <div className="ef-pricing-grid">
@@ -598,7 +597,7 @@ export default function LandingPage() {
               className={`ef-price-card${featured ? " ef-price-card--featured" : ""}`}
               key={name}
             >
-              {featured && <span className="ef-price-badge">Most teams start here</span>}
+              <span className="ef-price-badge">Planned</span>
               <div className="ef-price-card-head">
                 <h3>{name}</h3>
                 <span>{volume}</span>
@@ -622,7 +621,7 @@ export default function LandingPage() {
                 {name === "Enterprise"
                   ? "Talk to EventForge"
                   : name === "Free"
-                    ? "Start free"
+                    ? "Run it locally"
                     : "Join the waitlist"}
                 <ArrowUpRight size={15} />
               </a>
@@ -630,10 +629,10 @@ export default function LandingPage() {
           ))}
         </div>
         <div className="ef-pricing-note">
-          <Braces size={16} /> One billable unit is the first external attempt for an
-          event-destination pair. Retries, filters, alerts, and failed internal processing are free.
-          Team overage starts at $0.50 / 100k; Pro at $0.30 / 100k. Preview packaging; final prices
-          are validated with design partners before public billing.
+          <Braces size={16} /> Planned hosted packaging, not an offer. One billable unit would be
+          the first external attempt for an event-destination pair; retries, filters, alerts, and
+          failed internal processing would be free. Team overage is planned at $0.50 / 100k, Pro at
+          $0.30 / 100k. Final prices are validated with design partners before public billing.
         </div>
       </section>
 

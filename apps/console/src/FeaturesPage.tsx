@@ -92,13 +92,13 @@ const stages: Stage[] = [
         title: "GitHub App trust boundary",
         text: "Installation-scoped credentials with an attestation path, so an event can only act inside the installation that produced it.",
         icon: ShieldCheck,
-        maturity: "available",
+        maturity: "foundation",
       },
       {
         title: "OAuth 2.1 for remote MCP",
-        text: "Authorization-server metadata and protected-resource discovery for MCP clients connecting over the network rather than a local pipe.",
+        text: "Authorization Code with PKCE, client and token contracts for MCP clients connecting over the network. No authorization server is published.",
         icon: KeyRound,
-        maturity: "available",
+        maturity: "foundation",
       },
       {
         title: "Durable delivery queue",
@@ -108,9 +108,9 @@ const stages: Stage[] = [
       },
       {
         title: "Provider installations",
-        text: "Sentry and Linear installs bound to an exact installation key, so a delivery cannot cross into another workspace.",
+        text: "Sentry and Linear installation contracts bound to an exact installation key, so a delivery cannot cross into another workspace. Exercised with fixtures only.",
         icon: Network,
-        maturity: "available",
+        maturity: "foundation",
       },
       {
         title: "Additional demand sources",
