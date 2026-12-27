@@ -49,13 +49,13 @@ Leave that process running. The bundle stops the embedded plane when its stdin c
 | ------------------------- | ---------------------------- | ---------------------------------------------- |
 | `ef_listen_for_webhook`   | `POST /relay/ensure`         | Hermes approval required; refused unattended   |
 | `ef_emit_event`           | `POST /events`               | Hermes approval required; unverified event     |
-| `ef_query_memory`         | `GET /memory`                | Read-only                                      |
+| `ef_query_memory`         | `GET /memory`                | Read-only; up to 20 quoted, untrusted memories |
 | `ef_spawn_subagent`       | `POST /agent-runs`           | Hermes approval required                       |
 | `ef_approve_action`       | `POST /actions/:id/decision` | Hermes approval required                       |
 | `ef_forge_mcp`            | `POST /forge`                | Hermes approval required; creates a draft only |
 | `ef_approve_forge`        | `POST /forge/:id/decision`   | Hermes approval required                       |
 | `ef_list_events`          | `GET /events`                | Read-only; newest events as untrusted digests  |
-| `ef_list_pending_actions` | `GET /actions`               | Read-only; pending proposals and their ids     |
+| `ef_list_pending_actions` | `GET /actions`               | Read-only; pending proposals, quoted text      |
 | `ef_list_workflows`       | `GET /workflows`             | Read-only                                      |
 | `ef_list_runs`            | `GET /runs`, `/workflows`    | Read-only; newest runs of the workspace        |
 | `ef_list_audit`           | `GET /audit`                 | Read-only; newest audit entries                |
