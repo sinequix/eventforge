@@ -29,8 +29,8 @@ function withholdUnverified(events: unknown): unknown {
   if (!Array.isArray(events)) return events;
   return events.map((event: ListedEvent) => {
     if (event.signatureStatus !== "unverified") return event;
-    const { payload: _payload, ...rest } = event;
-    return { ...rest, payloadWithheld: true };
+    // JSON.stringify leaves out an undefined payload.
+    return { ...event, payload: undefined, payloadWithheld: true };
   });
 }
 
