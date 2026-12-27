@@ -300,6 +300,25 @@ export class SessionAuthority extends DurableObject<Env> {
     return (await listed).filter((session) => !session.current).length;
   }
 
+  /**
+   * Counts the expired sessions among the oldest `limit`, and deletes them when
+   * `remove` is set. A quarantined authority is left as it is.
+   */
+  async purgeExpired(limit: number, remove: boolean): Promise<number> {
+    if (this.meta("quarantined") === "1") return 0;
+    const expired = this.ctx.storage.sql
+      .exec<{ id: string; created_at: string }>(
+        "SELECT id, created_at FROM sessions ORDER BY created_at LIMIT ?",
+        limit,
+      )
+      .toArray()
+      .filter((session) => isExpired(session.created_at));
+    if (remove)
+      for (const session of expired)
+        this.ctx.storage.sql.exec("DELETE FROM sessions WHERE id = ?", session.id);
+    return expired.length;
+  }
+
   /** Recovery must never resurrect credentials from restored storage. */
   async resetAfterRecovery(): Promise<number> {
     const epoch = Number(this.meta("epoch")) + 1;
