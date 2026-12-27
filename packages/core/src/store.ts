@@ -259,9 +259,11 @@ export class EventForgeStore {
     return { value: action };
   }
 
-  decideForge(id: string, approved: boolean, reviewer: string): ForgeJob | undefined {
+  decideForge(id: string, approved: boolean, reviewer: string): DecisionResult<ForgeJob> {
     const job = this.forgeById(id);
-    if (!job || job.status !== "validated") return job;
+    if (!job) return { error: "not_found", message: "Forge job not found" };
+    if (job.status !== "validated")
+      return { value: job, error: "conflict", message: `Forge job is already ${job.status}.` };
     job.status = approved ? "approved" : "rejected";
     job.approvedBy = reviewer;
     this.#emit("forges", job.id, job.workspaceId, job);
@@ -271,7 +273,7 @@ export class EventForgeStore {
       job.id,
       `${reviewer} ${approved ? "approved" : "rejected"} forge artifact.`,
     );
-    return job;
+    return { value: job };
   }
 
   audit(
