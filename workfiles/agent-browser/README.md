@@ -422,3 +422,9 @@ Reusable pattern: block `challenges.cloudflare.com` to see the bot-check alert, 
   to run locally; the network log shows no control-plane requests.
 - "Account" opens account security; "Sign out" returns to the sign-in form.
 - On localhost and in the desktop app the full console still loads.
+
+## 2026-12-27 — readability and times (not yet run)
+
+- Both themes: small dim text (audit details, metric captions) is easier to read.
+- Old events and audit entries show hours or days, not thousands of minutes.
+- Desktop build: the logo shows in the header.

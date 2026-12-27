@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import App from "./App";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { HostedConsole } from "./components/HostedConsole";
 import SignInPage, { type Session } from "./SignInPage";
 
@@ -22,6 +23,14 @@ export function isLocalDevOrigin(hostname: string): boolean {
 }
 
 export default function ConsoleGate() {
+  return (
+    <ErrorBoundary>
+      <GatedConsole />
+    </ErrorBoundary>
+  );
+}
+
+function GatedConsole() {
   const [session, setSession] = useState<Session | undefined>();
   const onSignedIn = useCallback((next: Session) => setSession(next), []);
 

@@ -21,16 +21,11 @@ import {
 import { Brand } from "./components/Brand";
 import { ApprovalDialog, ForgeReviewDialog } from "./components/Dialogs";
 import { demoNotice } from "./components/demo-notice";
+import { relativeTime } from "./components/format";
 import { ThemeControl } from "./components/ThemeControl";
 import { Panel, ResourceBoundary } from "./components/ui";
 import { type ConnectionStatus, useDashboard } from "./use-dashboard";
 
-function relative(value: string): string {
-  return new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(
-    Math.round((new Date(value).getTime() - Date.now()) / 60_000),
-    "minute",
-  );
-}
 function providerColor(provider: string): string {
   return provider === "github"
     ? "provider-github"
@@ -269,7 +264,7 @@ export default function App() {
                         {Object.keys(event.payload).length} normalized fields · secrets redacted
                       </p>
                     </div>
-                    <span className="muted-text text-xs">{relative(event.receivedAt)}</span>
+                    <span className="muted-text text-xs">{relativeTime(event.receivedAt)}</span>
                   </div>
                 ))}
               </div>
@@ -346,7 +341,7 @@ export default function App() {
                       <span className="status-pill status-demo">
                         {run.status.replaceAll("_", " ")}
                       </span>
-                      <span className="muted-text text-xs">{relative(run.startedAt)}</span>
+                      <span className="muted-text text-xs">{relativeTime(run.startedAt)}</span>
                     </div>
                     <p className="secondary-text line-clamp-2 text-sm leading-5">
                       {run.summary ??
@@ -445,7 +440,7 @@ export default function App() {
                     <div>
                       <p className="secondary-text text-sm leading-5">{entry.message}</p>
                       <p className="dim-text mt-1 text-xs">
-                        {entry.kind.replaceAll("_", " ")} · {relative(entry.createdAt)}
+                        {entry.kind.replaceAll("_", " ")} · {relativeTime(entry.createdAt)}
                       </p>
                     </div>
                   </div>
