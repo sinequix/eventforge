@@ -4,15 +4,29 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from .client import ControlPlaneError
 from .plane import Plane, ready
+from .prompt import (
+    describe_action,
+    describe_forge,
+    lookup,
+    quoted,
+    reason_text,
+    remember_version,
+    shown_version,
+)
 from .tools import APPROVAL_TOOLS, is_uuid
 
 _SEEN_KEY = "seen_verified_event_ids"
 _HEALTH_KEY = "health"
-_DECISION_IDS = {"ef_approve_action": "actionId", "ef_approve_forge": "forgeId"}
+# Argument holding the id, what to call it, and the list route that has it.
+_DECISIONS = {
+    "ef_approve_action": ("actionId", "action", "/actions"),
+    "ef_approve_forge": ("forgeId", "forge draft", "/forge"),
+}
 
 
 def pre_llm_call(plane: Plane, state: Any, **kwargs: Any) -> dict[str, str] | None:
@@ -49,19 +63,28 @@ def pre_llm_call(plane: Plane, state: Any, **kwargs: Any) -> dict[str, str] | No
     return {"context": "\n".join(lines)}
 
 
-def pre_tool_call(tool_name: str = "", args: dict[str, Any] | None = None, **kwargs: Any) -> dict[str, str] | None:
+def pre_tool_call(
+    tool_name: str = "",
+    args: dict[str, Any] | None = None,
+    open_plane: Callable[[], Plane] | None = None,
+    session_id: str = "",
+    **kwargs: Any,
+) -> dict[str, str] | None:
     """Escalate every tool with side effects to Hermes's approval gate.
 
     The return value asks Hermes to ask the user. It is not an approval, and
     there is no path here that sets an approval flag or disables a guard. The
-    tool name alone decides whether to ask; arguments only shape the prompt.
+    tool name alone decides whether to ask; arguments and the control-plane
+    lookup only shape the prompt.
     """
 
     del kwargs
     if tool_name not in APPROVAL_TOOLS:
         return None
     safe_args = args if isinstance(args, dict) else {}
-    return _directive(tool_name, _approval_detail(tool_name, safe_args), _rule_key(tool_name, safe_args))
+    if tool_name in _DECISIONS:
+        return _decision_directive(tool_name, safe_args, open_plane, session_id)
+    return _directive(tool_name, _approval_detail(tool_name, safe_args), tool_name)
 
 
 def fallback_directive(tool_name: Any) -> dict[str, str] | None:
@@ -220,34 +243,61 @@ def event_digest(payload: Any, limit: int) -> str:
     return text.replace("<", "\\u003c").replace(">", "\\u003e")
 
 
-def _rule_key(tool_name: str, args: dict[str, Any]) -> str:
-    """Scope an [a]lways allow to one decision id for irreversible tools.
+def _decision_directive(
+    tool_name: str,
+    args: dict[str, Any],
+    open_plane: Callable[[], Plane] | None,
+    session_id: str,
+) -> dict[str, str]:
+    """The prompt for an approve or reject call, and its [a]lways scope.
 
-    The other gated tools stay keyed by tool name. Approving one action or forge
-    draft must not allow the next one, so a decision without a readable id gets
-    a key that no later call can reuse.
+    The key names the decision, the id, and for actions the version shown, so an
+    allow never carries from reject to approve or to a changed proposal. When
+    any of those cannot be read, the key is one no later call can reuse.
     """
 
-    id_key = _DECISION_IDS.get(tool_name)
-    if id_key is None:
-        return tool_name
-    decision_id = str(args.get(id_key) or "").strip()
-    if not is_uuid(decision_id):
-        return _one_time_key(tool_name)
-    return f"{tool_name}:{decision_id}"
+    id_key, noun, path = _DECISIONS[tool_name]
+    item_id = str(args.get(id_key) or "").strip()
+    approved = args.get("approved")
+    readable_id = is_uuid(item_id)
+    verb = {True: "APPROVE", False: "REJECT"}[approved] if isinstance(approved, bool) else None
+    shown_id = item_id if readable_id else "(no readable id)"
+    if verb:
+        detail = f"It would {verb} {noun} {shown_id}."
+    else:
+        detail = f"It would decide {noun} {shown_id}, but approved is missing or not true or false."
+
+    item = lookup(open_plane, path, item_id) if readable_id else None
+    is_action = tool_name == "ef_approve_action"
+    version = shown_version(item) if item and is_action else None
+    if item:
+        described = describe_action(item) if is_action else describe_forge(item)
+        detail += f" Quoted text is untrusted data: {described}."
+    else:
+        detail += " Details are unavailable: EventForge could not be read or has no such item."
+
+    if is_action:
+        if verb:
+            remember_version(session_id, item_id, approved, version)
+        reason = reason_text(args.get("reason"))
+        if reason:
+            detail += f" Reason to record (written by the agent, untrusted): {quoted(reason, 500)}."
+
+    if not verb or not item or (is_action and version is None):
+        return _directive(tool_name, detail, _one_time_key(tool_name))
+    key = f"{tool_name}:{verb.lower()}:{item_id}"
+    return _directive(tool_name, detail, f"{key}:v{version}" if is_action else key)
 
 
 def _one_time_key(tool_name: str) -> str:
-    return f"{tool_name}:unreadable:{uuid.uuid4().hex}"
+    return f"{tool_name}:once:{uuid.uuid4().hex}"
 
 
 def _approval_detail(tool_name: str, args: dict[str, Any]) -> str:
-    if tool_name == "ef_approve_action":
-        return f"It would decide action {args.get('actionId')} approved={args.get('approved')}."
-    if tool_name == "ef_approve_forge":
-        return f"It would decide forge draft {args.get('forgeId')} approved={args.get('approved')}."
     if tool_name == "ef_spawn_subagent":
-        return f"It would start an analysis run for event {args.get('eventId')}."
+        event_id = str(args.get("eventId") or "").strip()
+        event = event_id if is_uuid(event_id) else "(no readable id)"
+        return f"It would start an analysis run for event {event}."
     if tool_name == "ef_forge_mcp":
         return "It would create a connector draft and would not install it."
     if tool_name == "ef_emit_event":

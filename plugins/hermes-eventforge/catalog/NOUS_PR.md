@@ -22,7 +22,7 @@ Surfaces:
 - Secrets: bearer token only via `agent.secret_scope.get_secret("EVENTFORGE_API_TOKEN")`. No `.env`, `auth.json`, or other credential-store reads.
 - Prompt data: `pre_llm_call` reads verified events and may append their payloads to the user turn, labeled untrusted.
 - Audit: `post_tool_call` posts a short `hermes_tool` line (tool name, ok or error, duration, truncated session id) to the local plane. Tool arguments and result bodies are not included.
-- Approvals: `pre_tool_call` returns Hermes's `{"action": "approve"}` directive for every tool with side effects: `ef_approve_action`, `ef_approve_forge`, `ef_emit_event`, `ef_forge_mcp`, `ef_listen_for_webhook`, and `ef_spawn_subagent`. The plugin does not auto-approve, disable guards, or spawn a YOLO or non-interactive Hermes child. Unattended Hermes policy still decides those tools. A down control plane returns an error immediately.
+- Approvals: `pre_tool_call` returns Hermes's `{"action": "approve"}` directive for every tool with side effects: `ef_approve_action`, `ef_approve_forge`, `ef_emit_event`, `ef_forge_mcp`, `ef_listen_for_webhook`, and `ef_spawn_subagent`. For the two decision tools it first reads the action or forge draft from the local plane, to show what is being decided. The plugin does not auto-approve, disable guards, or spawn a YOLO or non-interactive Hermes child. Unattended Hermes policy still decides those tools. A down control plane returns an error immediately.
 
 No screenshots: the plugin has no UI of its own.
 

@@ -15,6 +15,7 @@ from .hooks import (
     pre_tool_call,
 )
 from .plane import open_plane
+from .prompt import take_version
 from .tools import TOOL_SPECS
 
 _SKILL = Path(__file__).resolve().parent / "skills" / "triage" / "SKILL.md"
@@ -28,12 +29,15 @@ def register(ctx: Any) -> None:
 
     for spec in TOOL_SPECS:
         def _handler(args: dict[str, Any], _spec: Any = spec, **kwargs: Any) -> str:
-            del kwargs
+            safe_args = args if isinstance(args, dict) else {}
+            extra = {}
+            if _spec.name == "ef_approve_action":
+                extra["version"] = take_version(kwargs.get("session_id"), safe_args)
             try:
                 plane = _plane()
             except Exception as exc:
                 return json.dumps({"ok": False, "error": str(exc)})
-            return _spec.handler(plane, args if isinstance(args, dict) else {})
+            return _spec.handler(plane, safe_args, **extra)
 
         ctx.register_tool(
             name=spec.name,
@@ -51,7 +55,7 @@ def register(ctx: Any) -> None:
 
     def _on_pre_tool_call(**kwargs: Any) -> dict[str, str] | None:
         try:
-            return pre_tool_call(**kwargs)
+            return pre_tool_call(**kwargs, open_plane=_plane)
         except Exception:
             # Returning None would let the tool run without a prompt.
             return fallback_directive(kwargs.get("tool_name"))

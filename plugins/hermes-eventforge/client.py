@@ -23,9 +23,11 @@ Transport = Callable[["ControlPlaneClient", str, str, dict[str, Any] | None], An
 class ControlPlaneError(Exception):
     """The control plane refused the call or could not be reached."""
 
-    def __init__(self, message: str, status: int | None = None) -> None:
+    def __init__(self, message: str, status: int | None = None, detail: str = "") -> None:
         super().__init__(message)
         self.status = status
+        # The control plane's own ``error`` text, when it sent one.
+        self.detail = detail
 
 
 def normalize_base_url(value: str | None) -> str:
@@ -96,6 +98,15 @@ class ControlPlaneClient:
         return self.request("GET", "/health")
 
 
+def _error_field(body: str) -> str:
+    try:
+        parsed = json.loads(body)
+    except ValueError:
+        return ""
+    error = parsed.get("error") if isinstance(parsed, dict) else None
+    return error if isinstance(error, str) else ""
+
+
 def _urllib_transport(
     client: ControlPlaneClient,
     method: str,
@@ -115,9 +126,12 @@ def _urllib_transport(
             raw = response.read()
             status = getattr(response, "status", 200)
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", "replace")[:300].strip()
+        text = exc.read().decode("utf-8", "replace")
+        detail = text[:300].strip()
         suffix = f": {detail}" if detail else "."
-        raise ControlPlaneError(f"EventForge API returned {exc.code}{suffix}", exc.code) from exc
+        raise ControlPlaneError(
+            f"EventForge API returned {exc.code}{suffix}", exc.code, _error_field(text)
+        ) from exc
     except urllib.error.URLError as exc:
         raise ControlPlaneError(
             f"EventForge control plane is not running at {client.base_url}. "
