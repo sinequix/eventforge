@@ -69,9 +69,9 @@ codex mcp list
 ```
 
 The launcher downloads a self-contained bundle, starts an embedded API at
-`http://127.0.0.1:4310` if one is not already healthy, and exposes the nine
-EventForge tools over stdio. No repository checkout, database, Cloudflare
-account, or provider credential is required for the demo path.
+`http://127.0.0.1:4310` if one is not already healthy, and exposes the
+[EventForge tools](#verification-checklist) over stdio. No repository checkout,
+database, Cloudflare account, or provider credential is required for the demo path.
 
 To use an existing local API instead of starting one automatically:
 
@@ -404,11 +404,13 @@ For a release-quality verification from a clean checkout, run:
 pnpm quality
 ```
 
-A successful MCP connection must expose these tools:
+A successful MCP connection exposes every tool named in `EVENTFORGE_TOOL_NAMES`,
+in [`packages/mcp-server/src/server.ts`](../packages/mcp-server/src/server.ts).
+That list is the current one; it reads today:
 
 `listen_for_webhook`, `emit_event`, `query_memory`, `spawn_subagent`,
-`approve_action`, `forge_mcp`, `approve_forge`, `list_events`, and
-`list_workflows`.
+`approve_action`, `forge_mcp`, `approve_forge`, `list_events`, `list_workflows`,
+`list_runs`, `list_pending_actions`, and `list_audit_entries`.
 
 ## Remove or reset a configuration
 
