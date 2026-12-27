@@ -16,7 +16,7 @@ describe("API errors", () => {
 
   it("never returns raw JSON or an HTML page", () => {
     expect(describeFailure(429, '{"error":"Agent-run quota exceeded."}')).toBe(
-      "Agent-run quota exceeded. Wait a moment and try again.",
+      "Agent-run quota exceeded. Try again later.",
     );
     expect(
       describeFailure(500, '{"statusCode":500,"error":"Internal Server Error","message":"Boom"}'),

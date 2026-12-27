@@ -71,6 +71,8 @@ export default function App() {
   const [inspected, setInspected] = useState<EventItem>();
   const [allForges, setAllForges] = useState(false);
   const [openedRun, setOpenedRun] = useState<RunItem>();
+  const [retryFailure, setRetryFailure] = useState<string>();
+  const [retryNote, setRetryNote] = useState<string>();
 
   const locked = needsApiToken(Object.values(resources));
   const promptTooShort = forgePrompt.trim().length < MIN_PROMPT;
@@ -90,6 +92,37 @@ export default function App() {
   const currentEvent =
     inspected && (state.events.find((event) => event.id === inspected.id) ?? inspected);
   const currentRun = openedRun && (state.runs.find((run) => run.id === openedRun.id) ?? openedRun);
+  const openRun = (run: RunItem) => {
+    setRetryFailure(undefined);
+    setRetryNote(undefined);
+    setOpenedRun(run);
+  };
+  const retryTarget =
+    currentRun?.status === "failed" && currentRun.workflowId && currentRun.eventId
+      ? { workflowId: currentRun.workflowId, eventId: currentRun.eventId }
+      : undefined;
+  const retryKey = retryTarget && `retry:${retryTarget.workflowId}:${retryTarget.eventId}`;
+  const retry = () => {
+    if (!retryTarget || !retryKey) return;
+    void perform(retryKey, async () => {
+      setRetryFailure(undefined);
+      let run: RunItem;
+      try {
+        run = await api.retryRun(retryTarget.workflowId, retryTarget.eventId);
+      } catch (caught) {
+        // Shown in the dialog: the page banner is behind its backdrop.
+        setRetryFailure(caught instanceof Error ? caught.message : "Operation failed.");
+        return;
+      }
+      await refresh();
+      setRetryNote(
+        run.status === "queued"
+          ? "The retry is queued and has not started. It runs when an agent slot is free."
+          : "The retry was accepted.",
+      );
+      setOpenedRun(run);
+    });
+  };
   const openAction = (action: ActionItem) => {
     setDecisionFailure(undefined);
     setOpenedAction(action);
@@ -331,7 +364,7 @@ export default function App() {
               </div>
             </ResourceBoundary>
           </Panel>
-          <RunLog resource={resources.runs} onOpen={setOpenedRun} />
+          <RunLog resource={resources.runs} onOpen={openRun} />
         </section>
         <section className="mt-5 grid gap-5 xl:grid-cols-[1.15fr_.85fr]">
           <Panel
@@ -435,7 +468,19 @@ export default function App() {
       )}
       {currentRun && (
         <RunDialog
+          // Remounts when a retry replaces the run, so focus starts over.
+          key={currentRun.id}
           run={currentRun}
+          onRetry={retryTarget && retry}
+          retrying={retryKey !== undefined && isBusy(retryKey)}
+          underway={state.runs.some(
+            (run) =>
+              run.workflowId === currentRun.workflowId &&
+              run.eventId === currentRun.eventId &&
+              (run.status === "queued" || run.status === "running"),
+          )}
+          retryFailure={retryFailure}
+          note={retryNote}
           event={state.events.find((event) => event.id === currentRun.eventId)}
           action={state.actions.find((action) => action.id === currentRun.actionProposalId)}
           // One dialog at a time: the run closes as the linked record opens.

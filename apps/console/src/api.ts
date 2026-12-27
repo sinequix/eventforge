@@ -74,7 +74,7 @@ export function describeFailure(status: number, body: string): string {
     .map((value) => sentence(String(value ?? "")))
     .filter(Boolean)
     .join(" ");
-  if (status === 429) return `${words || "Too many requests."} Wait a moment and try again.`;
+  if (status === 429) return `${words || "Too many requests."} Try again later.`;
   return words || fallback;
 }
 
@@ -531,6 +531,13 @@ export const api = {
       body: JSON.stringify({ approved, ...details }),
       signal,
       headers: { "Idempotency-Key": idempotencyKey("action", id) },
+    }),
+  /** Starts a new investigation, which counts against the hourly agent-run quota. */
+  retryRun: (workflowId: string, eventId: string, signal?: AbortSignal) =>
+    request("/agent-runs", parseRun, {
+      method: "POST",
+      body: JSON.stringify({ workflowId, eventId }),
+      signal,
     }),
   forge: async (prompt: string, signal?: AbortSignal) =>
     request(
