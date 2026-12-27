@@ -86,9 +86,8 @@ What still needs a person, a real account, a browser or a cluster is under "Stil
   than 30 days. Off by default; `RETENTION_CLEANUP` accepts `report` and `delete`. Waitlist data is
   not covered, because no retention period is defined for it.
 - API11: a forgotten password can be replaced within 10 minutes of signing in with an emailed link,
-  once per link.
-  **Owner review before deploying:** whoever controls the mailbox can then change the password, not
-  only sign in.
+  once per link. Whoever controls the mailbox can then change the password, not only sign in; the
+  owner accepted this on 2026-12-27.
 - API12, API13: duplicate queue messages respect the retry wait, and overlapping publishers do not
   send twice. The queue remains off.
 - API14: the waitlist limit holds under concurrent requests.
@@ -224,7 +223,8 @@ What still needs a person, a real account, a browser or a cluster is under "Stil
 - [ ] Two MCP clients starting together.
 - [ ] State-service outage longer than a minute: nothing is lost once it returns.
 - [ ] Hosted password replacement: allowed after an emailed link, refused for a password session and
-      after 10 minutes, and the other sessions closed. Owner review first.
+      after 10 minutes, a second try with the same link refused, and the other
+      sessions closed.
 - [ ] Hermes: the version travels from the prompt to the decision, always-allow asks again for another
       target, and hostile text in every chat platform in use.
 - [ ] Console: decide while another operation runs, 60 or more events, retry with the quota used up,
