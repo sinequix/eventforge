@@ -888,6 +888,9 @@ export default function LandingPage() {
           </h2>
           <p>EventForge starts locally with no account, no password, and no cloud setup.</p>
           <div className="ef-install-links">
+            <a href="/walkthrough">
+              From a verified event to an approval <ArrowUpRight size={15} />
+            </a>
             <a href={CONFIGURATION_GUIDE} target="_blank" rel="noreferrer">
               Read configuration docs <ArrowUpRight size={15} />
             </a>

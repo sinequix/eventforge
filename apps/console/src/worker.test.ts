@@ -254,7 +254,7 @@ describe("unknown paths and trailing slashes", () => {
   // Like the binding with no fallback: only the built documents exist.
   const assets = {
     fetch: async (request: Request) =>
-      ["/", "/features", "/waitlist"].includes(new URL(request.url).pathname)
+      ["/", "/features", "/walkthrough", "/waitlist"].includes(new URL(request.url).pathname)
         ? new Response("<html>shell</html>", { headers: { "content-type": "text/html" } })
         : new Response(null, { status: 404 }),
   };
@@ -270,7 +270,13 @@ describe("unknown paths and trailing slashes", () => {
   });
 
   it("serves the shell for app pages and console deep links", async () => {
-    for (const path of ["/features", "/waitlist", "/console", "/console/runs/42?view=all"]) {
+    for (const path of [
+      "/features",
+      "/walkthrough",
+      "/waitlist",
+      "/console",
+      "/console/runs/42?view=all",
+    ]) {
       const response = await get(path);
       expect(response.status, path).toBe(200);
       expect(await response.text(), path).toContain("shell");
@@ -338,7 +344,9 @@ it("serves robots and sitemap from one generated source", async () => {
 
   const sitemap = await get("/sitemap.xml");
   expect([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(([, url]) => url)).toEqual(
-    ["/", "/features", "/waitlist", "/ai-info"].map((path) => `https://eventforge.dev${path}`),
+    ["/", "/features", "/walkthrough", "/waitlist", "/ai-info"].map(
+      (path) => `https://eventforge.dev${path}`,
+    ),
   );
   const robots = await get("/robots.txt");
   expect(robots).toContain("Sitemap: https://eventforge.dev/sitemap.xml");

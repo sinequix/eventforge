@@ -1891,7 +1891,7 @@ body {
   align-items: center;
   margin-top: 27px;
 }
-.ef-install-links > a:first-child {
+.ef-install-links > a:not(.ef-github-link) {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -2174,7 +2174,7 @@ body {
   font-size: clamp(17px, 1.2vw, 19px);
   line-height: 1.7;
 }
-.ef-install-links > a:first-child {
+.ef-install-links > a:not(.ef-github-link) {
   font-size: clamp(14px, 1vw, 16px);
 }
 .ef-code-header,

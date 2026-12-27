@@ -5,6 +5,7 @@ import FeaturesPage from "./FeaturesPage";
 import LandingPage from "./LandingPage";
 import { captureSignInToken } from "./SignInPage";
 import WaitlistPage from "./WaitlistPage";
+import WalkthroughPage from "./WalkthroughPage";
 import { initializeAnalytics } from "./analytics";
 import "./styles.css";
 import { applyTheme, getInitialTheme } from "./theme";
@@ -51,6 +52,7 @@ const isConsoleRoute =
   window.location.pathname.startsWith("/console/");
 const isWaitlistRoute = window.location.pathname === "/waitlist";
 const isFeaturesRoute = window.location.pathname === "/features";
+const isWalkthroughRoute = window.location.pathname === "/walkthrough";
 const isAiInfoRoute =
   window.location.pathname === "/ai-info" || window.location.pathname === "/ai-info/";
 captureSignInToken();
@@ -68,6 +70,8 @@ const app = (
       <WaitlistPage />
     ) : isFeaturesRoute ? (
       <FeaturesPage />
+    ) : isWalkthroughRoute ? (
+      <WalkthroughPage />
     ) : isAiInfoRoute ? (
       <AiInfoPage />
     ) : (
