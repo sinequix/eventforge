@@ -20,6 +20,8 @@ SIDE_EFFECT_TOOLS = (
 READ_ONLY_ARGS = {
     "ef_query_memory": {"query": "health check"},
     "ef_list_events": {},
+    "ef_list_runs": {},
+    "ef_list_audit": {},
     "ef_list_pending_actions": {},
     "ef_list_workflows": {},
 }

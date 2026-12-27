@@ -1,4 +1,4 @@
-"""``/eventforge`` status, event list, and read-only replay."""
+"""``/eventforge``: status, events, the triage inbox, and replay. All read-only."""
 
 from __future__ import annotations
 
@@ -7,6 +7,11 @@ from typing import Any
 
 from .client import ControlPlaneError
 from .plane import Plane, ready, scoped
+from .prompt import clean_name, quoted
+from .tools import NOT_STARTED, workspace_runs
+
+_USAGE = "Usage: /eventforge status|events|pending|runs|show <id>|replay <id>"
+_ROWS = 10
 
 
 def handle_command(plane: Plane, raw_args: str) -> str:
@@ -23,11 +28,201 @@ def _dispatch(plane: Plane, raw_args: str) -> str:
         return _status(plane)
     if command == "events":
         return _events(plane)
+    if command == "pending":
+        return _pending(plane)
+    if command == "runs":
+        return _runs(plane)
+    if command == "show":
+        if len(parts) < 2:
+            return "Usage: /eventforge show <id>"
+        return _show(plane, parts[1])
     if command == "replay":
         if len(parts) < 2:
             return "Usage: /eventforge replay <event-id>"
         return _replay(plane, parts[1])
-    return "Usage: /eventforge status|events|replay <id>"
+    return _USAGE
+
+
+def _pending(plane: Plane) -> str:
+    """Action proposals and validated connector drafts that wait for a decision."""
+
+    try:
+        ready(plane)
+        actions = plane.client.request("GET", scoped(plane, "/actions"))
+    except ControlPlaneError as exc:
+        return f"EventForge pending: unavailable. {exc}"
+    if not isinstance(actions, list):
+        return "EventForge pending: the control plane did not return a list."
+    waiting = sorted(
+        (item for item in _dicts(actions) if item.get("status") == "pending"),
+        key=lambda item: str(item.get("createdAt") or ""),
+    )
+    try:
+        drafts = [
+            job
+            for job in _ours(plane, plane.client.request("GET", scoped(plane, "/forge")))
+            if job.get("status") == "validated"
+        ]
+    except Exception:
+        drafts = None
+    if not waiting and drafts == []:
+        return "EventForge pending: nothing is waiting for a decision."
+    lines = [f"EventForge pending: {len(waiting)} action(s). Quoted text is untrusted."]
+    for item in waiting[:_ROWS]:
+        lines.append(
+            f"- action {_word(item.get('id'))} risk={_word(item.get('risk'))} "
+            f"version={_word(item.get('version'))} expires={_word(item.get('expiresAt'))} "
+            f"repository={_repository(item)} {quoted(item.get('title') or '', 120)}"
+        )
+    if len(waiting) > _ROWS:
+        lines.append(f"... {len(waiting) - _ROWS} more.")
+    if drafts is None:
+        lines.append("Connector drafts could not be read.")
+    elif drafts:
+        lines.append(f"{len(drafts)} connector draft(s):")
+        lines.extend(
+            f"- forge {_word(job.get('id'))} {quoted(job.get('prompt') or '', 120)}"
+            for job in drafts[:_ROWS]
+        )
+        if len(drafts) > _ROWS:
+            lines.append(f"... {len(drafts) - _ROWS} more.")
+    lines.append("Details: /eventforge show <id>")
+    return "\n".join(lines)
+
+
+def _runs(plane: Plane) -> str:
+    try:
+        runs = workspace_runs(plane, plane.settings.workspace_id)
+    except ControlPlaneError as exc:
+        return f"EventForge runs: unavailable. {exc}"
+    if not runs:
+        return "EventForge runs: none recorded."
+    lines = ["EventForge runs, newest first. Quoted text is untrusted."]
+    for run in runs[:_ROWS]:
+        line = f"- {_word(run.get('id'))} {_run_state(run)}"
+        if run.get("summary"):
+            line += f" {quoted(run.get('summary'), 160)}"
+        lines.append(line)
+    if len(runs) > _ROWS:
+        lines.append(f"... {len(runs) - _ROWS} more.")
+    return "\n".join(lines)
+
+
+def _show(plane: Plane, item_id: str) -> str:
+    """One action, run, or connector draft of the configured workspace."""
+
+    try:
+        ready(plane)
+        actions = plane.client.request("GET", scoped(plane, "/actions"))
+    except ControlPlaneError as exc:
+        return f"EventForge show: unavailable. {exc}"
+    action = _find(actions, item_id)
+    if action is not None:
+        return _show_action(action)
+    unread = []
+    try:
+        run = _find(workspace_runs(plane, plane.settings.workspace_id), item_id)
+    except Exception:
+        run = None
+        unread.append("runs")
+    if run is not None:
+        return _show_run(run)
+    try:
+        job = _find(_ours(plane, plane.client.request("GET", scoped(plane, "/forge"))), item_id)
+    except Exception:
+        job = None
+        unread.append("connector drafts")
+    if job is not None:
+        return _show_forge(job)
+    if _find(_optional(plane, "/events"), item_id) is not None:
+        return f"That id is an event. Use /eventforge replay {_word(item_id)}."
+    missed = f" Could not read {' or '.join(unread)}." if unread else ""
+    return f"EventForge show: nothing with id {_word(item_id)}.{missed}"
+
+
+def _show_action(action: dict[str, Any]) -> str:
+    lines = [
+        f"EventForge action {_word(action.get('id'))}. Quoted text is untrusted.",
+        f"status={_word(action.get('status'))} risk={_word(action.get('risk'))} "
+        f"version={_word(action.get('version'))} type={_word(action.get('type'))}",
+        f"repository={_repository(action)} capabilities={_words(action.get('requiredCapabilities'))}",
+        f"event={_word(action.get('eventId'))} created={_word(action.get('createdAt'))} "
+        f"expires={_word(action.get('expiresAt'))}",
+        f"title {quoted(action.get('title') or '', 200)}",
+    ]
+    if action.get("diff"):
+        lines.append(f"proposal {quoted(action.get('diff'), 1500)}")
+    if action.get("reviewer"):
+        lines.append(
+            f"decided by {quoted(action.get('reviewer'), 80)} at {_word(action.get('decidedAt'))}"
+        )
+    if action.get("decisionReason"):
+        lines.append(f"reason {quoted(action.get('decisionReason'), 500)}")
+    return "\n".join(lines)
+
+
+def _show_run(run: dict[str, Any]) -> str:
+    lines = [
+        f"EventForge run {_word(run.get('id'))}. Quoted text is untrusted.",
+        f"status={_run_state(run)}",
+        f"event={_word(run.get('eventId'))} workflow={_word(run.get('workflowId'))}",
+        f"started={_word(run.get('startedAt'))} finished={_word(run.get('finishedAt'))}",
+    ]
+    if run.get("summary"):
+        lines.append(f"summary {quoted(run.get('summary'), 800)}")
+    result = run.get("structuredResult")
+    if isinstance(result, dict):
+        findings = result.get("findings")
+        if isinstance(findings, list):
+            lines.extend(f"finding {quoted(finding, 200)}" for finding in findings[:5])
+            if len(findings) > 5:
+                lines.append(f"... {len(findings) - 5} more findings.")
+    if run.get("actionProposalId"):
+        lines.append(f"proposal: /eventforge show {_word(run.get('actionProposalId'))}")
+    return "\n".join(lines)
+
+
+def _show_forge(job: dict[str, Any]) -> str:
+    validation = job.get("validation")
+    passed = validation.get("passed") if isinstance(validation, dict) else None
+    return "\n".join(
+        [
+            f"EventForge connector draft {_word(job.get('id'))}. Quoted text is untrusted.",
+            f"status={_word(job.get('status'))} validation={'passed' if passed is True else 'not passed'}",
+            f"capabilities={_words(job.get('requestedScopes'))}",
+            f"request {quoted(job.get('prompt') or '', 800)}",
+        ]
+    )
+
+
+def _run_state(run: dict[str, Any]) -> str:
+    state = _word(run.get("status"))
+    if run.get("status") == "failed" and str(run.get("summary") or "").startswith(NOT_STARTED):
+        return f"{state} (not started)"
+    return state
+
+
+def _word(value: Any) -> str:
+    """A short field from the control plane: cleaned, cut, and never empty."""
+
+    return "-" if value is None or value == "" else clean_name(value, 80)
+
+
+def _words(values: Any) -> str:
+    if not isinstance(values, list):
+        return "-"
+    return ", ".join(_word(value) for value in values[:12]) or "none"
+
+
+def _repository(action: dict[str, Any]) -> str:
+    resources = action.get("resources")
+    repository = resources.get("repository") if isinstance(resources, dict) else None
+    return quoted(repository, 120) if repository else "none"
+
+
+def _ours(plane: Plane, jobs: Any) -> list[dict[str, Any]]:
+    workspace = plane.settings.workspace_id
+    return [job for job in _dicts(jobs) if job.get("workspaceId", workspace) == workspace]
 
 
 def _status(plane: Plane) -> str:
@@ -61,8 +256,8 @@ def _events(plane: Plane) -> str:
         if not isinstance(event, dict):
             continue
         lines.append(
-            f"- {event.get('id')} {event.get('signatureStatus')} "
-            f"{event.get('provider')}:{event.get('topic')}"
+            f"- {_word(event.get('id'))} {_word(event.get('signatureStatus'))} "
+            f"{_word(event.get('provider'))}:{_word(event.get('topic'))}"
         )
     if len(events) > 10:
         lines.append(f"... {len(events) - 10} more.")
@@ -89,8 +284,9 @@ def _replay(plane: Plane, event_id: str) -> str:
     preview = json.dumps(payload, default=str)[:800] if isinstance(payload, dict) else ""
     lines = [
         f"EventForge replay {event.get('id')}",
-        f"signature={event.get('signatureStatus')} {event.get('provider')}:{event.get('topic')}",
-        f"workspace={event.get('workspaceId')} repository={event.get('repository') or '-'}",
+        f"signature={_word(event.get('signatureStatus'))} "
+        f"{_word(event.get('provider'))}:{_word(event.get('topic'))}",
+        f"workspace={_word(event.get('workspaceId'))} repository={_word(event.get('repository'))}",
         "This is a read-only view of the stored event. It does not re-run a workflow or approve an action.",
     ]
     if preview and verified:
@@ -112,7 +308,8 @@ def _replay(plane: Plane, event_id: str) -> str:
     if notes:
         lines.append("audit:")
         lines.extend(
-            f"- {item.get('createdAt') or '-'} {item.get('kind') or '-'} {item.get('message')}"
+            f"- {_word(item.get('createdAt'))} {_word(item.get('kind'))} "
+            f"{clean_name(item.get('message') or '', 300)}"
             for item in notes[:_AUDIT_LIMIT]
         )
         if len(notes) > _AUDIT_LIMIT:

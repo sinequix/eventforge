@@ -123,7 +123,7 @@ class HookTest(unittest.TestCase):
     def test_register_records_tools_hooks_command_and_skill(self):
         ctx = _FakeCtx()
         plugin.register(ctx)
-        self.assertEqual(len(ctx.tools), 10)
+        self.assertEqual(len(ctx.tools), 12)
         self.assertIn("ef_list_pending_actions", [tool["name"] for tool in ctx.tools])
         self.assertEqual(
             {name for name, _callback in ctx.hooks},

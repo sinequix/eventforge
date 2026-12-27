@@ -57,6 +57,8 @@ Leave that process running. The bundle stops the embedded plane when its stdin c
 | `ef_list_events`          | `GET /events`                | Read-only; newest events as untrusted digests  |
 | `ef_list_pending_actions` | `GET /actions`               | Read-only; pending proposals and their ids     |
 | `ef_list_workflows`       | `GET /workflows`             | Read-only                                      |
+| `ef_list_runs`            | `GET /runs`, `/workflows`    | Read-only; newest runs of the workspace        |
+| `ef_list_audit`           | `GET /audit`                 | Read-only; newest audit entries                |
 
 Every tool with side effects asks first. The read-only tools never prompt. Each tool declares which it is (`side_effect` in `tools.py`), and the gated set is derived from that.
 
@@ -74,6 +76,9 @@ Every tool with side effects asks first. The read-only tools never prompt. Each 
 
 - `/eventforge status` shows the health check.
 - `/eventforge events` lists recent events.
+- `/eventforge pending` lists action proposals and validated connector drafts that wait for a decision.
+- `/eventforge runs` lists the newest agent runs of the configured workspace, including queued ones and ones that never started.
+- `/eventforge show <id>` prints one action, run, or connector draft. These commands only read, show at most 10 rows per list, and clean and quote provider text.
 - `/eventforge replay <id>` prints one stored event and related audit lines. It does not re-run a workflow.
 - The skill `eventforge:triage` tells the model to investigate read-only and to wait for Hermes approval before the gated tools.
 
