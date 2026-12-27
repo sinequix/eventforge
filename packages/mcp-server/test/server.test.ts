@@ -60,6 +60,10 @@ describe("EventForge MCP tool registry", () => {
       { name: "list_runs", arguments: {} },
       { name: "list_pending_actions", arguments: {} },
       { name: "list_audit_entries", arguments: { limit: 5 } },
+      {
+        name: "get_action",
+        arguments: { actionId: "00000000-0000-4000-8000-000000000003" },
+      },
     ];
 
     for (const call of toolCalls) {

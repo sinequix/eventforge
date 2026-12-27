@@ -1078,6 +1078,17 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     expireProposals();
     return sendPage(request, reply, (workspaceId) => store.actions(workspaceId));
   });
+  app.get("/actions/:id", async (request, reply) => {
+    expireProposals();
+    const action = store.actionById((request.params as { id: string }).id);
+    if (!action) return reply.status(404).send({ error: "Action not found" });
+    const workspaceId =
+      store.workflowById(action.workflowId)?.workspaceId ??
+      store.eventById(action.eventId)?.workspaceId;
+    if (!ownsWorkspace(request, workspaceId ?? ""))
+      return reply.status(403).send({ error: "Cannot read another workspace action." });
+    return action;
+  });
   app.get("/audit", async (request, reply) =>
     sendPage(request, reply, (workspaceId) => store.auditEntries(workspaceId)),
   );

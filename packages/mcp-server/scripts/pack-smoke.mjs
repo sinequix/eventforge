@@ -71,10 +71,10 @@ try {
     // Closing the client stops the server it started, also after a failure.
     await client.close();
   }
-  if (tools.tools.length !== 12)
-    throw new Error(`Expected 12 MCP tools, found ${tools.tools.length}.`);
+  if (tools.tools.length !== 13)
+    throw new Error(`Expected 13 MCP tools, found ${tools.tools.length}.`);
 
-  console.log(`Packed and initialized ${packageJson.name}@${packageJson.version} with 12 tools.`);
+  console.log(`Packed and initialized ${packageJson.name}@${packageJson.version} with 13 tools.`);
 } finally {
   await rm(scratch, { recursive: true, force: true });
 }

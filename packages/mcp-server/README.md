@@ -2,7 +2,7 @@
 
 The EventForge MCP server exposes policy-gated event, memory, agent-run, approval, and connector-forging tools to Codex.
 
-For triage, `list_runs`, `list_pending_actions` and `list_audit_entries` are read-only. `list_events` withholds the payloads of unverified events unless `includeUnverifiedPayloads` is true.
+For triage, `list_runs`, `list_pending_actions` and `list_audit_entries` are read-only. `get_action` reads one proposal in full, with its provider-derived text marked as untrusted; `approve_action` needs the version it returns in order to approve, and accepts a reason. `list_events` withholds the payloads of unverified events unless `includeUnverifiedPayloads` is true.
 
 The self-started servers exit on `SIGTERM` and when their parent process goes away; set `EVENTFORGE_EXIT_WITH_PARENT=false` to keep a deliberately detached one running.
 
