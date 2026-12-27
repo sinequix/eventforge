@@ -23,5 +23,5 @@ Use this skill when the user asks Hermes to look at an EventForge event, a CI fa
 ## Do not
 
 - Do not claim an action is approved because a tool returned.
-- Do not retry a denied `ef_approve_action`, `ef_approve_forge`, `ef_forge_mcp`, or `ef_spawn_subagent` in a way that avoids the Hermes prompt.
+- Do not retry a denied `ef_approve_action`, `ef_approve_forge`, `ef_emit_event`, `ef_forge_mcp`, `ef_listen_for_webhook`, or `ef_spawn_subagent` in a way that avoids the Hermes prompt.
 - Do not start tunnels or the control plane from a cron job or a messaging-gateway turn. Tell the user the plane is down and stop.

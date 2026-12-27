@@ -80,7 +80,8 @@ it("records a successful waitlist join", async () => {
   vi.stubGlobal(
     "fetch",
     vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ accepted: true, alreadyRegistered: false }), {
+      // The extra field checks that nothing about membership reaches the page or analytics.
+      new Response(JSON.stringify({ accepted: true, alreadyRegistered: true }), {
         status: 202,
         headers: { "content-type": "application/json" },
       }),
@@ -89,9 +90,9 @@ it("records a successful waitlist join", async () => {
   const { form, container, cleanup } = renderForm();
   await submit(form, { email: "you@company.com", consent: true });
   expect(captureEvent).toHaveBeenNthCalledWith(1, "waitlist_submit_started", { source: "landing" });
-  expect(captureEvent).toHaveBeenNthCalledWith(2, "waitlist_submitted", {
-    already_registered: false,
-  });
-  expect(container.textContent).toContain("You are on the list.");
+  expect(captureEvent).toHaveBeenNthCalledWith(2, "waitlist_submitted");
+  expect(container.textContent).toContain(
+    "You are on the list. We will send the next useful update, not a noisy newsletter.",
+  );
   cleanup();
 });

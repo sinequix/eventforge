@@ -242,6 +242,24 @@ visible deployment blocker, not a zero-tax fallback.
 | `EVENTFORGE_DEMO_MODE`        | `true` in standalone mode     | Enables deterministic provider fixtures                  |
 | `EVENTFORGE_RUNNER`           | `demo` in standalone mode     | `demo` or the explicitly configured Codex runner         |
 
+### Desktop app
+
+| Variable               | Default                 | Meaning                                                                   |
+| ---------------------- | ----------------------- | ------------------------------------------------------------------------- |
+| `EVENTFORGE_API_URL`   | `http://127.0.0.1:4310` | Control plane the desktop app talks to: `http` or `https`, no credentials |
+| `EVENTFORGE_API_TOKEN` | Empty                   | Bearer token for a local plane that requires one, see the table below     |
+
+The desktop main process sends the token to the `EVENTFORGE_API_URL` origin only
+and does not hand it to the console. With a token set, plain `http` is accepted
+only for a loopback host (`localhost`, `127.0.0.0/8` or `[::1]`): any other host
+needs `https`, or the app shows an error and does not start. The app does not
+follow redirects. Both variables
+are read from the environment that launches the app, so set them there; an app
+opened from the Finder or a desktop launcher does not see your shell profile.
+
+The app also serves its local memory at `http://127.0.0.1:4311`. If that port is
+taken, the app opens with a warning and without that service.
+
 ### Local control plane and console
 
 | Variable                     | Meaning                                                                                         |

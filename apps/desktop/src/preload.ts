@@ -3,7 +3,10 @@ import { contextBridge, ipcRenderer } from "electron";
 contextBridge.exposeInMainWorld(
   "eventforgeDesktop",
   Object.freeze({
-    localDaemonUrl: "http://127.0.0.1:4311",
+    // Empty when the daemon did not start: its port then belongs to another process.
+    localDaemonUrl: process.argv.includes("--eventforge-no-local-daemon")
+      ? ""
+      : "http://127.0.0.1:4311",
     controlPlaneUrl: process.env.EVENTFORGE_API_URL ?? "http://127.0.0.1:4310",
     platform: process.platform,
     request: (

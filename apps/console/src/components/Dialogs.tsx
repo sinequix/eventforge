@@ -23,6 +23,7 @@ export function ApprovalDialog({
     <div className="dialog-backdrop fixed inset-0 z-20 grid place-items-center p-5">
       <section
         ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="approval-title"
@@ -125,6 +126,7 @@ export function ForgeReviewDialog({
     <div className="dialog-backdrop fixed inset-0 z-20 grid place-items-center p-5">
       <section
         ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="forge-review-title"

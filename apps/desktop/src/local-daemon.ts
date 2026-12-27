@@ -3,6 +3,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import Fastify from "fastify";
 
+/** Another process holds the daemon port. The app can run without the daemon. */
+export class DaemonPortInUseError extends Error {}
+
 export class LocalMemoryDaemon {
   readonly database: DatabaseSync;
   readonly app = Fastify({ logger: false });
@@ -35,7 +38,7 @@ export class LocalMemoryDaemon {
       const code =
         error && typeof error === "object" && "code" in error ? String(error.code) : undefined;
       if (code === "EADDRINUSE")
-        throw new Error(
+        throw new DaemonPortInUseError(
           `Local daemon port ${port} is already in use. Close the other EventForge instance or free the port.`,
         );
       throw error;

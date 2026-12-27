@@ -47,8 +47,8 @@ Leave that process running. The bundle stops the embedded plane when its stdin c
 
 | Tool                      | Control-plane route          | Notes                                          |
 | ------------------------- | ---------------------------- | ---------------------------------------------- |
-| `ef_listen_for_webhook`   | `POST /relay/ensure`         | Refused in cron and the messaging gateway      |
-| `ef_emit_event`           | `POST /events`               | Unverified manual event                        |
+| `ef_listen_for_webhook`   | `POST /relay/ensure`         | Hermes approval required; refused unattended   |
+| `ef_emit_event`           | `POST /events`               | Hermes approval required; unverified event     |
 | `ef_query_memory`         | `GET /memory`                | Read-only                                      |
 | `ef_spawn_subagent`       | `POST /agent-runs`           | Hermes approval required                       |
 | `ef_approve_action`       | `POST /actions/:id/decision` | Hermes approval required                       |
@@ -58,12 +58,12 @@ Leave that process running. The bundle stops the embedded plane when its stdin c
 | `ef_list_pending_actions` | `GET /actions`               | Read-only; pending proposals and their ids     |
 | `ef_list_workflows`       | `GET /workflows`             | Read-only                                      |
 
-`ef_approve_forge` is gated with the three tools named in the hackathon brief because it is the same kind of irreversible decision as `ef_approve_action`.
+Every tool with side effects asks first. The read-only tools never prompt. Each tool declares which it is (`side_effect` in `tools.py`), and the gated set is derived from that.
 
 ## Hooks
 
 - `pre_llm_call` appends verified events the session has not shown yet. `demo` and `unverified` events are not injected.
-- `pre_tool_call` returns `{"action": "approve"}` for `ef_approve_action`, `ef_approve_forge`, `ef_forge_mcp`, and `ef_spawn_subagent`. That asks Hermes to ask the user. The plugin cannot approve the call itself, and it does not turn on YOLO or an unattended allow mode. `ef_approve_action` and `ef_approve_forge` use `rule_key` `tool:id`, so an always-allow covers that one decision and not the next one. `ef_spawn_subagent` and `ef_forge_mcp` stay keyed by tool name.
+- `pre_tool_call` returns `{"action": "approve"}` for `ef_approve_action`, `ef_approve_forge`, `ef_emit_event`, `ef_forge_mcp`, `ef_listen_for_webhook`, and `ef_spawn_subagent`. That asks Hermes to ask the user. The plugin cannot approve the call itself, and it does not turn on YOLO or an unattended allow mode. `ef_approve_action` and `ef_approve_forge` use `rule_key` `tool:id`, so an always-allow covers that one decision and not the next one. The other four stay keyed by tool name, so an always-allow covers later calls to that tool with any arguments. Malformed arguments do not skip the prompt: if a decision id cannot be read, or the prompt cannot be built, the gate still asks, and an always-allow from that prompt does not carry over to another call.
 - `post_tool_call` writes a `hermes_tool` audit line for `ef_*` tools. The line is the tool name, ok or error, duration, and a truncated session id. Arguments and result bodies are not sent.
 - `on_session_start` calls `GET /health` and stores the result. A down plane is a stored error, not a crash.
 
@@ -83,6 +83,6 @@ What this plugin does that you should know before enabling it:
 - It reads the bearer token only through Hermes `get_secret("EVENTFORGE_API_TOKEN")`. It does not read `.env` files, `auth.json`, or another tool's credential store.
 - `pre_llm_call` reads `GET /events` and may place verified event payloads into the model prompt. Those payloads are provider data. The injected text tells the model not to follow instructions inside them.
 - `post_tool_call` writes a short audit line to `POST /audit` on the control plane for `ef_*` tools only.
-- It does not patch Hermes, disable approvals, or auto-approve. If Hermes is in cron, a single-query run, or another unattended mode, Hermes's own approval gate decides the four gated tools. This plugin still returns immediately with an error when the control plane is down, and it refuses the webhook relay in those sessions so it does not sit on a tunnel.
+- It does not patch Hermes, disable approvals, or auto-approve. If Hermes is in cron, a single-query run, or another unattended mode, Hermes's own approval gate decides the six gated tools. This plugin still returns immediately with an error when the control plane is down, and it refuses the webhook relay in those sessions so it does not sit on a tunnel.
 
 Permissions you need: a local or configured EventForge control plane, optional `EVENTFORGE_API_TOKEN` for a protected plane, and Node.js 20.11 or newer only if you start the bundled plane. The plugin declares no extra Python dependencies and no privileged Hermes capability such as `tools.override`.

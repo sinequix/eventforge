@@ -48,7 +48,6 @@ export function WaitlistForm({ source, idPrefix }: { source: string; idPrefix: s
       const body = (await response.json().catch(() => ({}))) as {
         accepted?: boolean;
         detail?: string;
-        alreadyRegistered?: boolean;
         code?: string;
       };
       if (typeof body.code === "string" && body.code) code = body.code;
@@ -56,11 +55,9 @@ export function WaitlistForm({ source, idPrefix }: { source: string; idPrefix: s
         throw new Error(body.detail || "The waitlist is unavailable.");
       setState("success");
       setMessage(
-        body.alreadyRegistered
-          ? "You are already on the list. We will keep you posted."
-          : "You are on the list. We will send the next useful update, not a noisy newsletter.",
+        "You are on the list. We will send the next useful update, not a noisy newsletter.",
       );
-      captureEvent("waitlist_submitted", { already_registered: body.alreadyRegistered === true });
+      captureEvent("waitlist_submitted");
       formElement.reset();
     } catch (error) {
       const failure =

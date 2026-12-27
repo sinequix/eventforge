@@ -157,6 +157,18 @@ describe("operations console", () => {
     expect(container.textContent).not.toContain("demo unavailable");
   });
 
+  it("leaves focus where it is when the dashboard refreshes under an open dialog", async () => {
+    act(() => root.render(<App />));
+    await flush();
+    act(() => button("Patch CI").click());
+    button("Approve action").focus();
+
+    act(() => button("Refresh").click());
+    await flush();
+    expect(mockApi.events).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(button("Approve action"));
+  });
+
   it("retains successful data when a later refresh fails", async () => {
     mockApi.events
       .mockResolvedValueOnce([event])
