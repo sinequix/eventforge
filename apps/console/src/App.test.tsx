@@ -8,6 +8,7 @@ const mockApi = vi.hoisted(() => ({
   runs: vi.fn(),
   audit: vi.fn(),
   memory: vi.fn(),
+  workflows: vi.fn(),
   connectors: vi.fn(),
   forges: vi.fn(),
   demo: vi.fn(),
@@ -98,6 +99,7 @@ beforeEach(() => {
   mockApi.runs.mockResolvedValue([run]);
   mockApi.audit.mockResolvedValue([audit]);
   mockApi.memory.mockResolvedValue([memory]);
+  mockApi.workflows.mockResolvedValue([]);
   mockApi.connectors.mockResolvedValue([connector]);
   mockApi.forges.mockResolvedValue([forge]);
   mockApi.demo.mockResolvedValue({ ok: true });

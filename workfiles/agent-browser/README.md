@@ -442,3 +442,8 @@ Reusable pattern: block `challenges.cloudflare.com` to see the bot-check alert, 
   entry in a scrolling area.
 - "Export JSON" downloads the entries that match, in the browser and in the
   desktop app.
+
+## 2026-12-27 — workflows and policy (not yet run)
+
+- "Workflows & policy" lists every workflow with its trigger and approval mode;
+  opening one shows its allowlists. Nothing there can be edited.

@@ -8,6 +8,7 @@ import {
   type ForgeItem,
   type MemoryItem,
   type RunItem,
+  type WorkflowItem,
 } from "./api";
 
 export type Resource<T> = {
@@ -25,6 +26,7 @@ type DashboardResources = {
   memory: Resource<MemoryItem[]>;
   connectors: Resource<ConnectorItem[]>;
   forges: Resource<ForgeItem[]>;
+  workflows: Resource<WorkflowItem[]>;
 };
 
 type ResourceKey = keyof DashboardResources;
@@ -50,6 +52,7 @@ const initial: DashboardResources = {
   memory: empty<MemoryItem[]>([]),
   connectors: empty<ConnectorItem[]>([]),
   forges: empty<ForgeItem[]>([]),
+  workflows: empty<WorkflowItem[]>([]),
 };
 
 const loaders = {
@@ -60,6 +63,7 @@ const loaders = {
   memory: api.memory,
   connectors: api.connectors,
   forges: api.forges,
+  workflows: api.workflows,
 } satisfies {
   [K in ResourceKey]: (signal?: AbortSignal) => Promise<DashboardResources[K]["data"]>;
 };

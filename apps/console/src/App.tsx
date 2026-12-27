@@ -26,6 +26,7 @@ import { EventInspector } from "./components/EventInspector";
 import { relativeTime } from "./components/format";
 import { ThemeControl } from "./components/ThemeControl";
 import { Panel, ResourceBoundary } from "./components/ui";
+import { WorkflowsPanel } from "./components/WorkflowsPanel";
 import { type ConnectionStatus, useDashboard } from "./use-dashboard";
 
 function providerColor(provider: string): string {
@@ -446,6 +447,9 @@ export default function App() {
             </div>
           </Panel>
           <AuditPanel resource={resources.audit} />
+        </section>
+        <section className="mt-5 grid items-start gap-5 xl:grid-cols-2">
+          <WorkflowsPanel resource={resources.workflows} />
         </section>
       </section>
       {selectedAction && (

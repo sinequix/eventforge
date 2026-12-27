@@ -283,6 +283,35 @@ const parseRun: Parser<RunItem> = (value) => {
     eventId: optionalString(item.eventId, "run.eventId"),
   };
 };
+const parseWorkflow: Parser<WorkflowItem> = (value) => {
+  const item = record(value, "workflow");
+  const trigger = record(item.trigger, "workflow.trigger");
+  const policy = record(item.policy, "workflow.policy");
+  if (typeof item.enabled !== "boolean")
+    throw new ApiError("Invalid response field: workflow.enabled.");
+  const list = (field: string) => strings(policy[field], `workflow.policy.${field}`);
+  return {
+    id: string(item.id, "workflow.id"),
+    name: string(item.name, "workflow.name"),
+    enabled: item.enabled,
+    trigger: {
+      provider: string(trigger.provider, "workflow.trigger.provider"),
+      topic: string(trigger.topic, "workflow.trigger.topic"),
+    },
+    filters: record(item.filters, "workflow.filters"),
+    agentProfile: string(item.agentProfile, "workflow.agentProfile"),
+    memoryScope: string(item.memoryScope, "workflow.memoryScope"),
+    policy: {
+      version: optionalNumber(policy.version, "workflow.policy.version"),
+      approvalMode: string(policy.approvalMode, "workflow.policy.approvalMode"),
+      allowedCapabilities: list("allowedCapabilities"),
+      allowedRepositories: list("allowedRepositories"),
+      allowedPaths: list("allowedPaths"),
+      allowedDomains: list("allowedDomains"),
+      allowedProviders: list("allowedProviders"),
+    },
+  };
+};
 const parseIngest: Parser<IngestResult> = (value) => {
   const item = record(value, "event intake");
   return {
@@ -364,6 +393,8 @@ export const api = {
   actions: (signal?: AbortSignal) => request("/actions", array(parseAction, "actions"), { signal }),
   runs: (signal?: AbortSignal) => request("/runs", array(parseRun, "runs"), { signal }),
   audit: (signal?: AbortSignal) => request("/audit", array(parseAudit, "audit"), { signal }),
+  workflows: (signal?: AbortSignal) =>
+    request("/workflows", array(parseWorkflow, "workflows"), { signal }),
   memory: (signal?: AbortSignal) =>
     request("/memory?q=CI", array(parseMemory, "memory"), { signal }),
   connectors: (signal?: AbortSignal) =>
@@ -444,6 +475,24 @@ export type RunItem = {
   eventId?: string;
 };
 export type IngestResult = { duplicate: boolean; runs?: RunItem[] };
+export type WorkflowItem = {
+  id: string;
+  name: string;
+  enabled: boolean;
+  trigger: { provider: string; topic: string };
+  filters: Record<string, unknown>;
+  agentProfile: string;
+  memoryScope: string;
+  policy: {
+    version?: number;
+    approvalMode: string;
+    allowedCapabilities: string[];
+    allowedRepositories: string[];
+    allowedPaths: string[];
+    allowedDomains: string[];
+    allowedProviders: string[];
+  };
+};
 export type AuditItem = {
   id: string;
   kind: string;
