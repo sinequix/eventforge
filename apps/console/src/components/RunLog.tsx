@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Bot } from "lucide-react";
 import type { RunItem } from "../api";
 import type { Resource } from "../use-dashboard";
-import { relativeTime } from "./format";
+import { relativeTime, runStatus } from "./format";
 import { Panel, ResourceBoundary, ViewAll } from "./ui";
 
 const PREVIEW = 4;
@@ -32,7 +32,7 @@ export function RunLog({
               onClick={() => onOpen(run)}
             >
               <span className="mb-2 flex items-center justify-between">
-                <span className="status-pill status-demo">{run.status.replaceAll("_", " ")}</span>
+                <span className="status-pill status-demo">{runStatus(run)}</span>
                 <span className="muted-text text-xs">{relativeTime(run.startedAt)}</span>
               </span>
               <span className="secondary-text line-clamp-2 text-sm leading-5">

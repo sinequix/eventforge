@@ -1,35 +1,78 @@
 import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { expect, it } from "vitest";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { WorkflowItem } from "../api";
 import { WorkflowsPanel } from "./WorkflowsPanel";
 
-const workflow = {
+const workflow: WorkflowItem = {
   id: "w1",
-  name: "CI investigator",
-  enabled: true,
-  trigger: { provider: "github", topic: "check_run" },
+  name: "Investigate Sentry issues",
+  enabled: false,
+  trigger: { provider: "sentry", topic: "issue" },
   filters: {},
-  agentProfile: "ci-investigator",
+  agentProfile: "alert-responder",
   memoryScope: "project",
   policy: {
-    version: 2,
+    version: 1,
     approvalMode: "approval_required",
-    allowedCapabilities: ["read", "write_files"],
+    allowedCapabilities: ["read"],
     allowedRepositories: [],
     allowedPaths: [],
     allowedDomains: [],
-    allowedProviders: ["github"],
+    allowedProviders: ["sentry"],
   },
 };
 
-it("shows each workflow's policy without any control to change it", () => {
+let container: HTMLDivElement;
+let root: Root;
+const onSetEnabled = vi.fn<(item: WorkflowItem, enabled: boolean) => Promise<void>>();
+
+beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-  const container = document.createElement("div");
-  const root = createRoot(container);
-  act(() => root.render(<WorkflowsPanel resource={{ data: [workflow], loading: false }} />));
-  expect(container.textContent).toContain("github:check_run · approval required");
-  expect(container.textContent).toContain("read, write files");
-  expect(container.textContent).toContain("None");
-  expect(container.querySelector("button, input, select")).toBeNull();
-  act(() => root.unmount());
+  onSetEnabled.mockReset().mockResolvedValue(undefined);
+  container = document.createElement("div");
+  root = createRoot(container);
+});
+
+afterEach(() => act(() => root.unmount()));
+
+const show = (item: WorkflowItem) =>
+  act(() =>
+    root.render(
+      <WorkflowsPanel resource={{ data: [item], loading: false }} onSetEnabled={onSetEnabled} />,
+    ),
+  );
+
+const click = (label: string) =>
+  act(async () => {
+    Array.from(container.querySelectorAll("button"))
+      .find((item) => item.textContent === label)!
+      .click();
+  });
+
+describe("workflows panel", () => {
+  it("shows each workflow's policy", () => {
+    show(workflow);
+    expect(container.textContent).toContain("sentry:issue · approval required");
+    expect(container.textContent).toContain("None");
+    expect(container.querySelector("input, select")).toBeNull();
+  });
+
+  it("says what enabling does before it enables", async () => {
+    show(workflow);
+    await click("Enable workflow");
+    expect(onSetEnabled).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("hourly agent-run quota");
+    expect(container.textContent).toContain("It can only read.");
+    await click("Confirm enable");
+    expect(onSetEnabled).toHaveBeenCalledWith(workflow, true);
+  });
+
+  it("disables at once and shows a refusal beside the workflow", async () => {
+    onSetEnabled.mockRejectedValue(new Error("Owner role required."));
+    show({ ...workflow, enabled: true });
+    await click("Disable workflow");
+    expect(onSetEnabled).toHaveBeenCalledWith({ ...workflow, enabled: true }, false);
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe("Owner role required.");
+  });
 });

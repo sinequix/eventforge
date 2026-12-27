@@ -66,6 +66,7 @@ export default function App() {
   const [openedRun, setOpenedRun] = useState<RunItem>();
   const [retryFailure, setRetryFailure] = useState<string>();
   const [retryNote, setRetryNote] = useState<string>();
+  const [cancelFailure, setCancelFailure] = useState<string>();
 
   const locked = needsApiToken(Object.values(resources));
   const promptTooShort = forgePrompt.trim().length < MIN_PROMPT;
@@ -85,11 +86,35 @@ export default function App() {
   const currentForge = openedForge && forges.find((job) => job.id === openedForge.id);
   const currentEvent =
     inspected && (state.events.find((event) => event.id === inspected.id) ?? inspected);
-  const currentRun = openedRun && (state.runs.find((run) => run.id === openedRun.id) ?? openedRun);
+  const listedRun = openedRun && state.runs.find((run) => run.id === openedRun.id);
+  // A cancellation the list does not show yet, because the refresh after it failed, still counts.
+  const currentRun =
+    openedRun?.cancelledAt && !listedRun?.cancelledAt ? openedRun : (listedRun ?? openedRun);
   const openRun = (run: RunItem) => {
     setRetryFailure(undefined);
     setRetryNote(undefined);
+    setCancelFailure(undefined);
     setOpenedRun(run);
+  };
+  const cancelTarget =
+    currentRun?.status === "queued" || currentRun?.status === "running" ? currentRun.id : undefined;
+  const cancelRun = (reason?: string) => {
+    if (!cancelTarget) return;
+    void perform(`cancel:${cancelTarget}`, async () => {
+      setCancelFailure(undefined);
+      let run: RunItem;
+      try {
+        run = await api.cancelRun(cancelTarget, reason);
+      } catch (caught) {
+        setCancelFailure(caught instanceof Error ? caught.message : "Operation failed.");
+        // A refusal means the run moved on, so show where it is now.
+        await refresh();
+        return;
+      }
+      setRetryNote("The run was cancelled.");
+      setOpenedRun(run);
+      await refresh();
+    });
   };
   const retryTarget =
     currentRun?.status === "failed" && currentRun.workflowId && currentRun.eventId
@@ -416,7 +441,13 @@ export default function App() {
         </section>
         <section className="mt-5 grid items-start gap-5 xl:grid-cols-2">
           <DecisionHistory resource={resources.actions} onOpen={openAction} />
-          <WorkflowsPanel resource={resources.workflows} />
+          <WorkflowsPanel
+            resource={resources.workflows}
+            onSetEnabled={async (workflow, enabled) => {
+              await api.setWorkflowEnabled(workflow.id, enabled);
+              await refresh();
+            }}
+          />
           <MemoryPanel />
           <RuntimePanel health={resources.health} relay={resources.relay} />
         </section>
@@ -447,6 +478,9 @@ export default function App() {
           )}
           retryFailure={retryFailure}
           note={retryNote}
+          onCancel={cancelTarget ? cancelRun : undefined}
+          cancelling={cancelTarget !== undefined && isBusy(`cancel:${cancelTarget}`)}
+          cancelFailure={cancelFailure}
           event={state.events.find((event) => event.id === currentRun.eventId)}
           action={state.actions.find((action) => action.id === currentRun.actionProposalId)}
           // One dialog at a time: the run closes as the linked record opens.

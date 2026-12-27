@@ -1,5 +1,10 @@
 const UNKNOWN = "unknown time";
 
+/** A cancelled run is stored as failed, and is not one. */
+export function runStatus(run: { status: string; cancelledAt?: string }): string {
+  return run.cancelledAt ? "cancelled" : run.status.replaceAll("_", " ");
+}
+
 /** "5 minutes ago", "3 hours ago", "2 days ago". */
 export function relativeTime(value: string, now = Date.now()): string {
   const time = Date.parse(value);

@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import type { ActionItem, AuditItem, EventItem, RunItem } from "../api";
 import { useDialog } from "../use-dialog";
-import { formatDate } from "./format";
+import { formatDate, runStatus } from "./format";
 
 type Props = {
   event: EventItem;
@@ -99,7 +99,7 @@ export function EventInspector({ event, runs, actions, audit, onClose }: Props) 
           empty="No run for this event."
           rows={linked.runs.map((run) => ({
             id: run.id,
-            text: `${run.status.replaceAll("_", " ")} · ${run.summary ?? "No summary yet"}`,
+            text: `${runStatus(run)} ·${run.summary ?? "No summary yet"}`,
           }))}
         />
         <Linked
