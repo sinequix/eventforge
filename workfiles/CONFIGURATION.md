@@ -276,6 +276,25 @@ taken, the app opens with a warning and without that service.
 | `VITE_POSTHOG_HOST`          | PostHog capture host; default `https://us.i.posthog.com`                                        |
 | `VITE_GA_MEASUREMENT_ID`     | GA4 web stream Measurement ID, normally `G-XXXXXXXXXX`                                          |
 
+### Control-plane limits and process settings
+
+| Variable                           | Default                     | Meaning                                                                                                                                                              |
+| ---------------------------------- | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EVENTFORGE_HOST`                  | `127.0.0.1`                 | Bind address. Local mode accepts only `127.0.0.1`, `localhost` or `::1`                                                                                              |
+| `EVENTFORGE_BODY_LIMIT`            | `1048576`                   | Largest accepted request body, in bytes                                                                                                                              |
+| `EVENTFORGE_RATE_LIMIT_PER_MINUTE` | `600` local, `120` remote   | Requests per minute per client address                                                                                                                               |
+| `EVENTFORGE_AGENT_RUNS_PER_HOUR`   | `20`                        | Agent runs each workspace may start per hour                                                                                                                         |
+| `EVENTFORGE_AGENT_CONCURRENCY`     | `2`                         | Agent runs that execute at the same time. In remote mode one workspace uses at most one less than this, and at least 1. An empty or non-positive value stops startup |
+| `EVENTFORGE_AGENT_QUEUE_LIMIT`     | `50`                        | Agent runs that may wait, per workspace. An empty or non-positive value stops startup                                                                                |
+| `EVENTFORGE_GITHUB_LOCAL_WEBHOOK`  | `false`                     | `true` starts the GitHub relay with the control plane, as `pnpm dev:github` does                                                                                     |
+| `EVENTFORGE_LOCAL_TUNNEL_ORIGIN`   | `http://127.0.0.1:<PORT>`   | Local address the relay tunnel forwards to                                                                                                                           |
+| `EVENTFORGE_CLOUDFLARED_CONFIG`    | An empty configuration file | `cloudflared` configuration used for Quick and named tunnels                                                                                                         |
+| `EVENTFORGE_DATABASE_URL`          | `DATABASE_URL`              | Postgres connection string for the `migrate` command only                                                                                                            |
+| `EVENTFORGE_TUNNEL_BASE_DOMAIN`    | `eventforge.dev`            | Hosted only: domain for managed tunnel hostnames                                                                                                                     |
+
+`pnpm docs:env` lists every `EVENTFORGE_*` name the code reads that this guide
+does not mention, and fails if there is one.
+
 ### Concealed waitlist and analytics
 
 The public landing page does not advertise the waitlist in its navigation. The
