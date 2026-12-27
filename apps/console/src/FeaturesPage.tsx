@@ -23,8 +23,8 @@ import {
   Users,
 } from "lucide-react";
 import { useEffect } from "react";
-import { Mark } from "./Mark";
 import { captureEvent } from "./analytics";
+import { SiteHeader } from "./LandingPage";
 
 const GITHUB_REPOSITORY = "https://github.com/sinequix/eventforge";
 
@@ -282,21 +282,15 @@ export default function FeaturesPage() {
     <main className="ef-landing ef-features">
       <div className="ef-grain" aria-hidden="true" />
 
-      <header className="ef-site-header">
-        <a className="ef-brand" href="/" aria-label="EventForge home">
-          <Mark />
-          <span>EventForge</span>
+      <SiteHeader>
+        <a href="/#problem">Why</a>
+        <a href="/#pricing">Pricing</a>
+        <a href="/#waitlist">Waitlist</a>
+        <a href="/#install">Install</a>
+        <a href={GITHUB_REPOSITORY} rel="noreferrer noopener" target="_blank">
+          GitHub
         </a>
-        <nav aria-label="Primary navigation">
-          <a href="/#problem">Why</a>
-          <a href="/#pricing">Pricing</a>
-          <a href="/#waitlist">Waitlist</a>
-          <a href="/#install">Install</a>
-          <a href={GITHUB_REPOSITORY} rel="noreferrer noopener" target="_blank">
-            GitHub
-          </a>
-        </nav>
-      </header>
+      </SiteHeader>
 
       <section className="ef-features-hero">
         <a className="ef-back-link" href="/">

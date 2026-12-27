@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Mark } from "./Mark";
 import {
   ArrowUpRight,
@@ -59,6 +59,50 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
         {state === "failed" && "Copy failed. Select the text instead."}
       </span>
     </div>
+  );
+}
+
+// The header of the public pages. On a narrow screen the links sit behind a
+// button; without scripting they stay visible.
+export function SiteHeader({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const toggle = useRef<HTMLButtonElement>(null);
+
+  return (
+    <header
+      className="ef-site-header"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !open) return;
+        setOpen(false);
+        toggle.current?.focus();
+      }}
+    >
+      <a className="ef-brand" href="/" aria-label="EventForge home">
+        <Mark />
+        <span>EventForge</span>
+      </a>
+      <button
+        type="button"
+        className="ef-nav-toggle"
+        ref={toggle}
+        aria-expanded={open}
+        aria-controls="ef-site-nav"
+        onClick={() => setOpen(!open)}
+      >
+        Menu
+      </button>
+      <nav
+        id="ef-site-nav"
+        aria-label="Primary navigation"
+        data-open={open}
+        onClick={(event) => {
+          // An in-page anchor does not reload, so close the menu here.
+          if ((event.target as Element).closest("a")) setOpen(false);
+        }}
+      >
+        {children}
+      </nav>
+    </header>
   );
 }
 
@@ -357,25 +401,19 @@ export default function LandingPage() {
   return (
     <main className="ef-landing">
       <div className="ef-grain" aria-hidden="true" />
-      <header className="ef-site-header">
-        <a className="ef-brand" href="/" aria-label="EventForge home">
-          <Mark />
-          <span>EventForge</span>
+      <SiteHeader>
+        <a href="#product">Product</a>
+        <a href="/features">Features</a>
+        <a href="#pricing">Pricing</a>
+        <a href="#waitlist">Waitlist</a>
+        <a href={CONFIGURATION_GUIDE} target="_blank" rel="noreferrer">
+          Docs
         </a>
-        <nav aria-label="Primary navigation">
-          <a href="#product">Product</a>
-          <a href="/features">Features</a>
-          <a href="#pricing">Pricing</a>
-          <a href="#waitlist">Waitlist</a>
-          <a href={CONFIGURATION_GUIDE} target="_blank" rel="noreferrer">
-            Docs
-          </a>
-          <GitHubLink compact />
-          <a className="ef-nav-console" href="/console">
-            Open console <ArrowUpRight size={15} />
-          </a>
-        </nav>
-      </header>
+        <GitHubLink compact />
+        <a className="ef-nav-console" href="/console">
+          Open console <ArrowUpRight size={15} />
+        </a>
+      </SiteHeader>
 
       <section className="ef-hero">
         <div className="ef-hero-copy">

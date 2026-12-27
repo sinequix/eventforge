@@ -421,3 +421,10 @@ Reusable pattern: block `challenges.cloudflare.com` to see the bot-check alert, 
   **Copy** button; the Hermes block has one too.
 - Not yet run; to check: press **Copy**, paste into a shell, and confirm it is a
   single command.
+
+## 2026-12-27 — phone navigation
+
+- Below 620 px, landing, `/features` and `/ai-info` show a **Menu** button.
+- Not yet run; to check at 375 px: open it by touch and by keyboard, follow an
+  in-page link, press Escape, and confirm no horizontal scroll. With JavaScript
+  off, the links are visible.

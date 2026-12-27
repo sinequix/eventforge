@@ -1,6 +1,5 @@
 import { useEffect } from "react";
 import { ArrowLeft, CircleCheck } from "lucide-react";
-import { Mark } from "./Mark";
 import {
   AI_INFO_CANONICAL,
   AI_INFO_DESCRIPTION,
@@ -8,7 +7,7 @@ import {
   AI_INFO_TITLE,
 } from "./ai-info-document";
 import { captureEvent } from "./analytics";
-import { CopyButton } from "./LandingPage";
+import { CopyButton, SiteHeader } from "./LandingPage";
 import { CODEX_INSTALL_COMMAND } from "../scripts/install-command.mjs";
 
 const GITHUB_REPOSITORY = "https://github.com/sinequix/eventforge";
@@ -37,21 +36,15 @@ export default function AiInfoPage() {
     <main className="ef-landing ef-ai-info">
       <div className="ef-grain" aria-hidden="true" />
 
-      <header className="ef-site-header">
-        <a className="ef-brand" href="/" aria-label="EventForge home">
-          <Mark />
-          <span>EventForge</span>
+      <SiteHeader>
+        <a href="/#problem">Why</a>
+        <a href="/#pricing">Pricing</a>
+        <a href="/#waitlist">Waitlist</a>
+        <a href="/#install">Install</a>
+        <a href={GITHUB_REPOSITORY} rel="noreferrer noopener" target="_blank">
+          GitHub
         </a>
-        <nav aria-label="Primary navigation">
-          <a href="/#problem">Why</a>
-          <a href="/#pricing">Pricing</a>
-          <a href="/#waitlist">Waitlist</a>
-          <a href="/#install">Install</a>
-          <a href={GITHUB_REPOSITORY} rel="noreferrer noopener" target="_blank">
-            GitHub
-          </a>
-        </nav>
-      </header>
+      </SiteHeader>
 
       <article className="ef-ai-info-doc">
         <a className="ef-back-link" href="/">
