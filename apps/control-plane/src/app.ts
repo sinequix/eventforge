@@ -70,6 +70,8 @@ type RunSource = "webhook" | "manual";
 /** Below the 10 second timeout of the MCP and Hermes clients. */
 const RELAY_WAIT_MS = 8_000;
 
+const EXPIRY_SWEEP_MS = 60_000;
+
 /**
  * Repositories the built-in GitHub workflows may propose writes for. Explicit
  * EVENTFORGE_ALLOWED_REPOS (comma separated) wins; otherwise the configured
@@ -423,7 +425,11 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       return reply.status(403).send({ error: "eventforge:read scope required." });
     }
   });
+  // Reads also sweep, so this only bounds how late an untouched proposal is recorded.
+  const expiryTimer = setInterval(() => expireProposals(), EXPIRY_SWEEP_MS);
+  expiryTimer.unref();
   app.addHook("onClose", async () => {
+    clearInterval(expiryTimer);
     // Waiting runs stay "queued" in the store and are picked up at the next start.
     runQueue.close();
     unsubscribeAudit?.();
@@ -489,6 +495,26 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     } catch (error) {
       app.log.warn({ err: error, runId }, "run notification could not be queued");
     }
+  }
+
+  /** Closes the run that was waiting on a proposal nobody decided in time. */
+  function settleExpired(actionId: string): void {
+    const run = store
+      .runs()
+      .find((item) => item.actionProposalId === actionId && item.status === "waiting_for_approval");
+    if (!run) return;
+    const analysis = (run.summary ?? "Agent analysis completed.")
+      .replace(PROPOSAL_PENDING_NOTE, "")
+      .trim();
+    store.updateRun(run.id, {
+      status: "completed",
+      summary: `${analysis} Proposal expired; no write was performed.`,
+      finishedAt: new Date().toISOString(),
+    });
+  }
+
+  function expireProposals(): void {
+    for (const action of store.expireActions()) settleExpired(action.id);
   }
 
   function createRun(workflow: WorkflowDefinition, event: EventEnvelope): AgentRun {
@@ -902,6 +928,7 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     ),
   );
   app.get("/runs", async (request) => {
+    expireProposals();
     const workspaceId = scopedWorkspace(request);
     return workspaceId
       ? store
@@ -909,11 +936,12 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
           .filter((run) => store.workflowById(run.workflowId)?.workspaceId === workspaceId)
       : store.runs();
   });
-  app.get("/actions", async (request) =>
-    store.actions(
+  app.get("/actions", async (request) => {
+    expireProposals();
+    return store.actions(
       scopedWorkspace(request, (request.query as { workspaceId?: string }).workspaceId),
-    ),
-  );
+    );
+  });
   app.get("/audit", async (request) =>
     store.auditEntries(
       scopedWorkspace(request, (request.query as { workspaceId?: string }).workspaceId),
@@ -1305,6 +1333,7 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       reason: parsed.data.reason,
     });
     if (decided.error === "not_found") return reply.status(404).send({ error: decided.message });
+    if (decided.error === "expired") settleExpired(actionId);
     if (decided.error)
       return reply.status(409).send({ error: decided.message, action: decided.value });
     const linkedRun = store.runs().find((run) => run.actionProposalId === actionId);
@@ -1446,6 +1475,8 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       return reply.status(502).send({ error: "Managed tunnel provisioning failed." });
     }
   });
+
+  expireProposals();
 
   // Runs the previous process left unfinished. Nothing is still working on a "running" one,
   // and the quota of a queued one was already counted.

@@ -294,6 +294,25 @@ describe("automatic agent-run admission", () => {
     await app.close();
   });
 
+  it("expires an undecided proposal without waiting for a decision", async () => {
+    const { app, store, release, webhook } = await heldApp();
+    await webhook("check_run", failure);
+    release[0]!();
+    await vi.waitFor(() => expect(store.runs()[0]?.finishedAt).toBeDefined());
+    const action = store.actions()[0]!;
+    action.expiresAt = new Date(Date.now() - 1_000).toISOString();
+    const listed = await app.inject({ method: "GET", url: "/actions" });
+    expect(listed.json()[0]).toMatchObject({ status: "expired", version: 2 });
+    expect(store.runs()[0]).toMatchObject({
+      status: "completed",
+      summary: expect.stringContaining("Proposal expired"),
+    });
+    expect(
+      store.auditEntries().filter((entry) => entry.message.startsWith("Approval window expired")),
+    ).toHaveLength(1);
+    await app.close();
+  });
+
   const pullRequest = {
     action: "opened",
     number: 5,
