@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { ForgeJob } from "./contracts.js";
 
 const ALLOWED_HOSTS = new Set(["api.github.com", "api.linear.app", "sentry.io"]);
@@ -87,6 +87,18 @@ export function scanForgeFiles(files: Array<{ path: string; content: string }>):
       blocks(file.content) ? [`${file.path}: ${message}`] : [],
     ),
   );
+}
+
+/**
+ * Names the exact generated source a reader saw: SHA-256 over every path and content, encoded
+ * as JSON so that no two file lists share an encoding. Undefined when there are no files.
+ */
+export function forgeFilesDigest(
+  files: Array<{ path: string; content: string }>,
+): string | undefined {
+  if (!files.length) return undefined;
+  const encoded = JSON.stringify(files.map((file) => [file.path, file.content]));
+  return createHash("sha256").update(encoded).digest("hex");
 }
 
 export function createForgeDraft(workspaceId: string, prompt: string): ForgeJob {
