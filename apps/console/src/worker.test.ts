@@ -54,6 +54,99 @@ it("serves the console SPA on production instead of a sign-in gate", async () =>
   expect(await response.text()).toContain("console");
 });
 
+it("adds a script policy without analytics hosts to console documents only", async () => {
+  const assets = {
+    fetch: async () =>
+      new Response("<html></html>", {
+        headers: { "content-security-policy": "default-src 'self'" },
+      }),
+  };
+  const get = (path: string) =>
+    worker.fetch(new Request(`https://eventforge.dev${path}`), { ASSETS: assets });
+
+  for (const path of ["/console", "/console/settings"]) {
+    const response = await get(path);
+    // A second policy only narrows the first: browsers enforce both.
+    expect(response.headers.get("content-security-policy")).toBe(
+      "default-src 'self', script-src 'self' https://challenges.cloudflare.com",
+    );
+    expect(response.headers.get("referrer-policy")).toBe("strict-origin");
+  }
+  const landing = await get("/");
+  expect(landing.headers.get("content-security-policy")).toBe("default-src 'self'");
+});
+
+describe("analytics tag", () => {
+  const tag = '<script src="https://analytics.ahrefs.com/analytics.js" async></script>';
+  const document = `<html><head>\n    ${tag}\n</head><body></body></html>`;
+
+  function assets() {
+    return {
+      fetch: vi.fn(async (request: Request) => {
+        const headers = {
+          "content-type": "text/html; charset=utf-8",
+          "content-length": String(document.length),
+          etag: '"with-tag"',
+        };
+        if (request.headers.get("if-none-match") === '"with-tag"')
+          return new Response(null, { status: 304, headers });
+        return new Response(request.method === "HEAD" ? null : document, { headers });
+      }),
+    };
+  }
+
+  it("is removed from console documents and loopback hosts only", async () => {
+    const get = async (url: string) =>
+      (await worker.fetch(new Request(url), { ASSETS: assets() })).text();
+
+    for (const url of [
+      "https://eventforge.dev/console",
+      "https://eventforge.dev/console/settings",
+      "http://localhost:8787/",
+      "http://127.0.0.1:8787/waitlist",
+    ])
+      expect(await get(url)).toBe("<html><head>\n</head><body></body></html>");
+    for (const path of ["/", "/waitlist", "/features"])
+      expect(await get(`https://eventforge.dev${path}`)).toBe(document);
+  });
+
+  it("does not let a cached copy with the tag be revalidated", async () => {
+    const response = await worker.fetch(
+      new Request("https://eventforge.dev/console", {
+        headers: { "if-none-match": '"with-tag"' },
+      }),
+      { ASSETS: assets() },
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).not.toContain("ahrefs");
+    expect(response.headers.has("etag")).toBe(false);
+    expect(response.headers.has("content-length")).toBe(false);
+  });
+
+  it("answers HEAD without a body or a validator for the unmodified asset", async () => {
+    const response = await worker.fetch(
+      new Request("https://eventforge.dev/console", { method: "HEAD" }),
+      { ASSETS: assets() },
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.body).toBeNull();
+    expect(response.headers.has("etag")).toBe(false);
+    expect(response.headers.has("content-length")).toBe(false);
+  });
+
+  it("keeps validators on public pages", async () => {
+    const response = await worker.fetch(
+      new Request("https://eventforge.dev/", { headers: { "if-none-match": '"with-tag"' } }),
+      { ASSETS: assets() },
+    );
+
+    expect(response.status).toBe(304);
+    expect(response.headers.get("etag")).toBe('"with-tag"');
+  });
+});
+
 it("proxies /api on production so the session cookie can stay SameSite=Strict", async () => {
   const originalFetch = globalThis.fetch;
   const fetchMock = vi.fn(

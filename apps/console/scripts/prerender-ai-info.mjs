@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "vite";
+import { removeAhrefsTag } from "./analytics-rules.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const indexPath = resolve(root, "dist/index.html");
@@ -31,7 +32,14 @@ try {
   const { applyAiInfoDocument, renderAiInfoHtml } = await import(
     pathToFileURL(resolve(ssrOutDir, entry)).href
   );
-  const html = applyAiInfoDocument(readFileSync(indexPath, "utf8"), renderAiInfoHtml());
+  let template = readFileSync(indexPath, "utf8");
+  // `pnpm build --mode desktop` appends the flag to this script, not to
+  // `vite build`, so the desktop document is cleaned here.
+  if (process.argv.join(" ").includes("--mode desktop")) {
+    template = removeAhrefsTag(template);
+    writeFileSync(indexPath, template);
+  }
+  const html = applyAiInfoDocument(template, renderAiInfoHtml());
   const required = [
     "EventForge, explained for AI assistants and the people who ask them",
     "https://eventforge.dev/ai-info",

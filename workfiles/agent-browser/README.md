@@ -251,7 +251,7 @@ Reusable pattern: separate visible product branding from stable protocol/package
 - Verified the live page at 1440×1000 and 390×844 with agent-browser. The final dark-theme layout is readable, responsive, and keeps the honeypot out of the accessibility tree. Browser error inspection was empty.
 - Screenshots are stored at `workfiles/agent-browser/screenshots/eventforge-waitlist-production-desktop-v2.png` and `workfiles/agent-browser/screenshots/eventforge-waitlist-production-mobile-v2.png`.
 - Verified `x-robots-tag: noindex, nofollow, noarchive` and `cache-control: no-store` on the concealed route.
-- Verified the production API waitlist contract: allowed-origin preflight returns `204`, invalid email returns structured `400`, honeypot submissions return a non-persisting `202`, a valid test signup persists once in D1, duplicates return `alreadyRegistered: true`, and the test row was removed after acceptance.
+- Verified the production API waitlist contract: allowed-origin preflight returns `204`, invalid email returns structured `400`, honeypot submissions return a non-persisting `202`, a valid test signup persists once in D1, duplicates get the same response as a new signup, and the test row was removed after acceptance.
 - Added optional anonymous PostHog capture and GA4 `gtag` instrumentation through build-time public IDs. No PostHog project key or GA4 Measurement ID exists in the current local/Cloudflare configuration, so production is safely opt-in until those account values are supplied.
 - API Worker deployed as `414c367b-2768-4bd1-9b3f-06c2b7d6c390`; console Worker deployed as `f2cc68cc-3f7e-47e9-b2d6-24e88d795994`.
 
@@ -360,3 +360,11 @@ is true before calling the login form done.
 - To check: open an approval, Tab to **Approve action**, wait past one 5 s poll.
   Focus stays on the button, Tab stays inside the dialog, and Escape returns
   focus to the row that opened it.
+
+## 2026-12-27 — sign-in link retry and analytics routes
+
+- If the sign-in link cannot be verified because the request never reaches the server, the sign-in page shows an alert and a **Try the sign-in link again** button. The token is already gone from the address bar, so reloading does not retry.
+- `/console` and loopback hosts serve the document without the Ahrefs tag; public pages keep it in the static head.
+- Covered by unit tests only; not yet checked in a browser.
+
+Reusable pattern: on `/console`, expect no Ahrefs, PostHog or GA requests; on `https://eventforge.dev/`, expect the Ahrefs tag in the page source.
