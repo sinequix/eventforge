@@ -47,4 +47,10 @@ describe("untrusted guard delimiters", () => {
     ]);
     expect(guarded).toContain("before &lt;");
   });
+
+  it("handles a long run of blanks without slowing down", () => {
+    // Quadratic matching would run past the test timeout here.
+    const text = `<${"\t".repeat(500_000)}x`;
+    expect(untrustedEventGuard(text)).toContain(text);
+  });
 });

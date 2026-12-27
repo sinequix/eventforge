@@ -172,7 +172,8 @@ export function evaluatePolicy(policy: ExecutionPolicy, request: PolicyRequest):
 
 /** Keeps guarded text from opening or closing a guard block. */
 function escapeGuardTags(input: string): string {
-  return input.replace(/<(?=\s*\/?\s*untrusted-)/gi, "&lt;");
+  // The second \s* needs the slash: two in a row take quadratic time on long blank runs.
+  return input.replace(/<(?=\s*(?:\/\s*)?untrusted-)/gi, "&lt;");
 }
 
 export function untrustedEventGuard(input: string): string {
