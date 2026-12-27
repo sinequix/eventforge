@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { createControlPlaneRequest } from "./control-plane.js";
 import { LocalMemoryDaemon } from "./local-daemon.js";
 import { isAllowedNavigation, isSafeExternalUrl } from "./security.js";
 
@@ -9,38 +10,16 @@ let mainWindow: BrowserWindow | undefined;
 let daemon: LocalMemoryDaemon | undefined;
 let quitting = false;
 const controlPlaneUrl = process.env.EVENTFORGE_API_URL ?? "http://127.0.0.1:4310";
+// Only the main process needs the token, so it is removed from the environment to avoid
+// passing it on to renderer and helper processes.
+const apiToken = process.env.EVENTFORGE_API_TOKEN;
+delete process.env.EVENTFORGE_API_TOKEN;
 
 function registerIpc(): void {
-  ipcMain.handle("eventforge:request", async (_event, path: unknown, init: unknown) => {
-    if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//"))
-      throw new Error("Invalid EventForge API path.");
-    const options =
-      init && typeof init === "object"
-        ? (init as { method?: unknown; body?: unknown; headers?: unknown })
-        : {};
-    const method = options.method === undefined ? "GET" : String(options.method).toUpperCase();
-    if (method !== "GET" && method !== "POST")
-      throw new Error("Unsupported EventForge API method.");
-    if (options.body !== undefined && typeof options.body !== "string")
-      throw new Error("Invalid EventForge API body.");
-    if (typeof options.body === "string" && Buffer.byteLength(options.body) > 1_048_576)
-      throw new Error("EventForge API body exceeds the 1 MiB desktop limit.");
-    const suppliedHeaders =
-      options.headers && typeof options.headers === "object"
-        ? (options.headers as Record<string, unknown>)
-        : {};
-    const headers: Record<string, string> = {};
-    for (const name of ["content-type", "idempotency-key"]) {
-      const value = suppliedHeaders[name];
-      if (typeof value === "string") headers[name] = value;
-    }
-    const response = await fetch(new URL(path, controlPlaneUrl), {
-      method,
-      body: options.body as string | undefined,
-      headers,
-    });
-    return { ok: response.ok, status: response.status, body: await response.text() };
-  });
+  const request = createControlPlaneRequest({ baseUrl: controlPlaneUrl, token: apiToken });
+  ipcMain.handle("eventforge:request", (_event, path: unknown, init: unknown) =>
+    request(path, init),
+  );
 }
 
 function rendererPath(): string {
