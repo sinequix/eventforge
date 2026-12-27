@@ -27,6 +27,8 @@ export type AuthoritySession = {
 
 /** What an owner may see of their own session: no id and no request token. */
 export type SessionSummary = {
+  /** Names the session for revocation. See `sessionHandle`. */
+  handle: string;
   current: boolean;
   createdAt: string;
   lastUsedAt: string;
@@ -36,6 +38,20 @@ export type SessionSummary = {
 // Written this way round so an unreadable creation time counts as expired.
 function isExpired(createdAt: string): boolean {
   return !(Date.now() - Date.parse(createdAt) < SESSION_TTL_MS);
+}
+
+/**
+ * A one-way name for a session. The session id is half of a credential and cannot
+ * be recovered from this, so it can be shown to the session's owner.
+ */
+export async function sessionHandle(sessionId: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`eventforge-session-handle:${sessionId}`),
+  );
+  return Array.from(new Uint8Array(digest, 0, 16), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
 }
 
 export type AuthorityValidation =
@@ -273,8 +289,8 @@ export class SessionAuthority extends DurableObject<Env> {
     else this.ctx.storage.sql.exec("DELETE FROM sessions");
   }
 
-  /** The sessions that would still validate, newest first. */
-  async list(currentSessionId: string, membershipVersion: number): Promise<SessionSummary[]> {
+  /** The rows of the sessions that would still validate, newest first. */
+  private usable(membershipVersion: number) {
     this.assertHealthy();
     return this.ctx.storage.sql
       .exec<{ id: string; created_at: string; last_used_at: string; user_agent_label: string }>(
@@ -282,22 +298,43 @@ export class SessionAuthority extends DurableObject<Env> {
         membershipVersion,
       )
       .toArray()
-      .filter((session) => !isExpired(session.created_at))
-      .map((session) => ({
+      .filter((session) => !isExpired(session.created_at));
+  }
+
+  /** The sessions that would still validate, newest first. */
+  async list(currentSessionId: string, membershipVersion: number): Promise<SessionSummary[]> {
+    return Promise.all(
+      this.usable(membershipVersion).map(async (session) => ({
+        handle: await sessionHandle(session.id),
         current: session.id === currentSessionId,
         createdAt: session.created_at,
         lastUsedAt: session.last_used_at,
         device: session.user_agent_label,
-      }));
+      })),
+    );
+  }
+
+  /** Closes the usable session with this handle, if there is one. */
+  async revokeByHandle(
+    handle: string,
+    currentSessionId: string,
+    membershipVersion: number,
+  ): Promise<{ revoked: number; current: boolean }> {
+    for (const session of this.usable(membershipVersion)) {
+      if ((await sessionHandle(session.id)) !== handle) continue;
+      this.ctx.storage.sql.exec("DELETE FROM sessions WHERE id = ?", session.id);
+      return { revoked: 1, current: session.id === currentSessionId };
+    }
+    return { revoked: 0, current: false };
   }
 
   /** Closes every session but one, and returns how many usable ones it closed. */
   async revokeOthers(keepSessionId: string, membershipVersion: number): Promise<number> {
     if (!keepSessionId) throw new Error("session to keep is required");
     // Nothing is awaited between the count and the delete, so no request intervenes.
-    const listed = this.list(keepSessionId, membershipVersion);
+    const others = this.usable(membershipVersion).filter((session) => session.id !== keepSessionId);
     this.ctx.storage.sql.exec("DELETE FROM sessions WHERE id <> ?", keepSessionId);
-    return (await listed).filter((session) => !session.current).length;
+    return others.length;
   }
 
   /**

@@ -70,6 +70,11 @@ type SessionAuthorityStub = {
   revoke(sessionId?: string): Promise<void>;
   list(currentSessionId: string, membershipVersion: number): Promise<SessionSummary[]>;
   revokeOthers(keepSessionId: string, membershipVersion: number): Promise<number>;
+  revokeByHandle(
+    handle: string,
+    currentSessionId: string,
+    membershipVersion: number,
+  ): Promise<{ revoked: number; current: boolean }>;
 };
 
 export type Identity = { id: string; normalizedEmail: string; verifiedAt?: string };
@@ -421,13 +426,25 @@ export async function revokeSession(
   await sessionAuthorityFor<SessionAuthorityStub>(env, identityId).revoke(sessionId);
 }
 
-// Both take an authenticated caller, never an identity from the request, so they
+// These take an authenticated caller, never an identity from the request, so they
 // can only reach the caller's own authority.
 export async function listSessions(
   env: AuthEnv,
   caller: AuthenticatedCaller,
 ): Promise<SessionSummary[]> {
   return sessionAuthorityFor<SessionAuthorityStub>(env, caller.identity.id).list(
+    caller.session.id,
+    caller.memberships[0]!.version,
+  );
+}
+
+export async function revokeOwnSession(
+  env: AuthEnv,
+  caller: AuthenticatedCaller,
+  handle: string,
+): Promise<{ revoked: number; current: boolean }> {
+  return sessionAuthorityFor<SessionAuthorityStub>(env, caller.identity.id).revokeByHandle(
+    handle,
     caller.session.id,
     caller.memberships[0]!.version,
   );

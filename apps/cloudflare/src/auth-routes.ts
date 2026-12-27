@@ -8,6 +8,7 @@ import {
   listSessions,
   requestSignIn,
   revokeOtherSessions,
+  revokeOwnSession,
   revokeSession,
   roleAllows,
   sessionCookie,
@@ -275,6 +276,32 @@ export async function handleAuth(
     return list
       ? json({ sessions: await listSessions(env, caller) })
       : json({ ok: true, revoked: await revokeOtherSessions(env, caller) });
+  }
+
+  if (route === "sessions/revoke" && request.method === "POST") {
+    const caller = await authenticate(
+      env,
+      request,
+      request.headers.get(REQUEST_TOKEN_HEADER) ?? undefined,
+    );
+    if (!caller)
+      return fault(401, "UNAUTHENTICATED", "No valid session.", {
+        "set-cookie": clearedSessionCookie,
+      });
+    let handle: unknown;
+    try {
+      handle = ((await request.json()) as { handle?: unknown } | null)?.handle;
+    } catch {
+      handle = undefined;
+    }
+    if (typeof handle !== "string" || !/^[0-9a-f]{32}$/.test(handle))
+      return fault(400, "INVALID_BODY", "Expected a JSON body with a session handle.");
+    const result = await revokeOwnSession(env, caller, handle);
+    // Closing the session in use is a sign-out, so the cookie goes too.
+    return json(
+      { ok: true, ...result },
+      result.current ? { headers: { "set-cookie": clearedSessionCookie } } : {},
+    );
   }
 
   if (route === "password" && request.method === "POST") {
