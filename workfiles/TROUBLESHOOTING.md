@@ -65,4 +65,4 @@ This is intentional when the production safety boundary is incomplete. Remote mo
 
 ## Electron packaging fails
 
-Run the console build before the desktop package command. Confirm the desktop build contains compiled `dist/main.js` and `dist/preload.js`, and that the packaged resources contain the console `index.html`. Signing/notarization credentials are external release secrets and are not stored in the repository.
+Run the console build before the desktop package command. Confirm the desktop build contains compiled `dist/main.js` and `dist/preload.cjs`, and that the packaged resources contain the console `index.html`. Signing/notarization credentials are external release secrets and are not stored in the repository.

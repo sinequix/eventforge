@@ -68,7 +68,7 @@ async function createWindow(): Promise<void> {
     backgroundColor: "#080b14",
     title: "EventForge",
     webPreferences: {
-      preload: join(import.meta.dirname, "preload.js"),
+      preload: join(import.meta.dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
