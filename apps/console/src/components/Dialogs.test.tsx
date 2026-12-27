@@ -134,3 +134,60 @@ describe("review dialogs", () => {
     expect(container.textContent).toContain("install script");
   });
 });
+
+function approval(onClose: () => void, busy = false) {
+  return <ApprovalDialog action={action} busy={busy} onClose={onClose} onDecide={vi.fn()} />;
+}
+
+function control(label: string): HTMLButtonElement {
+  return Array.from(container.querySelectorAll("button")).find((button) =>
+    button.textContent?.includes(label),
+  )!;
+}
+
+function press(key: string, shiftKey = false): KeyboardEvent {
+  const event = new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true });
+  act(() => void document.dispatchEvent(event));
+  return event;
+}
+
+describe("dialog focus", () => {
+  it("keeps focus across rerenders, calls the current onClose and restores the opener", () => {
+    const opener = document.createElement("button");
+    document.body.append(opener);
+    opener.focus();
+    const first = vi.fn();
+    const latest = vi.fn();
+    act(() => root.render(approval(() => first())));
+    control("Approve").focus();
+
+    act(() => root.render(approval(() => latest())));
+    expect(document.activeElement).toBe(control("Approve"));
+
+    press("Escape");
+    expect(first).not.toHaveBeenCalled();
+    expect(latest).toHaveBeenCalledOnce();
+
+    act(() => root.render(null));
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
+  });
+
+  it("pulls focus back into the dialog when it is outside", () => {
+    act(() => root.render(approval(vi.fn())));
+    for (const [shiftKey, expected] of [
+      [false, () => container.querySelector('[aria-label="Close"]')],
+      [true, () => control("Approve")],
+    ] as const) {
+      (document.activeElement as HTMLElement).blur();
+      expect(press("Tab", shiftKey).defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(expected());
+    }
+  });
+
+  it("holds focus on the dialog while every control is disabled", () => {
+    act(() => root.render(approval(vi.fn(), true)));
+    expect(press("Tab").defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(container.querySelector('[role="dialog"]'));
+  });
+});
