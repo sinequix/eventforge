@@ -24,5 +24,17 @@ describe("preload bridge", () => {
       "request",
     ]);
     expect(JSON.stringify(bridge)).not.toContain("sentinel");
+    expect(bridge.localDaemonUrl).toBe("http://127.0.0.1:4311");
+  });
+
+  it("gives no daemon address when the daemon is not running", async () => {
+    vi.resetModules();
+    process.argv.push("--eventforge-no-local-daemon");
+    try {
+      await import("../src/preload.js");
+    } finally {
+      process.argv.pop();
+    }
+    expect(exposed.eventforgeDesktop?.localDaemonUrl).toBe("");
   });
 });

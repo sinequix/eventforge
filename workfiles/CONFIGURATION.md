@@ -257,6 +257,9 @@ follow redirects. Both variables
 are read from the environment that launches the app, so set them there; an app
 opened from the Finder or a desktop launcher does not see your shell profile.
 
+The app also serves its local memory at `http://127.0.0.1:4311`. If that port is
+taken, the app opens with a warning and without that service.
+
 ### Local control plane and console
 
 | Variable                     | Meaning                                                                                         |
