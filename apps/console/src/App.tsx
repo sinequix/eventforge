@@ -26,6 +26,7 @@ import { needsApiToken, TokenRequired } from "./components/TokenRequired";
 import { Panel, ResourceBoundary, ViewAll } from "./components/ui";
 import { WorkflowsPanel } from "./components/WorkflowsPanel";
 import { type ConnectionStatus, useDashboard } from "./use-dashboard";
+import { useOpenProposal } from "./use-open-proposal";
 import { useOperations } from "./use-operations";
 import { useTitleCount } from "./use-title-count";
 
@@ -146,6 +147,19 @@ export default function App() {
     setDecisionFailure(undefined);
     setOpenedAction(action);
   };
+  // Opens the proposal to be read. Nothing is decided, and the dialog starts on its close button.
+  useOpenProposal(refresh, (proposalId) => {
+    if (openedAction?.id === proposalId) return;
+    const action = state.actions.find((item) => item.id === proposalId);
+    if (resources.actions.error)
+      setNotice(`The notified proposal could not be checked. ${resources.actions.error}`);
+    else if (!action) setNotice("The notified proposal is no longer there.");
+    else if (action.status !== "pending")
+      setNotice(`The notified proposal is already ${action.status}: ${action.title}`);
+    else if (openedAction || currentRun || currentEvent || openedForge)
+      setNotice(`Another proposal is waiting in the approval queue: ${action.title}`);
+    else openAction(action);
+  });
   const perform = (key: string, operation: () => Promise<void>) =>
     runOperation(key, async () => {
       setError(undefined);

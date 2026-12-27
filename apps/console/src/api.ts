@@ -6,6 +6,8 @@ declare global {
       localDaemonUrl: string;
       controlPlaneUrl: string;
       platform: string;
+      /** Absent in an older desktop app. Returns the function that removes the listener. */
+      onOpenProposal?: (listener: (proposalId: string) => void) => () => void;
       request: (
         path: string,
         init: { method?: string; body?: string; headers?: Record<string, string> },
