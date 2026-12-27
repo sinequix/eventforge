@@ -295,6 +295,32 @@ function createPullRequestReviewWorkflow(allowedRepositories: string[]): Workflo
   };
 }
 
+/** Read-only investigation of new Sentry or Linear issues; off until an owner enables it. */
+function createIssueInvestigationWorkflow(provider: "sentry" | "linear"): WorkflowDefinition {
+  const sentry = provider === "sentry";
+  return {
+    id: randomUUID(),
+    workspaceId: DEFAULT_WORKSPACE,
+    projectId: DEFAULT_PROJECT,
+    name: sentry ? "Investigate Sentry issues" : "Investigate Linear issues",
+    enabled: false,
+    // Topics as the provider adapters report them: Sentry's resource, Linear's action.
+    trigger: { provider, topic: sentry ? "issue" : "create" },
+    filters: sentry ? { action: "created" } : { type: "Issue" },
+    agentProfile: sentry ? "alert-responder" : "issue-triager",
+    memoryScope: "project",
+    policy: {
+      version: 1,
+      approvalMode: "approval_required",
+      allowedCapabilities: ["read"],
+      allowedRepositories: [],
+      allowedPaths: [],
+      allowedDomains: [],
+      allowedProviders: [provider],
+    },
+  };
+}
+
 function secretFor(provider: Provider): string | undefined {
   if (provider === "github") return process.env.GITHUB_WEBHOOK_SECRET;
   if (provider === "linear") return process.env.LINEAR_WEBHOOK_SECRET;
@@ -396,7 +422,13 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     builtin("issues", createIssueReviewWorkflow("issues", allowedRepositories)),
     builtin("issue-comments", createIssueReviewWorkflow("issue_comment", allowedRepositories)),
     builtin("pull-requests", createPullRequestReviewWorkflow(allowedRepositories)),
+    builtin("sentry-issues", createIssueInvestigationWorkflow("sentry")),
+    builtin("linear-issues", createIssueInvestigationWorkflow("linear")),
   ];
+  // These never propose a write, whatever their stored policy says.
+  const readOnlyWorkflowIds = new Set(
+    ["sentry-issues", "linear-issues"].map((key) => builtinWorkflowId(DEFAULT_WORKSPACE, key)),
+  );
   const restrictedRepositories = process.env.EVENTFORGE_ALLOWED_REPOS?.trim()
     ? allowedRepositories
     : undefined;
@@ -776,7 +808,8 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
         tags: [event.provider, event.topic, "agent-summary"],
         origin,
       });
-      if (isGitHubPullRequestReviewEvent(event)) {
+      const review = isGitHubPullRequestReviewEvent(event);
+      if (review || readOnlyWorkflowIds.has(workflow.id)) {
         store.updateRun(run.id, {
           threadId: result.threadId,
           summary: result.summary,
@@ -788,7 +821,9 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
           event.workspaceId,
           "agent_run",
           run.id,
-          "Read-only Codex GitHub review completed; no provider action was proposed.",
+          review
+            ? "Read-only Codex GitHub review completed; no provider action was proposed."
+            : "Read-only investigation completed; no provider action was proposed.",
         );
         return;
       }
@@ -1305,7 +1340,7 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
           ? demoEvents.linearIssue
           : demoEvents.sentryIssue;
     const topicHint =
-      provider === "github" ? "check_run" : provider === "linear" ? "create" : "created";
+      provider === "github" ? "check_run" : provider === "linear" ? "create" : "issue";
     return reply.status(202).send(
       await ingest(provider, payload, {
         signatureStatus: "demo",
