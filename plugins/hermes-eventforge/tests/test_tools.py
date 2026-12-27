@@ -471,7 +471,8 @@ class ToolProxyTest(unittest.TestCase):
                 bundle = directory / "eventforge-standalone.cjs"
                 bundle.write_text(script, encoding="utf-8")
                 process = bundle_mod._spawn(str(bundle), directory)
-                self.assertEqual(list(process.args), [node, str(bundle)])
+                # _spawn resolves symlinks; macOS temp directories live behind /var -> /private/var.
+                self.assertEqual(list(process.args), [node, str(bundle.resolve())])
                 self.assertNotIn("from-secret", process.args)
                 self.assertNotIn("from-parent", process.args)
                 process.wait(timeout=5)
