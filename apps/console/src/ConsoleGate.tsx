@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import App from "./App";
+import { HostedConsole } from "./components/HostedConsole";
 import SignInPage, { type Session } from "./SignInPage";
 
 /**
@@ -30,5 +31,9 @@ export default function ConsoleGate() {
 
   // Presentation only — the API re-authenticates every request and resolves the
   // role from workspace_memberships, so hiding the UI is not the boundary.
-  return session ? <App hosted /> : <SignInPage onSignedIn={onSignedIn} />;
+  return session ? (
+    <HostedConsole onSignedOut={() => setSession(undefined)} />
+  ) : (
+    <SignInPage onSignedIn={onSignedIn} />
+  );
 }

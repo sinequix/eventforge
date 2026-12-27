@@ -415,3 +415,10 @@ Reusable pattern: block `challenges.cloudflare.com` to see the bot-check alert, 
   could not load.
 - With the agent queue or quota full, a demo event notice says the run is queued
   or was not started instead of asking to review a proposal.
+
+## 2026-12-27 — hosted console page (not yet run)
+
+- Sign in on a hosted origin: the page says hosted data is not available and how
+  to run locally; the network log shows no control-plane requests.
+- "Account" opens account security; "Sign out" returns to the sign-in form.
+- On localhost and in the desktop app the full console still loads.

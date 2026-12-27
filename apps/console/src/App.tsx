@@ -8,10 +8,8 @@ import {
   Clock3,
   FileCode2,
   MemoryStick,
-  Moon,
   Play,
   ShieldCheck,
-  Sun,
 } from "lucide-react";
 import {
   api,
@@ -20,11 +18,11 @@ import {
   type DecisionFailure,
   type ForgeItem,
 } from "./api";
-import { AccountDialog } from "./components/AccountDialog";
+import { Brand } from "./components/Brand";
 import { ApprovalDialog, ForgeReviewDialog } from "./components/Dialogs";
 import { demoNotice } from "./components/demo-notice";
+import { ThemeControl } from "./components/ThemeControl";
 import { Panel, ResourceBoundary } from "./components/ui";
-import { applyTheme, getInitialTheme, persistTheme, type Theme } from "./theme";
 import { type ConnectionStatus, useDashboard } from "./use-dashboard";
 
 function relative(value: string): string {
@@ -41,9 +39,8 @@ function providerColor(provider: string): string {
       : "provider-sentry";
 }
 
-/** `hosted` means a hosted sign-in, which alone has an account to manage. */
-export default function App({ hosted = false }: { hosted?: boolean }) {
-  const [accountOpen, setAccountOpen] = useState(false);
+/** The operations console, for a local or desktop control plane. */
+export default function App() {
   const { resources, status, refreshing, refresh } = useDashboard();
   const state = useMemo(
     () => ({
@@ -67,7 +64,6 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   const [decisionFailure, setDecisionFailure] = useState<DecisionFailure>();
   const [selectedForge, setSelectedForge] = useState<ForgeItem>();
   const [selectedForgeFile, setSelectedForgeFile] = useState<string>();
-  const [theme, setTheme] = useState<Theme>(getInitialTheme);
   const [blockedDraft, setBlockedDraft] = useState<ForgeItem>();
 
   // A refresh that was already running when the draft was blocked does not include it.
@@ -146,37 +142,14 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
           : "Connector draft rejected.",
       );
     });
-  const changeTheme = (nextTheme: Theme) => {
-    applyTheme(nextTheme);
-    persistTheme(nextTheme);
-    setTheme(nextTheme);
-  };
-
   return (
     <main className="console-shell min-h-screen">
       <div className="console-ambient fixed inset-0 -z-10" />
       <header className="mx-auto flex max-w-[1540px] items-center justify-between px-6 py-5 lg:px-10">
-        <div className="flex items-center gap-3">
-          <div className="brand-mark grid h-10 w-10 place-items-center rounded-xl">
-            <img className="h-7 w-7" src="/eventforge-mark.svg" alt="" aria-hidden="true" />
-          </div>
-          <div>
-            <h1 className="font-semibold tracking-tight">EventForge</h1>
-            <p className="brand-subtitle text-xs">Autonomous engineering operations</p>
-          </div>
-        </div>
+        <Brand />
         <div className="flex shrink-0 items-center gap-2 text-sm sm:gap-3">
           <ConnectionBadge status={status} />
-          <ThemeControl theme={theme} onChange={changeTheme} />
-          {hosted && (
-            <button
-              type="button"
-              className="quiet-button refresh-button"
-              onClick={() => setAccountOpen(true)}
-            >
-              Account
-            </button>
-          )}
+          <ThemeControl />
           <button
             className="quiet-button refresh-button hidden sm:inline-flex"
             disabled={refreshing}
@@ -491,7 +464,6 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
           onDecide={decideAction}
         />
       )}
-      {accountOpen && <AccountDialog onClose={() => setAccountOpen(false)} />}
       {selectedForge && (
         <ForgeReviewDialog
           forge={selectedForge}
@@ -506,32 +478,6 @@ export default function App({ hosted = false }: { hosted?: boolean }) {
   );
 }
 
-function ThemeControl({ theme, onChange }: { theme: Theme; onChange: (theme: Theme) => void }) {
-  return (
-    <div className="theme-control" role="group" aria-label="Color theme">
-      <button
-        type="button"
-        className="theme-choice"
-        aria-label="Use light theme"
-        aria-pressed={theme === "light"}
-        onClick={() => onChange("light")}
-      >
-        <Sun size={15} />
-        <span className="hidden sm:inline">Light</span>
-      </button>
-      <button
-        type="button"
-        className="theme-choice"
-        aria-label="Use dark theme"
-        aria-pressed={theme === "dark"}
-        onClick={() => onChange("dark")}
-      >
-        <Moon size={15} />
-        <span className="hidden sm:inline">Dark</span>
-      </button>
-    </div>
-  );
-}
 function Metric({
   icon,
   label,
