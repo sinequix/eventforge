@@ -27,7 +27,7 @@ import {
   type Provider,
   type WorkflowDefinition,
 } from "@eventforge/core";
-import { createRunner, type AgentRunner } from "./runner.js";
+import { createRunner, type AgentResult, type AgentRunner } from "./runner.js";
 import { RunQueue } from "./run-queue.js";
 import { PostgresAuditSink } from "./postgres-audit.js";
 import {
@@ -62,6 +62,8 @@ export const PROPOSAL_PENDING_NOTE =
   "A remediation proposal is waiting for approval; no write has been performed.";
 /** Opens the summary of every run that was refused before it started. */
 const NOT_STARTED = "Not started:";
+
+type RunSource = "webhook" | "manual";
 
 /**
  * Repositories the built-in GitHub workflows may propose writes for. Explicit
@@ -316,6 +318,7 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     duration: 60,
   });
   const agentLimiter = new FixedWindowLimiter(runtime.agentRunsPerHour, 60 * 60_000);
+  const webhookLimiter = new FixedWindowLimiter(runtime.webhookRunsPerHour, 60 * 60_000);
   const runQueue = new RunQueue({
     concurrency: runtime.agentConcurrency,
     // A hosted workspace never holds every slot while others wait.
@@ -502,8 +505,40 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     store.audit(event.workspaceId, "agent_run", run.id, reason);
   }
 
-  function consumeAgentQuota(workspaceId: string) {
-    return agentLimiter.consume(`${workspaceId}:agent-runs`);
+  /** Webhooks and operator requests are counted apart, so neither can use up the other. */
+  function consumeAgentQuota(workspaceId: string, source: RunSource = "manual") {
+    return (source === "webhook" ? webhookLimiter : agentLimiter).consume(
+      `${workspaceId}:agent-runs`,
+    );
+  }
+
+  /** Releases the queue slot of a runner that never settles. */
+  async function investigate(
+    input: Omit<Parameters<AgentRunner["investigate"]>[0], "signal">,
+  ): Promise<AgentResult> {
+    const controller = new AbortController();
+    const seconds = runtime.agentRunTimeoutSeconds;
+    let timer: NodeJS.Timeout | undefined;
+    const expired = new Promise<never>((_, reject) => {
+      // setTimeout cannot wait longer than a signed 32-bit number of milliseconds.
+      timer = setTimeout(
+        () => {
+          const error = new Error(`Agent run timed out after ${seconds} second(s).`);
+          controller.abort(error);
+          reject(error);
+        },
+        Math.min(seconds * 1000, 2_147_483_647),
+      );
+      timer.unref();
+    });
+    try {
+      return await Promise.race([
+        runner.investigate({ ...input, signal: controller.signal }),
+        expired,
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** Starts the run or leaves it queued; returns its promise only when it started at once. */
@@ -512,10 +547,18 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     workflow: WorkflowDefinition,
     event: EventEnvelope,
   ): Promise<void> | undefined {
-    const done = runQueue.submit(event.workspaceId, () =>
-      // The policy may have changed while the run was waiting.
-      executeRun(run, store.workflowById(workflow.id) ?? workflow, event),
-    );
+    const enabled = workflow.enabled;
+    let waited = false;
+    const done = runQueue.submit(event.workspaceId, async () => {
+      // The workflow may have changed while the run was waiting.
+      const current = store.workflowById(workflow.id) ?? workflow;
+      if (waited && enabled && !current.enabled) {
+        refuseRun(run, event, `${NOT_STARTED} the workflow was disabled while the run waited.`);
+        return;
+      }
+      await executeRun(run, current, event);
+    });
+    waited = !done;
     if (!done) {
       store.updateRun(run.id, { summary: "Waiting for a free agent slot." });
       store.audit(
@@ -532,13 +575,14 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
   function startAutomatically(
     workflow: WorkflowDefinition,
     event: EventEnvelope,
+    source: RunSource,
   ): Promise<void> | undefined {
     const run = createRun(workflow, event);
     if (!runQueue.canAccept(event.workspaceId)) {
       refuseRun(run, event, `${NOT_STARTED} the agent-run queue is full.`);
       return undefined;
     }
-    const quota = consumeAgentQuota(event.workspaceId);
+    const quota = consumeAgentQuota(event.workspaceId, source);
     if (!quota.allowed) {
       refuseRun(
         run,
@@ -605,7 +649,7 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
           githubPullRequestNumber(priorEvent) === pullRequestNumber
         );
       })?.threadId;
-      const result = await runner.investigate({
+      const result = await investigate({
         event,
         workflow,
         memories,
@@ -748,6 +792,7 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       projectId?: string;
       repository?: string;
       awaitWorkflows?: boolean;
+      source?: RunSource;
     },
   ) {
     const event = normalizeEvent({
@@ -766,7 +811,10 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       .workflows(event.workspaceId)
       .filter((workflow) => matchesWorkflow(workflow, event));
     // Queued runs are not awaited, so the response never waits for the queue.
-    const execution = Promise.all(workflows.map((workflow) => startAutomatically(workflow, event)));
+    const source = input.source ?? "manual";
+    const execution = Promise.all(
+      workflows.map((workflow) => startAutomatically(workflow, event, source)),
+    );
     if (input.awaitWorkflows !== false) {
       await execution;
     } else {
@@ -1013,6 +1061,7 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
               githubRepository
             : undefined,
       awaitWorkflows: false,
+      source: "webhook",
     });
     return reply.status(result.duplicate ? 200 : 202).send(result);
   });
@@ -1290,15 +1339,31 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     }
   });
 
-  // Runs still queued when the previous process stopped. Their quota was already counted.
+  // Runs the previous process left unfinished. Nothing is still working on a "running" one,
+  // and the quota of a queued one was already counted.
   for (const run of store
     .runs()
-    .filter((item) => item.status === "queued")
+    .filter((item) => item.status === "queued" || item.status === "running")
     .reverse()) {
     const workflow = store.workflowById(run.workflowId);
     const event = store.eventById(run.eventId);
-    if (!workflow || !event) continue;
-    if (!runQueue.canAccept(event.workspaceId))
+    const workspaceId = event?.workspaceId ?? workflow?.workspaceId;
+    if (run.status === "running" || !workflow || !event) {
+      const reason =
+        run.status === "running"
+          ? "Interrupted by a control plane restart."
+          : `${NOT_STARTED} its workflow or event no longer exists.`;
+      store.updateRun(run.id, {
+        status: "failed",
+        summary: reason,
+        finishedAt: new Date().toISOString(),
+      });
+      if (workspaceId) store.audit(workspaceId, "agent_run", run.id, reason);
+      continue;
+    }
+    if (!workflow.enabled)
+      refuseRun(run, event, `${NOT_STARTED} the workflow was disabled while the run waited.`);
+    else if (!runQueue.canAccept(event.workspaceId))
       refuseRun(run, event, `${NOT_STARTED} the agent-run queue is full.`);
     else
       void scheduleRun(run, workflow, event)?.catch((error: unknown) =>

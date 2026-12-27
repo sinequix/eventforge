@@ -168,6 +168,68 @@ describe("automatic agent-run admission", () => {
     await app.close();
   });
 
+  it("counts webhook runs apart from operator runs", async () => {
+    vi.stubEnv("EVENTFORGE_AGENT_RUNS_PER_HOUR", "1");
+    const { app, release, emit, webhook, statuses } = await heldApp();
+    await webhook("check_run", failure);
+    await webhook("check_run", failure);
+    const manual = emit();
+    await vi.waitFor(() => expect(release).toHaveLength(2));
+    expect(statuses()).toEqual(["running", "failed", "running"]);
+    release[0]!();
+    release[1]!();
+    await manual;
+    await app.close();
+  });
+
+  it("fails a run that exceeds its time limit and frees the slot", async () => {
+    vi.stubEnv("EVENTFORGE_AGENT_CONCURRENCY", "1");
+    vi.stubEnv("EVENTFORGE_AGENT_RUN_TIMEOUT_SECONDS", "1");
+    const { app, store, release, webhook } = await heldApp();
+    await webhook("check_run", failure);
+    await webhook("check_run", failure);
+    await vi.waitFor(() => expect(release).toHaveLength(2), { timeout: 3_000 });
+    expect(store.runs()[1]).toMatchObject({
+      status: "failed",
+      summary: "Agent run timed out after 1 second(s).",
+    });
+    release[1]!();
+    await app.close();
+  });
+
+  it("closes a run the previous process left running", async () => {
+    const store = new EventForgeStore();
+    const run: AgentRun = {
+      id: randomUUID(),
+      workflowId: randomUUID(),
+      eventId: randomUUID(),
+      status: "running",
+      memoryIds: [],
+      startedAt: new Date().toISOString(),
+    };
+    store.addRun(run);
+    const { app, release } = await heldApp(store);
+    expect(store.runs()[0]).toMatchObject({
+      status: "failed",
+      summary: "Interrupted by a control plane restart.",
+    });
+    expect(release).toHaveLength(0);
+    await app.close();
+  });
+
+  it("does not execute a workflow disabled while its run waited", async () => {
+    vi.stubEnv("EVENTFORGE_AGENT_CONCURRENCY", "1");
+    const { app, store, release, webhook, statuses } = await heldApp();
+    await webhook("check_run", failure);
+    await webhook("check_run", failure);
+    const workflow = store.workflowById(store.runs()[0]!.workflowId)!;
+    store.addWorkflow({ ...workflow, enabled: false });
+    release[0]!();
+    await vi.waitFor(() => expect(statuses()).toEqual(["completed", "failed"]));
+    expect(release).toHaveLength(1);
+    await app.close();
+  });
+
   const pullRequest = {
     action: "opened",
     number: 5,
@@ -204,12 +266,14 @@ describe("automatic agent-run admission", () => {
     await app.close();
   });
 
-  it.each(["EVENTFORGE_AGENT_CONCURRENCY", "EVENTFORGE_AGENT_QUEUE_LIMIT"])(
-    "rejects a %s that is not a positive integer",
-    (name) => {
-      for (const value of ["0", "-1", "1.5", "many", ""])
-        expect(() => resolveRuntimeConfig({ [name]: value })).toThrow(name);
-      expect(() => resolveRuntimeConfig({ [name]: "3" })).not.toThrow();
-    },
-  );
+  it.each([
+    "EVENTFORGE_AGENT_CONCURRENCY",
+    "EVENTFORGE_AGENT_QUEUE_LIMIT",
+    "EVENTFORGE_AGENT_RUN_TIMEOUT_SECONDS",
+    "EVENTFORGE_WEBHOOK_RUNS_PER_HOUR",
+  ])("rejects a %s that is not a positive integer", (name) => {
+    for (const value of ["0", "-1", "1.5", "many", ""])
+      expect(() => resolveRuntimeConfig({ [name]: value })).toThrow(name);
+    expect(() => resolveRuntimeConfig({ [name]: "3" })).not.toThrow();
+  });
 });
