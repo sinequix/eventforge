@@ -393,3 +393,17 @@ Reusable pattern: block `challenges.cloudflare.com` to see the bot-check alert, 
 - To check: submit a two-line prompt that mentions `process.env`. The draft
   appears in Forge Studio as `rejected` with its scanner findings, no error
   banner shows, and its review dialog offers no decision buttons.
+
+## 2026-12-27 — console polling
+
+- Not yet run in a browser; covered by jsdom tests only.
+- To check: stop the control plane. The badge turns `offline` and returns to
+  `online` once it restarts, without reloading. Hide the tab and confirm the
+  requests stop, then return and confirm one refresh runs at once.
+
+## 2026-12-27 — account security panel
+
+- Not yet run in a browser; covered by jsdom tests only.
+- To check on a hosted sign-in: **Account** lists sessions, **Sign out other
+  sessions** asks first and keeps this one, and saving a password clears both
+  fields. The button is absent on localhost and in the desktop app.

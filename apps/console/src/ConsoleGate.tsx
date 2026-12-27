@@ -30,5 +30,5 @@ export default function ConsoleGate() {
 
   // Presentation only — the API re-authenticates every request and resolves the
   // role from workspace_memberships, so hiding the UI is not the boundary.
-  return session ? <App /> : <SignInPage onSignedIn={onSignedIn} />;
+  return session ? <App hosted /> : <SignInPage onSignedIn={onSignedIn} />;
 }
