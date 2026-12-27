@@ -55,6 +55,12 @@ async function mcp(request: Request): Promise<Response> {
   } catch {
     return problem(400, "INVALID_JSON", "MCP request must be valid JSON.");
   }
+  // One message per POST: protocol revision 2025-06-18 removed batches.
+  if (typeof message !== "object" || message === null || Array.isArray(message))
+    return Response.json(
+      { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request." } },
+      { status: 400 },
+    );
   if (message.method === "notifications/initialized") return new Response(null, { status: 202 });
   if (message.method === "initialize") {
     return mcpJson(message.id, {
@@ -219,15 +225,14 @@ async function joinWaitlist(request: Request, env: Env): Promise<Response> {
   const now = new Date().toISOString();
   const source =
     typeof payload.source === "string" ? payload.source.trim().slice(0, 64) || "direct" : "direct";
-  const result = await env.CONTROL_DB.prepare(
+  // Awaited so a lost signup reaches the caller as an error it can retry. A repeat
+  // leaves the first record as is and gets the same answer as a new one.
+  await env.CONTROL_DB.prepare(
     "insert into waitlist_signups (id,email,source,consent_at,ip_hash,created_at) values (?,?,?,?,?,?) on conflict(email) do nothing",
   )
     .bind(crypto.randomUUID(), email, source, now, ipHash, now)
     .run();
-  return Response.json(
-    { accepted: true, alreadyRegistered: Number(result.meta.changes ?? 0) === 0 },
-    { status: 202, headers: cors },
-  );
+  return Response.json({ accepted: true }, { status: 202, headers: cors });
 }
 
 async function publishOutbox(env: Env, limit = 100): Promise<number> {
@@ -606,7 +611,14 @@ export default {
           error: error instanceof Error ? error.message : "unknown",
         }),
       );
-      return problem(500, "INTERNAL_ERROR", "The request could not be completed.", requestId);
+      // Without CORS headers the site cannot read its own waitlist errors.
+      return problem(
+        500,
+        "INTERNAL_ERROR",
+        "The request could not be completed.",
+        requestId,
+        url.pathname === "/v1/waitlist" ? waitlistCors(request.headers.get("origin")) : undefined,
+      );
     }
   },
   async queue(batch: MessageBatch<IngestMessage>, env: Env): Promise<void> {
