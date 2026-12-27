@@ -241,6 +241,11 @@ const parseEvent: Parser<EventItem> = (value) => {
     signatureStatus: string(item.signatureStatus, "event.signatureStatus"),
     receivedAt: string(item.receivedAt, "event.receivedAt"),
     payload: record(item.payload, "event.payload"),
+    repository: optionalString(item.repository, "event.repository"),
+    occurredAt: optionalString(item.occurredAt, "event.occurredAt"),
+    providerDeliveryId: optionalString(item.providerDeliveryId, "event.providerDeliveryId"),
+    redactions:
+      item.redactions === undefined ? undefined : strings(item.redactions, "event.redactions"),
   };
 };
 const parseAction: Parser<ActionItem> = (value) => {
@@ -257,6 +262,7 @@ const parseAction: Parser<ActionItem> = (value) => {
     policyVersion: optionalNumber(item.policyVersion, "action.policyVersion"),
     expiresAt: optionalString(item.expiresAt, "action.expiresAt"),
     resources: item.resources === undefined ? undefined : parseResources(item.resources),
+    eventId: optionalString(item.eventId, "action.eventId"),
   };
 };
 const parseResources: Parser<NonNullable<ActionItem["resources"]>> = (value) => {
@@ -274,6 +280,7 @@ const parseRun: Parser<RunItem> = (value) => {
     summary: optionalString(item.summary, "run.summary"),
     startedAt: string(item.startedAt, "run.startedAt"),
     threadId: optionalString(item.threadId, "run.threadId"),
+    eventId: optionalString(item.eventId, "run.eventId"),
   };
 };
 const parseIngest: Parser<IngestResult> = (value) => {
@@ -290,6 +297,7 @@ const parseAudit: Parser<AuditItem> = (value) => {
     kind: string(item.kind, "audit.kind"),
     message: string(item.message, "audit.message"),
     createdAt: string(item.createdAt, "audit.createdAt"),
+    subjectId: optionalString(item.subjectId, "audit.subjectId"),
   };
 };
 const parseMemory: Parser<MemoryItem> = (value) => {
@@ -408,6 +416,10 @@ export type EventItem = {
   signatureStatus: string;
   receivedAt: string;
   payload: Record<string, unknown>;
+  repository?: string;
+  occurredAt?: string;
+  providerDeliveryId?: string;
+  redactions?: string[];
 };
 export type ActionItem = {
   id: string;
@@ -420,6 +432,7 @@ export type ActionItem = {
   version?: number;
   policyVersion?: number;
   expiresAt?: string;
+  eventId?: string;
   resources?: { provider?: string; repository?: string };
 };
 export type RunItem = {
@@ -428,9 +441,16 @@ export type RunItem = {
   summary?: string;
   startedAt: string;
   threadId?: string;
+  eventId?: string;
 };
 export type IngestResult = { duplicate: boolean; runs?: RunItem[] };
-export type AuditItem = { id: string; kind: string; message: string; createdAt: string };
+export type AuditItem = {
+  id: string;
+  kind: string;
+  message: string;
+  createdAt: string;
+  subjectId?: string;
+};
 export type MemoryItem = { id: string; text: string; tags: string[]; createdAt: string };
 export type ConnectorItem = { provider: string; status: string; capabilities: string[] };
 export type ForgeItem = {

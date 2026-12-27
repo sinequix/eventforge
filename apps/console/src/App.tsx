@@ -16,11 +16,13 @@ import {
   explainDecisionError,
   type ActionItem,
   type DecisionFailure,
+  type EventItem,
   type ForgeItem,
 } from "./api";
 import { Brand } from "./components/Brand";
 import { ApprovalDialog, ForgeReviewDialog } from "./components/Dialogs";
 import { demoNotice } from "./components/demo-notice";
+import { EventInspector } from "./components/EventInspector";
 import { relativeTime } from "./components/format";
 import { ThemeControl } from "./components/ThemeControl";
 import { Panel, ResourceBoundary } from "./components/ui";
@@ -60,6 +62,7 @@ export default function App() {
   const [selectedForge, setSelectedForge] = useState<ForgeItem>();
   const [selectedForgeFile, setSelectedForgeFile] = useState<string>();
   const [blockedDraft, setBlockedDraft] = useState<ForgeItem>();
+  const [inspected, setInspected] = useState<EventItem>();
 
   // A refresh that was already running when the draft was blocked does not include it.
   const forges =
@@ -249,23 +252,37 @@ export default function App() {
             >
               <div className="feed-list divide-y">
                 {state.events.slice(0, 7).map((event) => (
-                  <div key={event.id} className="flex items-center gap-3 py-3.5">
+                  <button
+                    type="button"
+                    key={event.id}
+                    className="flex w-full items-center gap-3 py-3.5 text-left"
+                    aria-haspopup="dialog"
+                    onClick={() => setInspected(event)}
+                  >
                     <span
                       className={`provider-badge rounded-md px-2 py-1 text-xs font-medium ${providerColor(event.provider)}`}
                     >
                       {event.provider}
                     </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium">
                         {event.topic}{" "}
-                        <span className="muted-text font-normal">· {event.signatureStatus}</span>
-                      </p>
-                      <p className="muted-text mt-0.5 text-xs">
+                        <span
+                          className={
+                            event.signatureStatus === "verified" || event.signatureStatus === "demo"
+                              ? "muted-text font-normal"
+                              : "validation-fail font-semibold"
+                          }
+                        >
+                          · {event.signatureStatus}
+                        </span>
+                      </span>
+                      <span className="muted-text mt-0.5 block text-xs">
                         {Object.keys(event.payload).length} normalized fields · secrets redacted
-                      </p>
-                    </div>
+                      </span>
+                    </span>
                     <span className="muted-text text-xs">{relativeTime(event.receivedAt)}</span>
-                  </div>
+                  </button>
                 ))}
               </div>
             </ResourceBoundary>
@@ -457,6 +474,15 @@ export default function App() {
           failure={decisionFailure}
           onClose={() => setSelectedAction(undefined)}
           onDecide={decideAction}
+        />
+      )}
+      {inspected && (
+        <EventInspector
+          event={inspected}
+          runs={state.runs}
+          actions={state.actions}
+          audit={state.audit}
+          onClose={() => setInspected(undefined)}
         />
       )}
       {selectedForge && (

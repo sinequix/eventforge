@@ -428,3 +428,10 @@ Reusable pattern: block `challenges.cloudflare.com` to see the bot-check alert, 
 - Both themes: small dim text (audit details, metric captions) is easier to read.
 - Old events and audit entries show hours or days, not thousands of minutes.
 - Desktop build: the logo shows in the header.
+
+## 2026-12-27 — event inspector (not yet run)
+
+- Click an event in the feed: a dialog shows its details, redacted payload as
+  text, and the runs, actions and audit entries that belong to it.
+- An unverified event is marked in the feed and warned about in the dialog.
+- Escape closes the dialog and focus returns to the event.
