@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .commands import handle_command
+from .follow import remember
 from .hooks import (
     fallback_directive,
     on_session_start,
@@ -37,7 +38,12 @@ def register(ctx: Any) -> None:
                 plane = _plane()
             except Exception as exc:
                 return json.dumps({"ok": False, "error": str(exc)})
-            return _spec.handler(plane, safe_args, **extra)
+            result = _spec.handler(plane, safe_args, **extra)
+            try:
+                remember(ctx.state, _spec.name, result, kwargs.get("session_id"))
+            except Exception:
+                pass  # The follow-up is a convenience; the tool result stands.
+            return result
 
         ctx.register_tool(
             name=spec.name,
@@ -90,7 +96,7 @@ def register(ctx: Any) -> None:
         "eventforge",
         handler=_command,
         description="Show EventForge status, events, pending approvals, runs, or one item (read-only)",
-        args_hint="status|events|pending|runs|show <id>|replay <id>",
+        args_hint="status|doctor|events|pending|runs|show <id> [files]|match <id>|replay <id>",
     )
     ctx.register_skill(
         "triage",

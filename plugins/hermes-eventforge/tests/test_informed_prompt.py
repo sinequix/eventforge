@@ -30,6 +30,7 @@ FORGE = {
     "status": "validated",
     "requestedScopes": ["http.read"],
     "validation": {"passed": True, "findings": []},
+    "generatedFiles": [{"path": "src/connector.ts", "content": "export const a = 1;\n"}],
 }
 
 
@@ -241,18 +242,27 @@ class DecisionTest(PromptCase):
         self.decide(version=99)
         self.assertEqual(self.posted(), {"approved": True, "version": 3})
 
-    def test_no_version_is_sent_when_none_was_shown(self):
+    def posts(self):
+        return [call for call in self.fake.calls if call[0] == "POST"]
+
+    def test_an_approval_without_a_shown_version_is_refused(self):
         self.ask()
         self.fake.error = client.ControlPlaneError("down")
-        self.ask()
+        self.assertIn("will refuse", self.ask()["message"])
         self.fake.error = None
-        self.decide()
-        self.assertEqual(self.posted(), {"approved": True})
+        result = self.decide()
+        self.assertFalse(result["ok"])
+        self.assertIn("ef_list_pending_actions", result["error"])
+        self.assertEqual(self.posts(), [])
+
+    def test_a_rejection_needs_no_version(self):
+        self.decide(approved=False)
+        self.assertEqual(self.posted(), {"approved": False})
 
     def test_a_version_is_not_shared_between_sessions_or_decisions(self):
         self.ask(session="s1", approved=True)
-        self.decide(session="s2")
-        self.assertNotIn("version", self.posted())
+        self.assertFalse(self.decide(session="s2")["ok"])
+        self.assertEqual(self.posts(), [])
         self.decide(session="s1", approved=False)
         self.assertNotIn("version", self.posted())
 
@@ -280,7 +290,7 @@ class DecisionTest(PromptCase):
                 ctx = _Ctx()
                 plugin.register(ctx)
                 result = json.loads(
-                    ctx.tools["ef_approve_action"]({"actionId": ACTION_ID, "approved": True})
+                    ctx.tools["ef_approve_action"]({"actionId": ACTION_ID, "approved": False})
                 )
         self.assertFalse(result["ok"])
         self.assertEqual(result["status"], 409)

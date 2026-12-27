@@ -18,8 +18,8 @@ Use this skill when the user asks Hermes to look at an EventForge event, a CI fa
 3. Explain the likely cause and the proposed fix in the chat. Stay read-only until the user agrees.
 4. Call `ef_spawn_subagent` only for an analysis run. It cannot bypass workflow policy, and Hermes asks the user before the call.
 5. To find proposals waiting for a decision, call `ef_list_pending_actions`. It returns each `actionId`, its type, the proposal, the risk and when it was created. Explain the diff and the capabilities it needs. Call `ef_approve_action` with that `actionId` only after that explanation. Hermes asks again. A denial means the action stays pending. Approving records the decision; it does not run the write. You may pass a short `reason`; it is shown in the prompt and recorded. If the result has `status: 409`, the decision was not recorded: tell the user why, list the pending actions again, and do not retry the same call. When the policy changed, the message says to reject the proposal instead; ask the user first.
-   To see how an investigation went, call `ef_list_runs` (`eventId` narrows it) and `ef_list_audit`. A run with `notStarted: true` never ran: report the reason in its summary.
-6. `ef_forge_mcp` creates a draft and does not install it. `ef_approve_forge` is a separate decision, and Hermes asks before either call.
+   For everything about one event, call `ef_get_event`. To see how an investigation went, call `ef_list_runs` (`eventId` narrows it) and `ef_list_audit`. A run with `notStarted: true` never ran: report the reason in its summary.
+6. `ef_forge_mcp` creates a draft and does not install it. `ef_approve_forge` is a separate decision, and Hermes asks before either call. Before proposing a decision, read every page of the draft with `ef_read_connector` and tell the user what the files do and what validation found.
 
 ## Do not
 

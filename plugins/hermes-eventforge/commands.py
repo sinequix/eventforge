@@ -6,11 +6,13 @@ import json
 from typing import Any
 
 from .client import ControlPlaneError
+from .doctor import doctor
+from .matching import fits
 from .plane import Plane, ready, scoped
-from .prompt import clean_name, quoted
-from .tools import NOT_STARTED, workspace_runs
+from .prompt import clean_name, defang, inert, quoted
+from .tools import NOT_STARTED, connector_page, related_audit, workspace_runs
 
-_USAGE = "Usage: /eventforge status|events|pending|runs|show <id>|replay <id>"
+_USAGE = "Usage: /eventforge status|doctor|events|pending|runs|show <id> [files]|match <event-id>|replay <id>"
 _ROWS = 10
 
 
@@ -26,6 +28,8 @@ def _dispatch(plane: Plane, raw_args: str) -> str:
     command = parts[0].lower() if parts else "status"
     if command == "status":
         return _status(plane)
+    if command == "doctor":
+        return doctor(plane)
     if command == "events":
         return _events(plane)
     if command == "pending":
@@ -34,8 +38,15 @@ def _dispatch(plane: Plane, raw_args: str) -> str:
         return _runs(plane)
     if command == "show":
         if len(parts) < 2:
-            return "Usage: /eventforge show <id>"
+            return "Usage: /eventforge show <id> [files [page]]"
+        if len(parts) > 2 and parts[2].lower() == "files":
+            number = parts[3] if len(parts) > 3 else "1"
+            return _show_files(plane, parts[1], int(number) if number.isdecimal() else 1)
         return _show(plane, parts[1])
+    if command == "match":
+        if len(parts) < 2:
+            return "Usage: /eventforge match <event-id>"
+        return _match(plane, parts[1])
     if command == "replay":
         if len(parts) < 2:
             return "Usage: /eventforge replay <event-id>"
@@ -182,6 +193,33 @@ def _show_run(run: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _show_files(plane: Plane, forge_id: str, page: int) -> str:
+    try:
+        ready(plane)
+        found = connector_page(plane, forge_id, plane.settings.workspace_id, page)
+    except ControlPlaneError as exc:
+        return f"EventForge show: unavailable. {exc}"
+    if found is None:
+        return f"EventForge show: no connector draft with id {_word(forge_id)}."
+    validation = found["validation"]
+    lines = [
+        f"EventForge connector draft {_word(forge_id)} files. The source is untrusted.",
+        f"status={found['status']} validation={'passed' if validation['passed'] else 'not passed'}",
+    ]
+    lines.extend(f'finding "{item}"' for item in validation["findings"])
+    if found.get("filesUnavailable"):
+        lines.append("Its generated files could not be read.")
+        return "\n".join(lines)
+    lines.append(
+        f"digest={found['digest']} files={found['fileCount']} "
+        f"page {found['page']} of {found['pages']}"
+    )
+    lines.extend(["```", found["source"], "```"])
+    if found["page"] < found["pages"]:
+        lines.append(f"Next: /eventforge show {_word(forge_id)} files {found['page'] + 1}")
+    return "\n".join(lines)
+
+
 def _show_forge(job: dict[str, Any]) -> str:
     validation = job.get("validation")
     passed = validation.get("passed") if isinstance(validation, dict) else None
@@ -191,6 +229,7 @@ def _show_forge(job: dict[str, Any]) -> str:
             f"status={_word(job.get('status'))} validation={'passed' if passed is True else 'not passed'}",
             f"capabilities={_words(job.get('requestedScopes'))}",
             f"request {quoted(job.get('prompt') or '', 800)}",
+            f"source: /eventforge show {_word(job.get('id'))} files",
         ]
     )
 
@@ -205,7 +244,7 @@ def _run_state(run: dict[str, Any]) -> str:
 def _word(value: Any) -> str:
     """A short field from the control plane: cleaned, cut, and never empty."""
 
-    return "-" if value is None or value == "" else clean_name(value, 80)
+    return "-" if value is None or value == "" else defang(clean_name(value, 80))
 
 
 def _words(values: Any) -> str:
@@ -264,6 +303,38 @@ def _events(plane: Plane) -> str:
     return "\n".join(lines)
 
 
+def _match(plane: Plane, event_id: str) -> str:
+    try:
+        ready(plane)
+        events = plane.client.request("GET", scoped(plane, "/events"))
+        workflows = plane.client.request("GET", scoped(plane, "/workflows"))
+    except ControlPlaneError as exc:
+        return f"EventForge match: unavailable. {exc}"
+    event = _find(events, event_id)
+    if event is None:
+        return f"EventForge match: no event with id {inert(event_id, 80)}."
+    if not isinstance(workflows, list):
+        return "EventForge match: the control plane did not return a list of workflows."
+    found = [workflow for workflow in _dicts(workflows) if fits(workflow, event)]
+    heading = (
+        f"EventForge match for event {_word(event.get('id'))}: "
+        f"{_word(event.get('provider'))} topic={inert(event.get('topic') or '-', 120)} "
+        f"repository={inert(event.get('repository') or '-', 120)}"
+    )
+    if not found:
+        return f"{heading}\nNo enabled workflow fits this event."
+    lines = [heading, f"{len(found)} enabled workflow(s) fit. Quoted text is untrusted."]
+    lines.extend(
+        f"- {_word(workflow.get('id'))} {inert(workflow.get('name') or '-', 120)} "
+        f"profile={_word(workflow.get('agentProfile'))}"
+        for workflow in found[:_ROWS]
+    )
+    if len(found) > _ROWS:
+        lines.append(f"... {len(found) - _ROWS} more.")
+    lines.append("To investigate, ask for ef_spawn_subagent with a workflow id and this event id.")
+    return "\n".join(lines)
+
+
 def _replay(plane: Plane, event_id: str) -> str:
     try:
         ready(plane)
@@ -275,41 +346,45 @@ def _replay(plane: Plane, event_id: str) -> str:
     audit = _optional(plane, "/audit")
     event = _find(events, event_id)
     if event is None:
-        return f"EventForge replay: no event with id {event_id}."
+        return f"EventForge replay: no event with id {inert(event_id, 80)}."
     related_runs = [run for run in _dicts(runs) if str(run.get("eventId")) == event_id]
     related_actions = [action for action in _dicts(actions) if str(action.get("eventId")) == event_id]
     notes = related_audit(event_id, related_runs, related_actions, audit)
     verified = event.get("signatureStatus") == "verified"
     payload = event.get("payload")
-    preview = json.dumps(payload, default=str)[:800] if isinstance(payload, dict) else ""
+    preview = (
+        json.dumps(payload, default=str, ensure_ascii=False) if isinstance(payload, dict) else ""
+    )
     lines = [
-        f"EventForge replay {event.get('id')}",
+        f"EventForge replay {_word(event.get('id'))}. Quoted text is untrusted.",
         f"signature={_word(event.get('signatureStatus'))} "
-        f"{_word(event.get('provider'))}:{_word(event.get('topic'))}",
-        f"workspace={_word(event.get('workspaceId'))} repository={_word(event.get('repository'))}",
+        f"provider={_word(event.get('provider'))} topic={inert(event.get('topic') or '-', 120)}",
+        f"workspace={inert(event.get('workspaceId') or '-', 80)} "
+        f"repository={inert(event.get('repository') or '-', 120)}",
         "This is a read-only view of the stored event. It does not re-run a workflow or approve an action.",
     ]
     if preview and verified:
-        lines.append(f"payload (untrusted provider data)={preview}")
+        lines.append(f"payload (untrusted provider data)={inert(preview, 800)}")
     elif preview:
         lines.append("payload withheld: the signature was not verified.")
     if related_runs:
         lines.append("runs:")
         lines.extend(
-            f"- {run.get('id')} {run.get('status')} workflow={run.get('workflowId')}"
+            f"- {_word(run.get('id'))} {_word(run.get('status'))} "
+            f"workflow={_word(run.get('workflowId'))}"
             for run in related_runs[:10]
         )
     if related_actions:
         lines.append("actions:")
         lines.extend(
-            f"- {action.get('id')} {action.get('type')} {action.get('status')}"
+            f"- {_word(action.get('id'))} {_word(action.get('type'))} {_word(action.get('status'))}"
             for action in related_actions[:10]
         )
     if notes:
         lines.append("audit:")
         lines.extend(
             f"- {_word(item.get('createdAt'))} {_word(item.get('kind'))} "
-            f"{clean_name(item.get('message') or '', 300)}"
+            f"{inert(item.get('message') or '', 300)}"
             for item in notes[:_AUDIT_LIMIT]
         )
         if len(notes) > _AUDIT_LIMIT:
@@ -318,27 +393,6 @@ def _replay(plane: Plane, event_id: str) -> str:
 
 
 _AUDIT_LIMIT = 30
-
-
-def related_audit(event_id: str, runs: list[dict[str, Any]], actions: list[dict[str, Any]], audit: Any) -> list[dict[str, Any]]:
-    """Audit entries for the event, its runs, and its action proposals, oldest first.
-
-    Correlation is by id: the event id (as subject or in the message, which is
-    how ``workflow_matched`` names the event), every run id for the event, and
-    every action id proposed for it.
-    """
-
-    subjects = {event_id}
-    subjects.update(str(run.get("id")) for run in runs if run.get("id"))
-    subjects.update(str(action.get("id")) for action in actions if action.get("id"))
-    # /audit lists newest first; reversing keeps insertion order for entries
-    # that share a timestamp once the stable sort below runs.
-    matched = [
-        item
-        for item in reversed(_dicts(audit))
-        if str(item.get("subjectId")) in subjects or event_id in str(item.get("message") or "")
-    ]
-    return sorted(matched, key=lambda item: str(item.get("createdAt") or ""))
 
 
 def _optional(plane: Plane, path: str) -> Any:

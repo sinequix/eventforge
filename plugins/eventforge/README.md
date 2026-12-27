@@ -7,6 +7,8 @@ the complete installer, environment, remote HTTP, and verification reference.
 
 The plugin includes a self-contained, compiled MCP server and requires only Node.js 20.11 or newer. It starts the local EventForge control plane automatically at `EVENTFORGE_API_URL` (default `http://127.0.0.1:4310`) unless `EVENTFORGE_AUTO_START=false` is supplied.
 
+Codex does not hand its whole environment to MCP servers. The plugin's `.mcp.json` names `EVENTFORGE_API_TOKEN` in `env_vars`, so the server receives it from the environment Codex runs in, and no value is written to the file. A server you add yourself with `codex mcp add` needs the same `env_vars` entry in `config.toml`. With the token set, a plane the server starts itself requires it from every client.
+
 For a zero-checkout setup, configure the self-starting package directly in Codex:
 
 ```bash

@@ -7,6 +7,7 @@ cleaned, bounded, and quoted so it cannot pass for the prompt's own words.
 from __future__ import annotations
 
 import contextvars
+import re
 import threading
 import unicodedata
 from collections import OrderedDict
@@ -27,6 +28,8 @@ _QUOTE_CHARS = frozenset('"\u201a\u201e\u301d\u301e\u301f')
 _MARKUP = str.maketrans(
     {"[": "(", "]": ")", "<": "(", ">": ")", "`": "'", "|": "/", "@": "(at)"}
 )
+
+_WWW = re.compile(r"\b(www)\.", re.IGNORECASE)
 
 _versions: OrderedDict[tuple[str, str, bool], int] = OrderedDict()
 _versions_lock = threading.Lock()
@@ -59,6 +62,23 @@ def clean_name(value: Any, limit: int = 200) -> str:
     if len(text) > limit:
         text = text[:limit] + "..."
     return text
+
+
+def inert(value: Any, limit: int) -> str:
+    """Untrusted text for a chat reply: quoted, inside a code span, with no live link.
+
+    ``clean_name`` replaces mentions, link syntax and backticks. The code span
+    keeps platforms from linking a bare domain, and a scheme or ``www.`` is
+    broken for surfaces that show the reply as plain text.
+    """
+
+    return f"`{defang(quoted(value, limit))}`"
+
+
+def defang(text: str) -> str:
+    """``text`` with no scheme or ``www.`` a platform would turn into a link."""
+
+    return _WWW.sub(r"\1(.)", text.replace("://", "(:)//"))
 
 
 def reason_text(value: Any) -> str | None:

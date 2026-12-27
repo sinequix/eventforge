@@ -3,6 +3,7 @@
     "eventforge": {
       "command": "node",
       "args": ["${PLUGIN_ROOT}/server/eventforge-standalone.cjs"],
+      "env_vars": ["EVENTFORGE_API_TOKEN"],
       "env": {
         "EVENTFORGE_API_URL": "http://127.0.0.1:4310",
         "EVENTFORGE_AUTO_START": "true"

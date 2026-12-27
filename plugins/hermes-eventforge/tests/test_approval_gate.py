@@ -24,6 +24,8 @@ READ_ONLY_ARGS = {
     "ef_list_audit": {},
     "ef_list_pending_actions": {},
     "ef_list_workflows": {},
+    "ef_read_connector": {"forgeId": "11111111-1111-1111-1111-111111111111"},
+    "ef_get_event": {"eventId": "11111111-1111-1111-1111-111111111111"},
 }
 
 MALFORMED_ARGS = (None, "approve", ["actionId"], 7, object())
@@ -125,7 +127,7 @@ class ApprovalGateTest(unittest.TestCase):
                     self.assertIsNone(gate(tool_name=name, args=args))
 
     def test_an_always_allow_never_carries_past_an_unreadable_decision(self):
-        found = {"id": ACTION_ID, "version": 1}
+        found = {"id": ACTION_ID, "version": 1, "generatedFiles": [{"path": "a", "content": "b"}]}
         fake = FakeClient(routes={("GET", "/actions"): [found], ("GET", "/forge"): [found]})
 
         def ask(name, args):
