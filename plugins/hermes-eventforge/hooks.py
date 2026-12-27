@@ -11,6 +11,7 @@ from .client import ControlPlaneError
 from .digest import event_digest
 from .plane import Plane, ready, scoped
 from .prompt import (
+    clean_name,
     describe_action,
     describe_forge,
     lookup,
@@ -175,10 +176,17 @@ def _is_verified(event: Any) -> bool:
 
 
 def _event_line(event: dict[str, Any], limit: int) -> str:
+    # Only the id and the time stay outside the block. A valid signature says who
+    # sent the event, not that its topic or repository name is safe to read as ours.
+    when = event.get("occurredAt") or event.get("receivedAt") or "-"
+    source = (
+        f"{clean_name(event.get('provider') or '-', 40)}:{clean_name(event.get('topic') or '-', 120)} "
+        f"repo={clean_name(event.get('repository') or '-', 120)}"
+    )
     return (
-        f"- {event.get('id')} {event.get('provider')}:{event.get('topic')} "
-        f"repo={event.get('repository') or '-'} at {event.get('occurredAt') or event.get('receivedAt') or '-'}\n"
-        f"  <untrusted-event-data>{event_digest(event.get('payload'), limit)}</untrusted-event-data>"
+        f"- {clean_name(event.get('id'), 64)} at {clean_name(when, 40)}\n"
+        f"  <untrusted-event-data>{source}\n"
+        f"  {event_digest(event.get('payload'), limit)}</untrusted-event-data>"
     )
 
 
