@@ -25,9 +25,10 @@ import { demoNotice } from "./components/demo-notice";
 import { EventInspector } from "./components/EventInspector";
 import { relativeTime } from "./components/format";
 import { MemoryPanel } from "./components/MemoryPanel";
+import { RunLog } from "./components/RunLog";
 import { RuntimePanel } from "./components/RuntimePanel";
 import { ThemeControl } from "./components/ThemeControl";
-import { Panel, ResourceBoundary } from "./components/ui";
+import { Panel, ResourceBoundary, ViewAll } from "./components/ui";
 import { WorkflowsPanel } from "./components/WorkflowsPanel";
 import { type ConnectionStatus, useDashboard } from "./use-dashboard";
 import { useOperations } from "./use-operations";
@@ -39,6 +40,8 @@ function providerColor(provider: string): string {
       ? "provider-linear"
       : "provider-sentry";
 }
+
+const FORGE_PREVIEW = 2;
 
 /** The operations console, for a local or desktop control plane. */
 export default function App() {
@@ -69,6 +72,7 @@ export default function App() {
   const [selectedForgeFile, setSelectedForgeFile] = useState<string>();
   const [blockedDraft, setBlockedDraft] = useState<ForgeItem>();
   const [inspected, setInspected] = useState<EventItem>();
+  const [allForges, setAllForges] = useState(false);
 
   // A refresh that was already running when the draft was blocked does not include it.
   const forges =
@@ -363,36 +367,7 @@ export default function App() {
               </div>
             </ResourceBoundary>
           </Panel>
-          <Panel title="Agent run log" icon={<Bot size={17} />}>
-            <ResourceBoundary
-              resource={resources.runs}
-              empty="Investigations will appear here with resumable Codex thread IDs."
-            >
-              <div className="space-y-3">
-                {state.runs.slice(0, 4).map((run) => (
-                  <div key={run.id} className="soft-card rounded-lg p-3.5">
-                    <div className="mb-2 flex items-center justify-between">
-                      <span className="status-pill status-demo">
-                        {run.status.replaceAll("_", " ")}
-                      </span>
-                      <span className="muted-text text-xs">{relativeTime(run.startedAt)}</span>
-                    </div>
-                    <p className="secondary-text line-clamp-2 text-sm leading-5">
-                      {run.summary ??
-                        (run.status === "queued"
-                          ? "Waiting for a free agent slot."
-                          : "Starting investigation…")}
-                    </p>
-                    {run.threadId && (
-                      <p className="thread-id mt-2 truncate font-mono text-[11px]">
-                        Codex thread · {run.threadId}
-                      </p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </ResourceBoundary>
-          </Panel>
+          <RunLog resource={resources.runs} />
         </section>
         <section className="mt-5 grid gap-5 xl:grid-cols-[1.15fr_.85fr]">
           <Panel
@@ -422,8 +397,8 @@ export default function App() {
                 <Braces size={15} /> {isBusy("forge") ? "Forging…" : "Forge draft"}
               </button>
             </div>
-            <div className="mt-4 space-y-2">
-              {forges.slice(0, 2).map((forge) => (
+            <div className={`mt-4 space-y-2 ${allForges ? "max-h-[32rem] overflow-y-auto" : ""}`}>
+              {(allForges ? forges : forges.slice(0, FORGE_PREVIEW)).map((forge) => (
                 <div key={forge.id} className="soft-card rounded-lg p-3">
                   <div className="flex gap-2">
                     <FileCode2 size={16} className="forge-icon mt-0.5" />
@@ -461,6 +436,12 @@ export default function App() {
                 </div>
               ))}
             </div>
+            <ViewAll
+              total={forges.length}
+              preview={FORGE_PREVIEW}
+              all={allForges}
+              onToggle={() => setAllForges(!allForges)}
+            />
           </Panel>
           <AuditPanel resource={resources.audit} />
         </section>
