@@ -235,15 +235,57 @@ async function joinWaitlist(request: Request, env: Env): Promise<Response> {
   return Response.json({ accepted: true }, { status: 202, headers: cors });
 }
 
+function parseIngestMessage(payload: string): IngestMessage | undefined {
+  try {
+    const value = JSON.parse(payload) as Partial<IngestMessage> | null;
+    const fields = [
+      value?.deliveryId,
+      value?.workspaceId,
+      value?.installationId,
+      value?.provider,
+      value?.correlationId,
+    ];
+    if (fields.every((field) => typeof field === "string" && field)) return value as IngestMessage;
+  } catch {
+    // Not JSON: unreadable, like a message with fields missing.
+  }
+  return undefined;
+}
+
+/**
+ * Takes an unreadable row out of the pending set, where it would hold back the rows
+ * behind it, and records that. Reconciliation still sends its delivery.
+ */
+async function retireOutboxRow(env: Env, row: { id: string; workspace_id: string }) {
+  const now = new Date().toISOString();
+  await env.EVENTS_DB.batch([
+    env.EVENTS_DB.prepare(
+      "insert into audit_entries (id,workspace_id,kind,subject_id,message,created_at) select ?,workspace_id,'outbox_unreadable',id,'Unreadable queue message set aside.',? from outbox where id = ? and published_at is null",
+    ).bind(crypto.randomUUID(), now, row.id),
+    env.EVENTS_DB.prepare(
+      "update outbox set published_at = ? where id = ? and published_at is null",
+    ).bind(now, row.id),
+  ]);
+  console.error(
+    JSON.stringify({ event: "outbox_unreadable", outboxId: row.id, workspaceId: row.workspace_id }),
+  );
+}
+
 async function publishOutbox(env: Env, limit = 100): Promise<number> {
   const pending = await env.EVENTS_DB.prepare(
-    "select id, payload from outbox where published_at is null order by created_at limit ?",
+    "select id, workspace_id, payload from outbox where published_at is null order by created_at limit ?",
   )
     .bind(limit)
-    .all<{ id: string; payload: string }>();
+    .all<{ id: string; workspace_id: string; payload: string }>();
   let published = 0;
   for (const row of pending.results) {
-    await env.INGEST_QUEUE.send(JSON.parse(row.payload) as IngestMessage);
+    const message = parseIngestMessage(row.payload);
+    if (!message) {
+      await retireOutboxRow(env, row);
+      continue;
+    }
+    // A failed send is left to throw: the row stays pending for the next run.
+    await env.INGEST_QUEUE.send(message);
     const now = new Date().toISOString();
     await env.EVENTS_DB.batch([
       env.EVENTS_DB.prepare(
@@ -251,7 +293,7 @@ async function publishOutbox(env: Env, limit = 100): Promise<number> {
       ).bind(now, row.id),
       env.EVENTS_DB.prepare(
         "update deliveries set status = 'queued', updated_at = ? where id = ? and status = 'accepted'",
-      ).bind(now, (JSON.parse(row.payload) as IngestMessage).deliveryId),
+      ).bind(now, message.deliveryId),
     ]);
     published += 1;
   }
@@ -323,6 +365,25 @@ export function safeReason(error: unknown): SafeDeliveryReason {
   return "internal_error";
 }
 
+/**
+ * How long an accepted or queued delivery goes untouched before it is sent again.
+ * Its message may still be waiting in a backlog, so this spans several cron runs.
+ */
+const REQUEUE_AFTER_MS = 15 * 60_000;
+
+/** Ends one attempt, if it is still open. Only for an attempt nobody else can own. */
+function closeAttempt(
+  env: Env,
+  delivery: Pick<IngestMessage, "deliveryId" | "workspaceId">,
+  attempt: number,
+  reason: SafeDeliveryReason,
+  timestamp: string,
+) {
+  return env.EVENTS_DB.prepare(
+    "update delivery_attempts set status = 'failed', safe_reason = ?, finished_at = ?, lease_expires_at = null where workspace_id = ? and delivery_id = ? and attempt_number = ? and status = 'processing'",
+  ).bind(reason, timestamp, delivery.workspaceId, delivery.deliveryId, attempt);
+}
+
 /** A queue consumer's claim: the attempt it took and the lease it wrote. */
 type Claim = { attempt: number; lease: string };
 
@@ -376,6 +437,17 @@ async function quarantine(
       delivery.workspaceId,
       reason,
     ),
+    env.EVENTS_DB.prepare(
+      "update delivery_attempts set status = 'quarantined', safe_reason = ?, finished_at = ?, lease_expires_at = null where workspace_id = ? and delivery_id = ? and status = 'processing' and exists (select 1 from deliveries where id = ? and workspace_id = ? and status = 'quarantined' and safe_reason = ?)",
+    ).bind(
+      reason,
+      timestamp,
+      delivery.workspaceId,
+      delivery.deliveryId,
+      delivery.deliveryId,
+      delivery.workspaceId,
+      reason,
+    ),
   ]);
   return Number(results[0]?.meta.changes ?? 0) > 0;
 }
@@ -383,9 +455,9 @@ async function quarantine(
 /** Repairs only stale queue/lease state; completed writes are atomic with outcomes and usage. */
 export async function reconcileDeliveries(env: Env, limit = 100): Promise<number> {
   const now = new Date();
-  const staleBefore = new Date(now.getTime() - DELIVERY_LEASE_MS).toISOString();
+  const staleBefore = new Date(now.getTime() - REQUEUE_AFTER_MS).toISOString();
   const stale = await env.EVENTS_DB.prepare(
-    "select id,workspace_id,installation_id,provider,correlation_id,status,attempts_count,first_attempt_at,payload_ref,payload_checksum from deliveries where (status in ('accepted','queued') and created_at <= ?) or (status = 'processing' and lease_expires_at <= ?) or (status = 'retrying' and next_retry_at <= ?) limit ?",
+    "select id,workspace_id,installation_id,provider,correlation_id,status,attempts_count,first_attempt_at,payload_ref,payload_checksum from deliveries where (status in ('accepted','queued') and updated_at <= ?) or (status = 'processing' and lease_expires_at <= ?) or (status = 'retrying' and next_retry_at <= ?) limit ?",
   )
     .bind(staleBefore, now.toISOString(), now.toISOString(), limit)
     .all<{
@@ -446,7 +518,7 @@ export async function reconcileDeliveries(env: Env, limit = 100): Promise<number
     }
     const timestamp = now.toISOString();
     const transition = await env.EVENTS_DB.prepare(
-      "update deliveries set status = 'queued', safe_reason = 'reconciliation', next_retry_at = null, lease_expires_at = null, updated_at = ? where id = ? and workspace_id = ? and ((status in ('accepted','queued') and created_at <= ?) or (status = 'processing' and lease_expires_at <= ?) or (status = 'retrying' and next_retry_at <= ?))",
+      "update deliveries set status = 'queued', safe_reason = 'reconciliation', next_retry_at = null, lease_expires_at = null, updated_at = ? where id = ? and workspace_id = ? and ((status in ('accepted','queued') and updated_at <= ?) or (status = 'processing' and lease_expires_at <= ?) or (status = 'retrying' and next_retry_at <= ?))",
     )
       .bind(timestamp, row.id, row.workspace_id, staleBefore, timestamp, timestamp)
       .run();
@@ -701,10 +773,14 @@ export default {
           continue;
         }
         claimed = { attempt, lease };
-        await env.EVENTS_DB.prepare(
-          "insert into delivery_attempts(id,workspace_id,delivery_id,attempt_number,operation,status,billing_effect,lease_expires_at,started_at) values (?,?,?,?,?,'processing','none',?,?)",
-        )
-          .bind(
+        await env.EVENTS_DB.batch([
+          // The claim succeeded, so any earlier attempt still open was abandoned.
+          env.EVENTS_DB.prepare(
+            "update delivery_attempts set status = 'failed', safe_reason = 'timeout', finished_at = ?, lease_expires_at = null where workspace_id = ? and delivery_id = ? and attempt_number < ? and status = 'processing'",
+          ).bind(timestamp, body.workspaceId, body.deliveryId, attempt),
+          env.EVENTS_DB.prepare(
+            "insert into delivery_attempts(id,workspace_id,delivery_id,attempt_number,operation,status,billing_effect,lease_expires_at,started_at) values (?,?,?,?,?,'processing','none',?,?)",
+          ).bind(
             crypto.randomUUID(),
             body.workspaceId,
             body.deliveryId,
@@ -712,8 +788,8 @@ export default {
             "process",
             lease,
             timestamp,
-          )
-          .run();
+          ),
+        ]);
         const payload = await env.PAYLOADS.head(delivery.payload_ref);
         if (!payload) throw new DeliveryFailure("payload_unavailable");
         if (
@@ -739,6 +815,8 @@ export default {
           env.EVENTS_DB.prepare(
             `update deliveries set status = 'completed', completed_at = ?, lease_expires_at = null, updated_at = ? where ${OWNED_DELIVERY}`,
           ).bind(timestamp, timestamp, ...fence),
+          // Still open only if the claim was lost: the attempt ran past its lease.
+          closeAttempt(env, body, attempt, "timeout", timestamp),
         ]);
         // Acked either way: if the claim was lost, whoever took the delivery over
         // has already settled it or holds its own queue message.
@@ -761,8 +839,13 @@ export default {
         });
         if (next.state === "quarantined") {
           await quarantine(env, body, next.reason, now, claimed);
+          // A no-op after quarantining; closes the attempt if the claim was lost.
+          if (claimed)
+            await closeAttempt(env, body, claimed.attempt, reason, now.toISOString()).run();
           message.ack();
         } else {
+          if (claimed)
+            await closeAttempt(env, body, claimed.attempt, reason, now.toISOString()).run();
           // Without a claim, only a delivery nobody is processing may be moved.
           const transition = await env.EVENTS_DB.prepare(
             `update deliveries set status = 'retrying', safe_reason = ?, next_retry_at = ?, lease_expires_at = null, updated_at = ? where ${claimed ? OWNED_DELIVERY : "id = ? and workspace_id = ? and status in ('accepted','queued','retrying')"}`,
