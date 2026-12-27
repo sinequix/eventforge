@@ -38,8 +38,12 @@ export type LocalGitHubWebhook = {
   publicBaseUrl: string;
   tunnelName?: string;
   hookId: number;
+  /** Settles when the tunnel process ends, for whatever reason. */
+  exited?: Promise<void>;
   close: () => Promise<void>;
 };
+
+type Tunnel = { tunnelUrl: string; close: () => Promise<void>; exited: Promise<void> };
 
 export function envValue(contents: string, key: string): string | undefined {
   const match = contents.match(new RegExp(`^${key}=([^\\r\\n]*)$`, "m"));
@@ -215,22 +219,22 @@ async function startTunnelAttempt(
   cloudflaredBin: string,
   args: string[],
   publishedUrl?: string,
-): Promise<{ tunnelUrl: string; close: () => Promise<void> }> {
+): Promise<Tunnel> {
   const tunnel = spawn(cloudflaredBin, args, {
     stdio: ["ignore", "pipe", "pipe"],
   });
+  const exited = new Promise<void>((resolve) => tunnel.once("exit", () => resolve()));
   const output: string[] = [];
   let tunnelUrl = publishedUrl;
-  let settle: ((value: { tunnelUrl: string; close: () => Promise<void> }) => void) | undefined;
+  let settle: ((value: Tunnel) => void) | undefined;
   let fail: ((reason: Error) => void) | undefined;
-  const ready = new Promise<{ tunnelUrl: string; close: () => Promise<void> }>(
-    (resolve, reject) => {
-      settle = resolve;
-      fail = reject;
-    },
-  );
+  const ready = new Promise<Tunnel>((resolve, reject) => {
+    settle = resolve;
+    fail = reject;
+  });
   const stop = async () => {
-    if (tunnel.exitCode !== null) return;
+    // A process ended by a signal has no exit code, only a signal code.
+    if (tunnel.exitCode !== null || tunnel.signalCode) return;
     if (!tunnel.killed) tunnel.kill("SIGTERM");
     await Promise.race([
       once(tunnel, "exit"),
@@ -242,6 +246,7 @@ async function startTunnelAttempt(
     settle?.({
       tunnelUrl: tunnelUrl!,
       close: stop,
+      exited,
     });
   const inspect = (chunk: Buffer) => {
     const text = chunk.toString();
@@ -289,7 +294,7 @@ async function waitForQuickTunnel(
   originUrl: string,
   cloudflaredBin: string,
   configPath?: string,
-): Promise<{ tunnelUrl: string; close: () => Promise<void> }> {
+): Promise<Tunnel> {
   let lastError: Error | undefined;
   for (let attempt = 1; attempt <= QUICK_TUNNEL_ATTEMPTS; attempt += 1) {
     try {
@@ -329,9 +334,9 @@ async function waitForTunnelHealth(
 }
 
 async function waitForHealthyTunnel(
-  startTunnel: () => Promise<{ tunnelUrl: string; close: () => Promise<void> }>,
+  startTunnel: () => Promise<Tunnel>,
   readyTimeoutMs?: number,
-): Promise<{ tunnelUrl: string; close: () => Promise<void> }> {
+): Promise<Tunnel> {
   let lastError: Error | undefined;
   for (let attempt = 1; attempt <= QUICK_TUNNEL_ATTEMPTS; attempt += 1) {
     const tunnel = await startTunnel();
@@ -404,13 +409,12 @@ export async function startLocalGitHubWebhook(
   const namedTunnelPublicUrl =
     options.namedTunnelPublicUrl ?? process.env.EVENTFORGE_CLOUDFLARED_PUBLIC_URL;
   const provisioningUrl = options.provisioningUrl ?? process.env.EVENTFORGE_TUNNEL_PROVISIONING_URL;
+  // The provisioning host may be another service: it never receives the local API token.
   const provisioningToken =
-    options.provisioningToken ??
-    process.env.EVENTFORGE_TUNNEL_PROVISIONING_TOKEN ??
-    process.env.EVENTFORGE_API_TOKEN;
+    options.provisioningToken ?? process.env.EVENTFORGE_TUNNEL_PROVISIONING_TOKEN;
   if (provisioningUrl && !provisioningToken)
     throw new Error(
-      "Set both EVENTFORGE_TUNNEL_PROVISIONING_URL and a provisioning/API token for an EventForge-managed tunnel.",
+      "Set both EVENTFORGE_TUNNEL_PROVISIONING_URL and EVENTFORGE_TUNNEL_PROVISIONING_TOKEN for an EventForge-managed tunnel.",
     );
   if ((namedTunnel && !namedTunnelPublicUrl) || (!namedTunnel && namedTunnelPublicUrl))
     throw new Error(
@@ -433,7 +437,7 @@ export async function startLocalGitHubWebhook(
     await writeFile(tokenPath, `${managedLease.token}\n`, { mode: 0o600 });
     await chmod(tokenPath, 0o600);
   }
-  let tunnel: { tunnelUrl: string; close: () => Promise<void> } | undefined;
+  let tunnel: Tunnel | undefined;
   try {
     tunnel = await waitForHealthyTunnel(
       () =>
@@ -474,6 +478,7 @@ export async function startLocalGitHubWebhook(
       publicBaseUrl: activeTunnel.tunnelUrl,
       tunnelName: managedLease?.tunnelName ?? namedTunnel,
       hookId,
+      exited: activeTunnel.exited,
       close: async () => {
         await activeTunnel.close();
         if (tokenPath) await unlink(tokenPath).catch(() => undefined);
