@@ -364,26 +364,61 @@ const roadmap = [
   },
 ];
 
+type GitHubStats = { stars: number | null; forks: number | null };
+
+const NO_STATS: GitHubStats = { stars: null, forks: null };
+const GITHUB_CACHE_KEY = "eventforge-github-stats";
+const GITHUB_CACHE_MS = 60 * 60 * 1000;
+
+async function loadGitHubStats(): Promise<GitHubStats> {
+  try {
+    const cached = JSON.parse(sessionStorage.getItem(GITHUB_CACHE_KEY) ?? "null") as
+      (GitHubStats & { at: number }) | null;
+    if (cached && Date.now() - cached.at < GITHUB_CACHE_MS) {
+      return { stars: cached.stars, forks: cached.forks };
+    }
+  } catch {
+    // Storage can be blocked. Ask GitHub instead.
+  }
+
+  let stats = NO_STATS;
+  try {
+    const response = await fetch(GITHUB_API, {
+      headers: { accept: "application/vnd.github+json" },
+    });
+    if (response.ok) {
+      const data = (await response.json()) as { stargazers_count?: number; forks_count?: number };
+      stats = { stars: data.stargazers_count ?? 0, forks: data.forks_count ?? 0 };
+    }
+  } catch {
+    // The counts stay blank.
+  }
+
+  try {
+    // A failure is kept too: the API's limit for anonymous callers is low.
+    sessionStorage.setItem(GITHUB_CACHE_KEY, JSON.stringify({ ...stats, at: Date.now() }));
+  } catch {
+    // Without storage the in-memory promise still limits this page to one request.
+  }
+  return stats;
+}
+
+// Shared by every link on the page. It is never aborted, because one link going
+// away must not cancel the answer for the others.
+let githubStats: Promise<GitHubStats> | undefined;
+
 function useGitHubStats() {
-  const [stats, setStats] = useState<{ stars: number | null; forks: number | null }>({
-    stars: null,
-    forks: null,
-  });
+  const [stats, setStats] = useState(NO_STATS);
 
   useEffect(() => {
-    const controller = new AbortController();
-    fetch(GITHUB_API, {
-      headers: { accept: "application/vnd.github+json" },
-      signal: controller.signal,
-    })
-      .then((response) => (response.ok ? response.json() : undefined))
-      .then((data: { stargazers_count?: number; forks_count?: number } | undefined) => {
-        if (data) {
-          setStats({ stars: data.stargazers_count ?? 0, forks: data.forks_count ?? 0 });
-        }
-      })
-      .catch(() => undefined);
-    return () => controller.abort();
+    let active = true;
+    githubStats ??= loadGitHubStats();
+    void githubStats.then((next) => {
+      if (active) setStats(next);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   return stats;

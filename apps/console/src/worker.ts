@@ -1,5 +1,6 @@
 import { isLoopbackHost, removeAhrefsTag } from "../scripts/analytics-rules.mjs";
 import { CODEX_INSTALL_COMMAND } from "../scripts/install-command.mjs";
+import { robotsTxt, sitemapXml } from "../scripts/site-routes.mjs";
 
 interface AssetsBinding {
   fetch(request: Request): Promise<Response>;
@@ -62,56 +63,6 @@ EventForge provides a local, credential-free MCP server. The hosted MCP endpoint
 ${CODEX_INSTALL_COMMAND}
 
 The hosted console is sign-in gated. Public pages and discovery metadata contain no customer payloads or secrets.
-`;
-
-const robotsTxt = `User-agent: *
-Allow: /
-Disallow: /console
-Disallow: /api
-
-User-agent: GPTBot
-Allow: /
-Disallow: /console
-Disallow: /api
-
-User-agent: OAI-SearchBot
-Allow: /
-Disallow: /console
-Disallow: /api
-
-User-agent: Claude-Web
-Allow: /
-Disallow: /console
-Disallow: /api
-
-User-agent: Google-Extended
-Allow: /
-Disallow: /console
-Disallow: /api
-
-Content-Signal: ai-train=no, search=yes, ai-input=yes
-Sitemap: https://eventforge.dev/sitemap.xml
-`;
-
-const sitemapXml = `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url>
-    <loc>https://eventforge.dev/</loc>
-    <changefreq>weekly</changefreq>
-  </url>
-  <url>
-    <loc>https://eventforge.dev/features</loc>
-    <changefreq>weekly</changefreq>
-  </url>
-  <url>
-    <loc>https://eventforge.dev/waitlist</loc>
-    <changefreq>weekly</changefreq>
-  </url>
-  <url>
-    <loc>https://eventforge.dev/ai-info</loc>
-    <changefreq>weekly</changefreq>
-  </url>
-</urlset>
 `;
 
 const homepageLinks = [
@@ -297,7 +248,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   }
 
   if (url.pathname === "/robots.txt") {
-    return new Response(robotsTxt, {
+    return new Response(robotsTxt(), {
       headers: {
         ...securityHeaders,
         "cache-control": "public, max-age=300",
@@ -306,7 +257,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     });
   }
   if (["/sitemap.xml", "/sitemap-index.xml", "/sitemap_index.xml"].includes(url.pathname)) {
-    return new Response(sitemapXml, {
+    return new Response(sitemapXml(), {
       headers: {
         ...securityHeaders,
         "cache-control": "public, max-age=300",

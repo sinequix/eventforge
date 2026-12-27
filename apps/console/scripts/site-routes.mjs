@@ -18,3 +18,28 @@ export const routeHeads = {
 };
 
 export const sitemapPaths = ["/", "/features", "/waitlist", "/ai-info"];
+
+export function sitemapXml() {
+  const urls = sitemapPaths.map(
+    (path) =>
+      `  <url>\n    <loc>${SITE_ORIGIN}${path}</loc>\n    <changefreq>weekly</changefreq>\n  </url>`,
+  );
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...urls,
+    "</urlset>",
+    "",
+  ].join("\n");
+}
+
+export function robotsTxt() {
+  const agents = ["*", "GPTBot", "OAI-SearchBot", "Claude-Web", "Google-Extended"];
+  const groups = agents.map(
+    (agent) => `User-agent: ${agent}\nAllow: /\nDisallow: /console\nDisallow: /api\n`,
+  );
+  return `${groups.join("\n")}
+Content-Signal: ai-train=no, search=yes, ai-input=yes
+Sitemap: ${SITE_ORIGIN}/sitemap.xml
+`;
+}

@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import worker, { isConsolePath, isPreProductionHost } from "./worker.js";
 
@@ -324,6 +326,25 @@ describe("caching and negotiation", () => {
     }
     expect((await get("/features")).headers.has("vary")).toBe(false);
   });
+});
+
+it("serves robots and sitemap from one generated source", async () => {
+  const get = async (path: string) =>
+    (
+      await worker.fetch(new Request(`https://eventforge.dev${path}`), {
+        ASSETS: { fetch: async () => new Response(null, { status: 404 }) },
+      })
+    ).text();
+
+  const sitemap = await get("/sitemap.xml");
+  expect([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(([, url]) => url)).toEqual(
+    ["/", "/features", "/waitlist", "/ai-info"].map((path) => `https://eventforge.dev${path}`),
+  );
+  const robots = await get("/robots.txt");
+  expect(robots).toContain("Sitemap: https://eventforge.dev/sitemap.xml");
+  expect(robots.match(/Disallow: \/console/g)).toHaveLength(5);
+  for (const file of ["public/robots.txt", "public/sitemap.xml"])
+    expect(existsSync(resolve(file)), file).toBe(false);
 });
 
 it("serves the prerendered AI Info document at the canonical /ai-info path", async () => {

@@ -435,3 +435,9 @@ Reusable pattern: block `challenges.cloudflare.com` to see the bot-check alert, 
   simulation: **Send it signed** is accepted, **Send it forged** is rejected.
 - Not yet run; to check: both buttons, an edited body, the 375 px layout, and
   that the network panel shows no request.
+
+## 2026-12-27 — GitHub counts
+
+- The star and fork counts come from one request per tab, cached for an hour.
+- Not yet run; to check: one `api.github.com` request on first load and none on
+  reload.
