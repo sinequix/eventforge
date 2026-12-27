@@ -11,6 +11,7 @@ from typing import Any
 from .client import ControlPlaneError
 from .connector import DIGEST_SHOWN, file_names, files_of, source_digest
 from .digest import event_digest
+from .follow import notices
 from .plane import Plane, ready, scoped
 from .prompt import (
     clean_name,
@@ -37,14 +38,35 @@ _DECISIONS = {
 }
 
 
-def pre_llm_call(plane: Plane, state: Any, **kwargs: Any) -> dict[str, str] | None:
-    """Inject verified events this session has not shown yet.
+def pre_llm_call(
+    plane: Plane, state: Any, session_id: str = "", **kwargs: Any
+) -> dict[str, str] | None:
+    """Inject new verified events and news about this session's own runs.
+
+    Either part can fail on its own without blocking the turn.
+    """
+
+    del kwargs
+    parts = []
+    events = _event_context(plane, state)
+    if events:
+        parts.append(events)
+    try:
+        news = notices(plane, state, session_id)
+    except Exception:
+        news = None
+    if news:
+        parts.append(news)
+    return {"context": "\n".join(parts)} if parts else None
+
+
+def _event_context(plane: Plane, state: Any) -> str | None:
+    """Verified events this session has not shown yet.
 
     Demo and unverified events stay out of the prompt. Provider payloads are
     labeled untrusted. A control-plane miss injects nothing.
     """
 
-    del kwargs
     try:
         ready(plane)
         events = plane.client.request("GET", scoped(plane, "/events"))
@@ -70,7 +92,7 @@ def pre_llm_call(plane: Plane, state: Any, **kwargs: Any) -> dict[str, str] | No
         lines.append(
             f"{len(fresh) - 8} more verified events were not inlined. Use ef_list_events to read them."
         )
-    return {"context": "\n".join(lines)}
+    return "\n".join(lines)
 
 
 def pre_tool_call(
