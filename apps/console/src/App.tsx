@@ -1,15 +1,5 @@
 import { useMemo, useState } from "react";
-import {
-  Activity,
-  Bot,
-  Braces,
-  ChevronRight,
-  CircleAlert,
-  FileCode2,
-  Play,
-  ShieldCheck,
-  Workflow,
-} from "lucide-react";
+import { Activity, Bot, Braces, FileCode2, Play, ShieldCheck, Workflow } from "lucide-react";
 import {
   api,
   explainDecisionError,
@@ -19,6 +9,7 @@ import {
   type ForgeItem,
   type RunItem,
 } from "./api";
+import { ApprovalQueue } from "./components/ApprovalQueue";
 import { AuditPanel } from "./components/AuditPanel";
 import { Brand } from "./components/Brand";
 import { DecisionHistory } from "./components/DecisionHistory";
@@ -36,6 +27,7 @@ import { Panel, ResourceBoundary, ViewAll } from "./components/ui";
 import { WorkflowsPanel } from "./components/WorkflowsPanel";
 import { type ConnectionStatus, useDashboard } from "./use-dashboard";
 import { useOperations } from "./use-operations";
+import { useTitleCount } from "./use-title-count";
 
 const FORGE_PREVIEW = 2;
 // `POST /forge` refuses anything shorter.
@@ -87,6 +79,7 @@ export default function App() {
     () => state.actions.filter((action) => action.status === "pending"),
     [state.actions],
   );
+  useTitleCount(pending.length);
   const currentAction =
     openedAction && state.actions.find((action) => action.id === openedAction.id);
   const currentForge = openedForge && forges.find((job) => job.id === openedForge.id);
@@ -335,36 +328,7 @@ export default function App() {
           </Panel>
         </section>
         <section className="mt-5 grid gap-5 xl:grid-cols-[1.2fr_1fr]">
-          <Panel
-            title="Approval queue"
-            icon={<ShieldCheck size={17} />}
-            action={<span className="warning-label text-xs">Default: approval required</span>}
-          >
-            <ResourceBoundary
-              resource={{ ...resources.actions, data: pending }}
-              empty="No pending writes. EventForge will never auto-approve a new workflow."
-            >
-              <div className="space-y-3">
-                {pending.map((action) => (
-                  <button
-                    key={action.id}
-                    className="approval-row group flex w-full items-center gap-3 rounded-xl p-4 text-left"
-                    onClick={() => openAction(action)}
-                  >
-                    <CircleAlert size={19} className="shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium">{action.title}</p>
-                      <p className="muted-text mt-1 text-xs">
-                        {action.type.replaceAll("_", " ")} ·{" "}
-                        {action.requiredCapabilities.join(", ")}
-                      </p>
-                    </div>
-                    <ChevronRight size={18} className="approval-chevron shrink-0" />
-                  </button>
-                ))}
-              </div>
-            </ResourceBoundary>
-          </Panel>
+          <ApprovalQueue resource={resources.actions} onOpen={openAction} />
           <RunLog resource={resources.runs} onOpen={openRun} />
         </section>
         <section className="mt-5 grid gap-5 xl:grid-cols-[1.15fr_.85fr]">
