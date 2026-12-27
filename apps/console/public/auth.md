@@ -9,7 +9,7 @@ There is no agent registration for the hosted service: EventForge publishes no O
 For an immediately usable agent client, install the credential-free local MCP transport:
 
 ```bash
-codex mcp add eventforge -- npx -y --package github:sinequix/eventforge eventforge-mcp
+codex mcp add eventforge --env EVENTFORGE_CODEX_WORKDIR="$PWD" -- npx -y --package github:sinequix/eventforge eventforge-mcp
 ```
 
 The machine-readable client manifest is available at https://eventforge.dev/.well-known/agent-client.json. It includes the stdio command and the loopback Streamable HTTP alternative.

@@ -13,6 +13,6 @@
     "prompts": false
   },
   "documentation": "https://github.com/sinequix/eventforge/blob/master/packages/mcp-server/README.md",
-  "localInstall": "codex mcp add eventforge -- npx -y --package github:sinequix/eventforge eventforge-mcp",
+  "localInstall": "codex mcp add eventforge --env EVENTFORGE_CODEX_WORKDIR=\"$PWD\" -- npx -y --package github:sinequix/eventforge eventforge-mcp",
   "localHttp": "http://127.0.0.1:4312/mcp"
 }

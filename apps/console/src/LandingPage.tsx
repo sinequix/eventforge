@@ -28,6 +28,7 @@ import {
   Workflow,
 } from "lucide-react";
 import { WaitlistForm } from "./WaitlistPage";
+import { CODEX_INSTALL_COMMAND } from "../scripts/install-command.mjs";
 
 const GITHUB_REPOSITORY = "https://github.com/sinequix/eventforge";
 const CONFIGURATION_GUIDE = `${GITHUB_REPOSITORY}/blob/master/workfiles/CONFIGURATION.md`;
@@ -35,6 +36,31 @@ const GITHUB_API = "https://api.github.com/repos/sinequix/eventforge";
 const HERMES_CATALOG_PR = "https://github.com/NousResearch/hermes-agent/pull/149194";
 const HERMES_INSTALL =
   'ln -s "$PWD/plugins/hermes-eventforge" ~/.hermes/plugins/eventforge\nhermes plugins enable eventforge';
+
+export function CopyButton({ text, label }: { text: string; label: string }) {
+  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
+  const copy = async () => {
+    try {
+      // Missing outside a secure context, which throws here too.
+      await navigator.clipboard.writeText(text);
+      setState("copied");
+    } catch {
+      setState("failed");
+    }
+  };
+
+  return (
+    <div className="ef-copy">
+      <button type="button" aria-label={label} onClick={() => void copy()}>
+        Copy
+      </button>
+      <span role="status">
+        {state === "copied" && "Copied"}
+        {state === "failed" && "Copy failed. Select the text instead."}
+      </span>
+    </div>
+  );
+}
 
 const howItWorks = [
   {
@@ -404,6 +430,7 @@ export default function LandingPage() {
           <pre>
             <code>{HERMES_INSTALL}</code>
           </pre>
+          <CopyButton text={HERMES_INSTALL} label="Copy the Hermes plugin commands" />
           <div className="ef-code-footer">
             <CircleCheck size={15} /> Talks to the control plane at 127.0.0.1:4310
           </div>
@@ -685,12 +712,9 @@ export default function LandingPage() {
             <span>local / passwordless</span>
           </div>
           <pre>
-            <code>
-              {
-                'codex mcp add eventforge\n  --env EVENTFORGE_CODEX_WORKDIR="$PWD"\n  -- npx -y --package\n  github:sinequix/eventforge eventforge-mcp'
-              }
-            </code>
+            <code>{CODEX_INSTALL_COMMAND}</code>
           </pre>
+          <CopyButton text={CODEX_INSTALL_COMMAND} label="Copy the Codex install command" />
           <div className="ef-code-footer">
             <CircleCheck size={15} /> Starts a loopback control plane at 127.0.0.1:4310
           </div>

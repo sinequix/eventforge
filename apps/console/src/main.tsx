@@ -9,6 +9,7 @@ import WaitlistPage from "./WaitlistPage";
 import { initializeAnalytics } from "./analytics";
 import "./styles.css";
 import { applyTheme, getInitialTheme } from "./theme";
+import { CODEX_INSTALL_COMMAND } from "../scripts/install-command.mjs";
 
 type WebMcpContext = {
   registerTool: (tool: {
@@ -29,8 +30,7 @@ function registerWebMcpTool() {
     description: "Return the public EventForge installation and operating-surface links.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     execute: async () => ({
-      install:
-        "codex mcp add eventforge -- npx -y --package github:sinequix/eventforge eventforge-mcp",
+      install: CODEX_INSTALL_COMMAND,
       docs: "https://github.com/sinequix/eventforge/blob/master/workfiles/CONFIGURATION.md",
       repository: "https://github.com/sinequix/eventforge",
     }),

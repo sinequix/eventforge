@@ -1,4 +1,5 @@
 import { isLoopbackHost, removeAhrefsTag } from "../scripts/analytics-rules.mjs";
+import { CODEX_INSTALL_COMMAND } from "../scripts/install-command.mjs";
 
 interface AssetsBinding {
   fetch(request: Request): Promise<Response>;
@@ -58,7 +59,7 @@ EventForge is the operational control plane for every hook, from receipt to veri
 
 EventForge provides a local, credential-free MCP server. The hosted MCP endpoint is a read-only demo with sample data, and hosted customer operations are gated. The local launcher is installed with:
 
-codex mcp add eventforge -- npx -y --package github:sinequix/eventforge eventforge-mcp
+${CODEX_INSTALL_COMMAND}
 
 The hosted console is sign-in gated. Public pages and discovery metadata contain no customer payloads or secrets.
 `;

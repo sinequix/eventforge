@@ -414,3 +414,10 @@ Reusable pattern: block `challenges.cloudflare.com` to see the bot-check alert, 
   pricing cards carry a **Planned** badge and the Free button reads **Run it
   locally**.
 - Covered by unit tests only; not yet checked in a browser.
+
+## 2026-12-27 — install command copy buttons
+
+- Landing and `/ai-info` show the one-line Codex command, wrapped by CSS, with a
+  **Copy** button; the Hermes block has one too.
+- Not yet run; to check: press **Copy**, paste into a shell, and confirm it is a
+  single command.
