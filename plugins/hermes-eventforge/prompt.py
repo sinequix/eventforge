@@ -196,6 +196,36 @@ def remember_version(session_id: Any, action_id: str, approved: bool, version: i
             _versions.popitem(last=False)
 
 
+_forge_shown: OrderedDict[tuple[str, str], str] = OrderedDict()
+
+
+def remember_source(session_id: Any, forge_id: str, digest: str | None) -> None:
+    """Keep the ``filesDigest`` of the draft an approval prompt described.
+
+    ``""`` means the draft was described and the control plane sent no digest.
+    ``None`` means it was not described, and forgets an earlier prompt's.
+    """
+
+    key = (str(session_id or ""), forge_id)
+    with _versions_lock:
+        _forge_shown.pop(key, None)
+        if digest is None:
+            return
+        _forge_shown[key] = digest
+        while len(_forge_shown) > _VERSIONS_KEPT:
+            _forge_shown.popitem(last=False)
+
+
+def take_source(session_id: Any, args: dict[str, Any]) -> str | None:
+    """What an approval prompt kept for this draft in this session, used once."""
+
+    if args.get("approved") is not True:
+        return None
+    key = (str(session_id or ""), str(args.get("forgeId") or "").strip())
+    with _versions_lock:
+        return _forge_shown.pop(key, None)
+
+
 def take_version(session_id: Any, args: dict[str, Any]) -> int | None:
     """The version shown for this decision in this session, used once."""
 

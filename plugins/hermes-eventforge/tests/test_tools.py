@@ -75,7 +75,7 @@ class ToolProxyTest(unittest.TestCase):
         tools.spawn_subagent(plane, {"workflowId": workflow, "eventId": event})
         tools.approve_action(plane, {"actionId": action, "approved": False})
         tools.forge_mcp(plane, {"prompt": "Create a safe status connector"})
-        tools.approve_forge(plane, {"forgeId": forge, "approved": True})
+        tools.approve_forge(plane, {"forgeId": forge, "approved": True}, shown="")
         self.assertEqual(fake.calls[0][1], "/agent-runs")
         self.assertEqual(fake.calls[1][1], f"/actions/{action}/decision")
         self.assertEqual(fake.calls[1][2], {"approved": False})

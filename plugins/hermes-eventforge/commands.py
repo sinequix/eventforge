@@ -208,6 +208,8 @@ def _show_files(plane: Plane, forge_id: str, page: int) -> str:
     ]
     lines.extend(f'finding "{item}"' for item in validation["findings"])
     if found.get("filesUnavailable"):
+        if found.get("digest"):
+            lines.append(f"digest={found['digest']}")
         lines.append("Its generated files could not be read.")
         return "\n".join(lines)
     lines.append(

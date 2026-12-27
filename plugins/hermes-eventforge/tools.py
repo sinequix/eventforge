@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .client import ControlPlaneError
-from .connector import DIGEST_SHOWN, files_of, findings_of, pages, source_digest
+from .connector import files_of, findings_of, pages, shown_digest
 from .plane import Plane, ready
 from .digest import quoted_digest
 from .prompt import clean, clean_name, quoted, reason_text
@@ -250,16 +250,37 @@ def forge_mcp(plane: Plane, args: dict[str, Any]) -> str:
     )
 
 
-def approve_forge(plane: Plane, args: dict[str, Any]) -> str:
+NO_SOURCE = (
+    "EventForge did not record this approval: the Hermes prompt could not read the connector "
+    "draft. Check that the control plane is running and that the draft is in the configured "
+    "workspace, read it with ef_read_connector, then call ef_approve_forge again. "
+    "Rejecting does not need this."
+)
+
+
+def approve_forge(plane: Plane, args: dict[str, Any], shown: str | None = None) -> str:
+    """Record a decision on a draft. ``shown`` is what the Hermes prompt kept.
+
+    ``None`` means the prompt described no draft, so an approval is refused. A
+    ``filesDigest`` is sent with an approval so the control plane can refuse
+    changed source; ``""`` is an older plane that has none.
+    """
+
     forge_id = _uuid(args, "forgeId")
     if not forge_id or not isinstance(args.get("approved"), bool):
         return _error("forgeId must be a UUID and approved must be a boolean.")
-    return _decide(
-        plane,
-        f"/forge/{forge_id}/decision",
-        {"approved": args["approved"]},
-        "Tell the user, and do not repeat the call.",
-    )
+    body: dict[str, Any] = {"approved": args["approved"]}
+    next_step = "Tell the user, and do not repeat the call."
+    if args["approved"]:
+        if shown is None:
+            return _error(NO_SOURCE)
+        if shown:
+            body["filesDigest"] = shown
+            next_step = (
+                "Tell the user, and do not repeat the call on your own. If the source changed, "
+                "read it again with ef_read_connector before asking for a new decision."
+            )
+    return _decide(plane, f"/forge/{forge_id}/decision", body, next_step)
 
 
 SOURCE_NOTE = (
@@ -293,6 +314,9 @@ def connector_page(plane: Plane, forge_id: str, workspace: str, page: int) -> di
         "validation": {"passed": passed, "findings": findings},
     }
     files = files_of(job)
+    digest = shown_digest(job, files)
+    if digest:
+        result["digest"] = digest
     if files is None:
         result["filesUnavailable"] = True
         return result
@@ -300,7 +324,6 @@ def connector_page(plane: Plane, forge_id: str, workspace: str, page: int) -> di
     number = min(max(page, 1), len(cut))
     result.update(
         {
-            "digest": source_digest(files)[:DIGEST_SHOWN],
             "files": [
                 {"path": clean_name(path, 120), "chars": len(content)}
                 for path, content in files[:20]
