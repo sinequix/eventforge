@@ -6,8 +6,16 @@ import { formatDate } from "./format";
 
 const DEVICES: Record<string, string> = { desktop: "Desktop", mobile: "Mobile" };
 
-export function AccountDialog({ onClose }: { onClose: () => void }) {
+export function AccountDialog({
+  onClose,
+  onSignedOut,
+}: {
+  onClose: () => void;
+  /** The user closed the session in use. */
+  onSignedOut: () => void;
+}) {
   const [sessions, setSessions] = useState<AccountSession[]>();
+  const [closing, setClosing] = useState<string>();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirming, setConfirming] = useState(false);
@@ -31,12 +39,15 @@ export function AccountDialog({ onClose }: { onClose: () => void }) {
     void load();
   }, [load]);
 
-  const perform = async (operation: () => Promise<string>) => {
+  /** An operation that returns no notice has ended this session, so nothing is reloaded. */
+  const perform = async (operation: () => Promise<string | undefined>) => {
     setBusy(true);
     setError(undefined);
     setNotice(undefined);
     try {
-      setNotice(await operation());
+      const message = await operation();
+      if (message === undefined) return;
+      setNotice(message);
       await load();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Operation failed.");
@@ -50,6 +61,18 @@ export function AccountDialog({ onClose }: { onClose: () => void }) {
     void perform(async () => {
       const count = await accountApi.signOutOthers();
       return `Signed out ${count} other session${count === 1 ? "" : "s"}.`;
+    });
+  };
+
+  const signOutSession = (handle: string) => {
+    setClosing(undefined);
+    void perform(async () => {
+      const { revoked, current } = await accountApi.revokeSession(handle);
+      if (current) {
+        onSignedOut();
+        return undefined;
+      }
+      return revoked ? "Signed out that session." : "That session had already ended.";
     });
   };
 
@@ -103,8 +126,8 @@ export function AccountDialog({ onClose }: { onClose: () => void }) {
         <h3 className="mt-5 text-sm font-medium">Sessions</h3>
         {!sessions && !error && <p className="muted-text mt-2 text-sm">Loading sessions…</p>}
         <ul className="mt-2 space-y-2">
-          {sessions?.map((session, index) => (
-            <li key={index} className="dialog-detail rounded-lg p-3 text-sm">
+          {sessions?.map((session) => (
+            <li key={session.handle} className="dialog-detail rounded-lg p-3 text-sm">
               <p>
                 {DEVICES[session.device] ?? "Unknown device"}
                 {session.current && <span className="warning-label ml-2">This session</span>}
@@ -113,6 +136,39 @@ export function AccountDialog({ onClose }: { onClose: () => void }) {
                 Signed in {formatDate(session.createdAt)} · Last used{" "}
                 {formatDate(session.lastUsedAt)}
               </p>
+              {closing === session.handle ? (
+                <div className="mt-2 flex flex-wrap items-center gap-3">
+                  <p className="secondary-text">
+                    {session.current
+                      ? "Sign out here? You will need to sign in again."
+                      : "Sign out that session?"}
+                  </p>
+                  <button
+                    type="button"
+                    className="action-button"
+                    disabled={busy}
+                    onClick={() => signOutSession(session.handle)}
+                  >
+                    Confirm
+                  </button>
+                  <button
+                    type="button"
+                    className="quiet-button"
+                    onClick={() => setClosing(undefined)}
+                  >
+                    Keep it
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="quiet-button mt-2 text-xs"
+                  disabled={busy}
+                  onClick={() => setClosing(session.handle)}
+                >
+                  {session.current ? "Sign out this session" : "Sign out"}
+                </button>
+              )}
             </li>
           ))}
         </ul>

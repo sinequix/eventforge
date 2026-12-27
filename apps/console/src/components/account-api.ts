@@ -5,6 +5,8 @@ import { getRequestToken } from "../SignInPage";
 // control-plane routes in api.ts.
 
 export type AccountSession = {
+  /** Names the session to `revokeSession`. It is not the session's secret. */
+  handle: string;
   current: boolean;
   createdAt: string;
   lastUsedAt: string;
@@ -69,6 +71,13 @@ export const accountApi = {
   async signOutOthers(): Promise<number> {
     const result = (await call("/api/auth/sessions/revoke-all", {})) as { revoked: number };
     return result.revoked;
+  },
+  /** `current` means the session closed was this one. */
+  async revokeSession(handle: string): Promise<{ revoked: number; current: boolean }> {
+    return (await call("/api/auth/sessions/revoke", { handle })) as {
+      revoked: number;
+      current: boolean;
+    };
   },
   async setPassword(newPassword: string, currentPassword: string): Promise<boolean> {
     const result = (await call("/api/auth/password", {
