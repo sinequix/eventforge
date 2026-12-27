@@ -49,6 +49,35 @@ class NetworkPolicy(unittest.TestCase):
         self.assertEqual(to_plane["ports"], [{"protocol": "TCP", "port": 4310}])
         self.assertEqual(configured, {"to": [{"ipBlock": {"cidr": "198.51.100.0/24"}}]})
 
+    def test_a_policy_that_would_cut_the_tunnel_fails_to_render(self):
+        result = subprocess.run(
+            ["helm", "template", "eventforge", str(CHART)]
+            + ["--set", "networkPolicy.enabled=true,cloudflareTunnel.enabled=true"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("needs networkPolicy.cloudflareTunnelEgress", result.stderr)
+
+    def test_ingress_is_open_by_default_and_can_be_limited(self):
+        [rule] = policies()["ingress"]["ingress"]
+        self.assertNotIn("from", rule)
+
+        peer = "networkPolicy.ingressFrom[0].podSelector.matchLabels.role=proxy"
+        [rule] = policies(peer)["ingress"]["ingress"]
+        self.assertEqual(rule["from"], [{"podSelector": {"matchLabels": {"role": "proxy"}}}])
+
+        rendered = policies(
+            peer,
+            "cloudflareTunnel.enabled=true",
+            "networkPolicy.cloudflareTunnelEgress[0].ports[0].port=7844",
+        )
+        [rule] = rendered["ingress"]["ingress"]
+        self.assertEqual(
+            rule["from"][1]["podSelector"]["matchLabels"]["app.kubernetes.io/name"],
+            "eventforge-cloudflared",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

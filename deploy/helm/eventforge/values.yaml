@@ -43,7 +43,12 @@ networkPolicy:
   # Example: - { to: [{ ipBlock: { cidr: 10.0.0.0/24 } }], ports: [{ protocol: TCP, port: 5432 }] }
   egress: []
   # Egress rules for the cloudflared pods, which need Cloudflare on 7844 (TCP and UDP) and 443.
+  # Required when the tunnel is enabled together with this policy.
   cloudflareTunnelEgress: []
+  # NetworkPolicy peers that may reach the control-plane port. Empty allows any source.
+  # The release's tunnel pods are added automatically; an ingress controller is not.
+  # Example: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } } }]
+  ingressFrom: []
 postgres:
   existingSecret: eventforge-postgres
   databaseUrlKey: database-url
