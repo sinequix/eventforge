@@ -168,6 +168,18 @@ describe("account security", () => {
     expect(container.textContent).toContain("other sessions could not be signed out");
   });
 
+  it("replaces a forgotten password without sending a current one", async () => {
+    await open();
+    type(field("current-password"), "a half-remembered one");
+    act(() => button("I forgot my current password").click());
+    expect(container.textContent).toContain("sign in again by email");
+    expect(field("current-password")).toBeNull();
+    await save("correct horse battery");
+    expect(JSON.parse(String(posts()[0]![1].body))).toEqual({
+      newPassword: "correct horse battery",
+    });
+  });
+
   it.each([
     ["WEAK_PASSWORD", 400, "Use at least 12 characters."],
     ["CURRENT_PASSWORD_REQUIRED", 400, "already has a password"],

@@ -19,6 +19,7 @@ export function AccountDialog({
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirming, setConfirming] = useState(false);
+  const [forgot, setForgot] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string>();
   const [error, setError] = useState<string>();
@@ -79,7 +80,8 @@ export function AccountDialog({
   const savePassword = (event: FormEvent) => {
     event.preventDefault();
     void perform(async () => {
-      const closed = await accountApi.setPassword(newPassword, currentPassword);
+      const closed = await accountApi.setPassword(newPassword, forgot ? "" : currentPassword);
+      setForgot(false);
       setCurrentPassword("");
       setNewPassword("");
       return closed
@@ -208,16 +210,36 @@ export function AccountDialog({
             If you have a password, enter it to replace it. If you have never set one, leave the
             current password empty; this works for 10 minutes after signing in by email.
           </p>
-          <label className="dim-text mt-3 block text-xs">
-            Current password
-            <input
-              type="password"
-              autoComplete="current-password"
-              value={currentPassword}
-              onChange={(event) => setCurrentPassword(event.target.value)}
-              className="forge-input mt-1 w-full rounded-lg p-2.5 text-sm"
-            />
-          </label>
+          {forgot ? (
+            <p className="notice mt-3 rounded-lg px-4 py-3 text-sm leading-6">
+              First sign in again by email: sign out, choose “Email me a link” on the sign-in page
+              and follow the link. Then open this panel within 10 minutes, choose this option again
+              and save the new password.
+            </p>
+          ) : (
+            <label className="dim-text mt-3 block text-xs">
+              Current password
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(event) => setCurrentPassword(event.target.value)}
+                className="forge-input mt-1 w-full rounded-lg p-2.5 text-sm"
+              />
+            </label>
+          )}
+          <button
+            type="button"
+            className="quiet-button mt-2 text-xs"
+            disabled={busy}
+            onClick={() => {
+              setForgot(!forgot);
+              setCurrentPassword("");
+              setError(undefined);
+            }}
+          >
+            {forgot ? "I remember my current password" : "I forgot my current password"}
+          </button>
           <label className="dim-text mt-3 block text-xs">
             New password (12 to 256 characters)
             {/* No maxLength: it would silently shorten a pasted password. */}
