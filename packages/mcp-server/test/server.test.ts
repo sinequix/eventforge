@@ -20,7 +20,8 @@ describe("EventForge MCP tool registry", () => {
         path: `${url.pathname}${url.search}`,
         body: init?.body ? JSON.parse(String(init.body)) : undefined,
       });
-      return new Response(JSON.stringify({ ok: true, path: url.pathname }), { status: 200 });
+      const body = url.pathname === "/actions" ? [] : { ok: true, path: url.pathname };
+      return new Response(JSON.stringify(body), { status: 200 });
     });
     const server = createEventForgeServer(new EventForgeApi({ fetchImpl }));
     const client = new Client({ name: "eventforge-registry-test", version: "1.0.0" });
@@ -56,6 +57,9 @@ describe("EventForge MCP tool registry", () => {
       },
       { name: "list_events", arguments: { workspaceId: "workspace/a" } },
       { name: "list_workflows", arguments: {} },
+      { name: "list_runs", arguments: {} },
+      { name: "list_pending_actions", arguments: {} },
+      { name: "list_audit_entries", arguments: { limit: 5 } },
     ];
 
     for (const call of toolCalls) {
@@ -87,7 +91,33 @@ describe("EventForge MCP tool registry", () => {
         }),
         expect.objectContaining({ method: "GET", path: "/events?workspaceId=workspace%2Fa" }),
         expect.objectContaining({ method: "GET", path: "/workflows" }),
+        expect.objectContaining({ method: "GET", path: "/runs?limit=25" }),
+        expect.objectContaining({ method: "GET", path: "/actions" }),
+        expect.objectContaining({ method: "GET", path: "/audit?limit=5" }),
       ]),
     );
+  });
+
+  it("withholds unverified payloads from event listings unless asked", async () => {
+    const events = [
+      { id: "1", signatureStatus: "unverified", payload: { text: "unsigned-text" } },
+      { id: "2", signatureStatus: "verified", payload: { text: "signed-text" } },
+    ];
+    const server = createEventForgeServer(
+      new EventForgeApi({
+        fetchImpl: vi.fn(async () => new Response(JSON.stringify(events), { status: 200 })),
+      }),
+    );
+    const client = new Client({ name: "eventforge-withhold-test", version: "1.0.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    clients.push(client);
+    const list = async (args: Record<string, unknown>) =>
+      JSON.stringify((await client.callTool({ name: "list_events", arguments: args })).content);
+
+    const byDefault = await list({});
+    expect(byDefault).not.toContain("unsigned-text");
+    expect(byDefault).toContain("signed-text");
+    expect(await list({ includeUnverifiedPayloads: true })).toContain("unsigned-text");
   });
 });

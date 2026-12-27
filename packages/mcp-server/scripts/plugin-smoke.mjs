@@ -43,9 +43,9 @@ try {
     await client.close();
   }
 
-  if (result.tools.length !== 9) {
+  if (result.tools.length !== 12) {
     throw new Error(
-      `Installed EventForge plugin exposed ${result.tools.length} tools instead of 9.`,
+      `Installed EventForge plugin exposed ${result.tools.length} tools instead of 12.`,
     );
   }
   console.log(
