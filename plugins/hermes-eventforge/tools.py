@@ -16,18 +16,6 @@ _UUID = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
 
-# These three are the ones the catalog brief names. ef_approve_forge is included
-# because it is the same kind of irreversible control-plane decision as
-# ef_approve_action. The hook escalates them to Hermes; it never approves them.
-APPROVAL_TOOLS = frozenset(
-    {
-        "ef_approve_action",
-        "ef_approve_forge",
-        "ef_forge_mcp",
-        "ef_spawn_subagent",
-    }
-)
-
 RELAY_BLOCKED = (
     "ef_listen_for_webhook can start a tunnel and wait for it. "
     "That wait is disabled in cron and messaging-gateway sessions. "
@@ -42,6 +30,9 @@ class ToolSpec:
     name: str
     schema: dict[str, Any]
     handler: Handler
+    # No default: every new tool has to say whether it changes anything. The
+    # pre_tool_call hook asks Hermes to ask the user before each one that does.
+    side_effect: bool
 
 
 def _object(properties: dict[str, Any], required: list[str]) -> dict[str, Any]:
@@ -81,9 +72,13 @@ def _call(
 
 def _uuid(args: dict[str, Any], key: str) -> str | None:
     value = str(args.get(key) or "").strip()
-    if _UUID.match(value):
+    if is_uuid(value):
         return value
     return None
+
+
+def is_uuid(value: str) -> bool:
+    return bool(_UUID.match(value))
 
 
 def _query(path: str, params: dict[str, str]) -> str:
@@ -278,17 +273,20 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "ef_listen_for_webhook",
             "Ensure the local EventForge relay is running and return the verified provider "
             "webhook endpoint. Managed tunnel credentials are never returned. "
+            "Hermes asks the user before this tool runs. "
             "Disabled in cron and messaging-gateway sessions because it can wait on a tunnel.",
             _object({"provider": {**_PROVIDER, "description": "github, linear, or sentry"}}, ["provider"]),
         ),
         listen_for_webhook,
+        side_effect=True,
     ),
     ToolSpec(
         "ef_emit_event",
         _schema(
             "ef_emit_event",
             "Add a manually supplied, untrusted event to EventForge. It can trigger only "
-            "matching workflows and cannot bypass their policies.",
+            "matching workflows and cannot bypass their policies. Hermes asks the user before "
+            "this tool runs.",
             _object(
                 {
                     "topic": {"type": "string", "description": "Event topic, such as check_run."},
@@ -305,6 +303,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             ),
         ),
         emit_event,
+        side_effect=True,
     ),
     ToolSpec(
         "ef_query_memory",
@@ -321,6 +320,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             ),
         ),
         query_memory,
+        side_effect=False,
     ),
     ToolSpec(
         "ef_spawn_subagent",
@@ -338,6 +338,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             ),
         ),
         spawn_subagent,
+        side_effect=True,
     ),
     ToolSpec(
         "ef_approve_action",
@@ -357,6 +358,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             ),
         ),
         approve_action,
+        side_effect=True,
     ),
     ToolSpec(
         "ef_forge_mcp",
@@ -373,6 +375,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             ),
         ),
         forge_mcp,
+        side_effect=True,
     ),
     ToolSpec(
         "ef_approve_forge",
@@ -389,6 +392,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             ),
         ),
         approve_forge,
+        side_effect=True,
     ),
     ToolSpec(
         "ef_list_events",
@@ -410,6 +414,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             ),
         ),
         list_events,
+        side_effect=False,
     ),
     ToolSpec(
         "ef_list_pending_actions",
@@ -427,6 +432,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             ),
         ),
         list_pending_actions,
+        side_effect=False,
     ),
     ToolSpec(
         "ef_list_workflows",
@@ -436,5 +442,9 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             _object({"workspaceId": {**_WORKSPACE, "description": "Optional workspace filter."}}, []),
         ),
         list_workflows,
+        side_effect=False,
     ),
 )
+
+# Derived, so a tool cannot be registered without the gate knowing about it.
+APPROVAL_TOOLS = frozenset(spec.name for spec in TOOL_SPECS if spec.side_effect)
