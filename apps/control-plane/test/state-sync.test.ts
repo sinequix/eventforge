@@ -132,6 +132,32 @@ describe("CloudflareStateSync (unit)", () => {
     await sync.close();
   });
 
+  it("sets aside a record the store refuses and still writes the others", async () => {
+    const written: string[] = [];
+    let calls = 0;
+    const sync = new CloudflareStateSync({
+      url: "https://state.example.test",
+      token: TOKEN,
+      sleep: async () => undefined,
+      fetch: (async (_url: URL, init: RequestInit) => {
+        calls += 1;
+        const { changes } = JSON.parse(String(init.body)) as { changes: Array<{ id: string }> };
+        if (changes.some((item) => item.id === "bad"))
+          return Response.json({ error: "Record bad is too large." }, { status: 422 });
+        written.push(...changes.map((item) => item.id));
+        return Response.json({});
+      }) as unknown as typeof fetch,
+    });
+    for (const id of ["r1", "bad", "r2"]) sync.enqueue(change(id, "completed"));
+    await sync.flush();
+    expect(written).toEqual(["r1", "r2"]);
+    expect(sync.status()).toMatchObject({ pending: 0, rejected: 1 });
+    const settled = calls;
+    await sync.flush();
+    expect(calls).toBe(settled);
+    await sync.close();
+  });
+
   it("queues and spools writes while the store is down, then replays them after a crash", async () => {
     const dir = mkdtempSync(join(tmpdir(), "ef-spool-"));
     const spoolPath = join(dir, "spool.jsonl");

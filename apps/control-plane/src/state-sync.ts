@@ -24,6 +24,8 @@ export type StateStoreStatus = {
   lastFlushAt?: string;
   lastError?: string;
   spool?: boolean;
+  /** Records the store refused for good since this process started. */
+  rejected?: number;
 };
 
 export type CloudflareStateOptions = {
@@ -60,6 +62,12 @@ class StateHttpError extends Error {
     this.name = "StateHttpError";
   }
 }
+
+/** Answers about the record itself, which sending it again cannot change. */
+const isRefusal = (error: unknown) =>
+  error instanceof StateHttpError && (error.status === 413 || error.status === 422);
+
+const REFUSAL_ATTEMPTS = 3;
 
 /**
  * Write-through persistence of the in-memory store into the eventforge-state Worker
@@ -291,38 +299,89 @@ export class CloudflareStateSync {
         batch.push(entry);
         bytes += size;
       }
-      const register = this.#registered.has(workspace) ? "" : "?register=1";
       try {
-        await this.#request(`/v1/workspaces/${encodeURIComponent(workspace)}/changes${register}`, {
-          method: "POST",
-          body: JSON.stringify({
-            changes: batch.map(([, change]) => ({
-              collection: change.collection,
-              id: change.id,
-              body: change.body,
-            })),
-          }),
-        });
+        await this.#send(workspace, batch);
       } catch (error) {
-        const failures = (this.#status.consecutiveFailures ?? 0) + 1;
-        this.#status.consecutiveFailures = failures;
-        this.#status.connected = false;
-        this.#status.lastError = error instanceof Error ? error.message : "write failed";
-        this.#log?.warn(
-          { err: error, pending: this.#pending.size, failures, store: this.#base.host },
-          "state write failed; queued for retry",
-        );
-        return;
+        if (!isRefusal(error)) return this.#unavailable(error);
+        // One refused record fails its whole batch, so send these one by one.
+        if (!(await this.#isolate(batch))) return;
       }
-      this.#registered.add(workspace);
-      for (const [key, change] of batch)
-        if (this.#pending.get(key) === change) this.#pending.delete(key);
-      this.#status.consecutiveFailures = 0;
-      this.#status.connected = true;
-      this.#status.lastError = undefined;
-      this.#status.lastFlushAt = new Date().toISOString();
     }
     this.#truncateSpool();
+  }
+
+  async #send(workspace: string, batch: Array<[string, StateChange]>): Promise<void> {
+    const register = this.#registered.has(workspace) ? "" : "?register=1";
+    await this.#request(`/v1/workspaces/${encodeURIComponent(workspace)}/changes${register}`, {
+      method: "POST",
+      body: JSON.stringify({
+        changes: batch.map(([, change]) => ({
+          collection: change.collection,
+          id: change.id,
+          body: change.body,
+        })),
+      }),
+    });
+    this.#registered.add(workspace);
+    for (const [key, change] of batch)
+      if (this.#pending.get(key) === change) this.#pending.delete(key);
+    this.#status.consecutiveFailures = 0;
+    this.#status.connected = true;
+    this.#status.lastError = undefined;
+    this.#status.lastFlushAt = new Date().toISOString();
+  }
+
+  #unavailable(error: unknown): void {
+    const failures = (this.#status.consecutiveFailures ?? 0) + 1;
+    this.#status.consecutiveFailures = failures;
+    this.#status.connected = false;
+    this.#status.lastError = error instanceof Error ? error.message : "write failed";
+    this.#log?.warn(
+      { err: error, pending: this.#pending.size, failures, store: this.#base.host },
+      "state write failed; queued for retry",
+    );
+  }
+
+  /** Returns false when the store stopped answering, so the rest must wait. */
+  async #isolate(batch: Array<[string, StateChange]>): Promise<boolean> {
+    for (const entry of batch) {
+      const [key, change] = entry;
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          await this.#send(change.workspaceId, [entry]);
+          break;
+        } catch (error) {
+          if (!isRefusal(error)) {
+            this.#unavailable(error);
+            return false;
+          }
+          // The Worker also answers 422 for a failed write, so try a few times.
+          if (attempt < REFUSAL_ATTEMPTS) {
+            await this.#sleep(this.#baseBackoffMs * attempt);
+            continue;
+          }
+          this.#setAside(key, change, error);
+          break;
+        }
+      }
+    }
+    return true;
+  }
+
+  /** Stops retrying a refused record. With a spool, a copy is kept next to it. */
+  #setAside(key: string, change: StateChange, error: unknown): void {
+    if (this.#pending.get(key) === change) this.#pending.delete(key);
+    this.#status.rejected = (this.#status.rejected ?? 0) + 1;
+    this.#log?.error(
+      { err: error, collection: change.collection, id: change.id },
+      "state record refused by the store; it will not be retried",
+    );
+    if (!this.#spoolPath) return;
+    try {
+      appendFileSync(`${this.#spoolPath}.rejected`, `${JSON.stringify(change)}\n`, { mode: 0o600 });
+    } catch (failure) {
+      this.#log?.error({ err: failure }, "state rejected-record append failed");
+    }
   }
 
   /** Stop listening and try to drain the queue for up to `timeoutMs`. */
