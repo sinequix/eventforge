@@ -883,10 +883,7 @@ export default function LandingPage() {
             <br />
             <em>is five minutes away.</em>
           </h2>
-          <p>
-            EventForge starts locally with no account, no password, and no cloud setup. Connect a
-            remote OAuth host later without changing the operating surface.
-          </p>
+          <p>EventForge starts locally with no account, no password, and no cloud setup.</p>
           <div className="ef-install-links">
             <a href={CONFIGURATION_GUIDE} target="_blank" rel="noreferrer">
               Read configuration docs <ArrowUpRight size={15} />
