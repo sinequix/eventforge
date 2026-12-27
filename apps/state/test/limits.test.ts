@@ -150,7 +150,10 @@ describe("eventforge-state limits (local workerd)", () => {
       `{"changes":[{"collection":"runs","id":"deep","body":{"id":"deep","n":${"[".repeat(depth)}${"]".repeat(depth)}}}]}`,
     );
     expect(response.status).toBe(422);
-    expect(response.body).toEqual({ error: "Write failed." });
+    expect(response.body).toEqual({
+      error: "Record deep cannot be serialized.",
+      code: "RECORD_UNSERIALIZABLE",
+    });
   });
 
   it("still names the record that is too large", async () => {
@@ -158,7 +161,10 @@ describe("eventforge-state limits (local workerd)", () => {
       changes: [run("ok", "a"), run("too-big", "a".repeat(1_900_000))],
     });
     expect(response.status).toBe(422);
-    expect(response.body).toEqual({ error: "Record too-big is too large." });
+    expect(response.body).toEqual({
+      error: "Record too-big is too large.",
+      code: "RECORD_TOO_LARGE",
+    });
     expect((await call("/v1/workspaces/failing/counts")).body).toEqual({});
   });
 
