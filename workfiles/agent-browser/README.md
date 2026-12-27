@@ -377,6 +377,16 @@ is true before calling the login form done.
 
 Reusable pattern: on `/console`, expect no Ahrefs, PostHog or GA requests; on `https://eventforge.dev/`, expect the Ahrefs tag in the page source.
 
+## 2026-12-27 — sign-in errors
+
+- Refused or unreachable password, email-link and verification requests show an alert and leave the form usable. Requests are given up on after 20 s.
+- A refused password adds the same neutral hint about the temporary pause and email sign-in.
+- A blocked or failed Turnstile script shows **Retry the bot check**.
+- `/api` answers 502 problem+json when the API cannot be reached within 15 s.
+- Covered by unit tests only; not yet checked in a browser.
+
+Reusable pattern: block `challenges.cloudflare.com` to see the bot-check alert, then unblock it and retry without reloading.
+
 ## 2026-12-27 — blocked Forge drafts are listed
 
 - Not yet run in a browser; covered by jsdom tests only.

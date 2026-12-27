@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import worker, { isConsolePath, isPreProductionHost } from "./worker.js";
 
 describe("hosted console route boundary", () => {
@@ -74,6 +74,69 @@ it("adds a script policy without analytics hosts to console documents only", asy
   }
   const landing = await get("/");
   expect(landing.headers.get("content-security-policy")).toBe("default-src 'self'");
+});
+
+describe("/api proxy failures", () => {
+  const env = { ASSETS: { fetch: async () => new Response() }, API_ORIGIN: "https://api.test" };
+  // No body: Node, unlike Workers, will not forward a streamed one without `duplex`.
+  const login = () =>
+    worker.fetch(new Request("https://eventforge.dev/api/auth/login", { method: "POST" }), env);
+
+  async function expectBadGateway(response: Response) {
+    expect(response.status).toBe(502);
+    expect(response.headers.get("content-type")).toBe("application/problem+json; charset=utf-8");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const body = await response.text();
+    expect(JSON.parse(body)).toMatchObject({ status: 502, code: "UPSTREAM_UNAVAILABLE" });
+    expect(body).not.toContain("api.test");
+    expect(body).not.toContain("internal");
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("answers 502 without internal detail and does not retry", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new Error("internal: connect api.test refused"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expectBadGateway(await login());
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers 502 when upstream does not respond in time", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_input: Request, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new Error("internal: aborted")));
+          }),
+      ),
+    );
+
+    const pending = login();
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    await expectBadGateway(await pending);
+  });
+
+  it("replaces an edge error page and passes API errors through", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response("internal edge page", { status: 522 })),
+    );
+    await expectBadGateway(await login());
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(Response.json({ code: "AUTH_GATED" }, { status: 503 })),
+    );
+    expect((await login()).status).toBe(503);
+  });
 });
 
 describe("analytics tag", () => {
