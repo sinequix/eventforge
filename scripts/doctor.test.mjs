@@ -1,0 +1,78 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { diagnose } from "./doctor.mjs";
+
+const TOKEN = "sentinel-api-token-0123456789";
+const SECRET = "sentinel-webhook-secret";
+
+function setup({ env = {}, requireToken = false, run, files = {} } = {}) {
+  const requests = [];
+  const send = async (url, init) => {
+    requests.push({ url: String(url), init });
+    const path = new URL(url).pathname;
+    if (path === "/health")
+      return Response.json({
+        service: "eventforge-control-plane",
+        runtime: "local",
+        runner: TOKEN,
+      });
+    if (requireToken && init.headers.authorization !== `Bearer ${TOKEN}`)
+      return new Response(SECRET, { status: 401 });
+    return Response.json({ state: "stopped", endpoint: SECRET });
+  };
+  return {
+    requests,
+    results: diagnose({
+      env,
+      send,
+      run: run ?? (async () => ({ ok: true, stdout: "[true,202]" })),
+      readText: (path) => files[path] ?? "",
+      root: "/repo",
+      nodeVersion: "24.1.0",
+    }),
+  };
+}
+
+const level = (results, name) => results.find((result) => result.name === name)?.level;
+
+// A healthy setup: reads .env, only sends GET, and prints no secret.
+{
+  const files = {
+    [join("/repo", ".env")]: `EVENTFORGE_API_TOKEN=${TOKEN}\nGITHUB_WEBHOOK_SECRET=${SECRET}\n`,
+    [join("/repo", ".eventforge", "github-local-webhook.json")]: JSON.stringify({
+      repository: "owner/name",
+      hookId: 7,
+      publicUrl: SECRET,
+    }),
+  };
+  const { results, requests } = setup({ requireToken: true, files });
+  const report = await results;
+  assert.ok(
+    report.every((result) => result.level === "ok"),
+    JSON.stringify(report),
+  );
+  assert.doesNotMatch(JSON.stringify(report), /sentinel/);
+  assert.ok(requests.every(({ init }) => init.method === undefined && init.redirect === "manual"));
+}
+
+// The token never leaves over plain http to another host.
+{
+  const env = { EVENTFORGE_API_URL: "http://plane.example", EVENTFORGE_API_TOKEN: TOKEN };
+  const { results, requests } = setup({ env, requireToken: true });
+  assert.equal(level(await results, "API token"), "fail");
+  assert.ok(requests.every(({ init }) => init.headers.authorization === undefined));
+}
+
+// Missing tools and token are reported, and a bad URL is not echoed.
+{
+  const run = async () => ({ ok: false, stdout: SECRET });
+  const report = await setup({ run, requireToken: true }).results;
+  assert.equal(level(report, "GitHub CLI"), "warn");
+  assert.equal(level(report, "cloudflared"), "warn");
+  assert.equal(level(report, "API token"), "fail");
+  assert.doesNotMatch(JSON.stringify(report), /sentinel/);
+
+  const bad = await setup({ env: { EVENTFORGE_API_URL: `http://user:${TOKEN}@x` } }).results;
+  assert.equal(level(bad, "Control plane"), "fail");
+  assert.doesNotMatch(JSON.stringify(bad), /sentinel/);
+}

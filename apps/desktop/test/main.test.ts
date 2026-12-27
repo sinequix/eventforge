@@ -13,6 +13,10 @@ const state = vi.hoisted(() => ({
   windows: [] as Array<{ webPreferences: { additionalArguments?: string[] } }>,
   showMessageBox: vi.fn(async (..._args: unknown[]) => ({ response: 0 })),
   quit: vi.fn(),
+  setBadgeCount: vi.fn(),
+  notifications: [] as Array<{ content: unknown; click?: () => void }>,
+  actions: [] as unknown[],
+  instance: undefined as object | undefined,
 }));
 
 vi.mock("electron", () => ({
@@ -24,6 +28,19 @@ vi.mock("electron", () => ({
     on: (name: string, handler: (...args: unknown[]) => unknown) =>
       state.handlers.set(name, handler),
     quit: state.quit,
+    setBadgeCount: state.setBadgeCount,
+  },
+  Notification: class {
+    static isSupported = () => true;
+    record: (typeof state.notifications)[number];
+    constructor(content: unknown) {
+      this.record = { content };
+      state.notifications.push(this.record);
+    }
+    on = (_name: string, handler: () => void) => {
+      this.record.click = handler;
+    };
+    show = vi.fn();
   },
   BrowserWindow: class {
     webContents = { setWindowOpenHandler: vi.fn(), on: vi.fn() };
@@ -34,6 +51,7 @@ vi.mock("electron", () => ({
     isDestroyed = () => false;
     constructor(options: (typeof state.windows)[number]) {
       state.windows.push(options);
+      state.instance = this;
     }
   },
   dialog: { showMessageBox: state.showMessageBox },
@@ -66,7 +84,15 @@ beforeEach(() => {
   state.handlers.clear();
   state.showMessageBox.mockClear();
   state.quit.mockClear();
+  state.setBadgeCount.mockClear();
+  state.notifications.length = 0;
+  state.actions = [];
   otherRequests = 0;
+  // The approval watcher must not reach a real control plane.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json(state.actions)),
+  );
 });
 
 afterEach(async () => {
@@ -78,6 +104,8 @@ afterEach(async () => {
   other?.close();
   other = undefined;
   rmSync(state.userData, { recursive: true, force: true });
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 async function occupyPort(): Promise<void> {
@@ -114,6 +142,23 @@ describe("desktop startup", () => {
     await vi.waitFor(() => expect(state.windows).toHaveLength(1));
     expect(state.windows[0]?.webPreferences.additionalArguments).toEqual([]);
     expect(state.showMessageBox).not.toHaveBeenCalled();
+  });
+
+  it("announces a new approval, and a click only shows the console", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    await import("../src/main.js");
+    await vi.waitFor(() => expect(state.setBadgeCount).toHaveBeenCalledWith(0));
+    state.actions = [{ id: "a", status: "pending", title: "Open a PR" }];
+    await vi.advanceTimersByTimeAsync(15_000);
+    await vi.waitFor(() => expect(state.notifications).toHaveLength(1));
+    expect(state.setBadgeCount).toHaveBeenLastCalledWith(1);
+    const requests = vi.mocked(fetch).mock.calls.length;
+    state.windows.length = 0;
+    const focus = vi.fn();
+    Object.assign(state.instance ?? {}, { focus, isMinimized: () => false });
+    state.notifications[0]?.click?.();
+    expect(focus).toHaveBeenCalled();
+    expect(vi.mocked(fetch).mock.calls).toHaveLength(requests);
   });
 
   it("still fails on any other startup error", async () => {
