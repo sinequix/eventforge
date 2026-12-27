@@ -353,3 +353,10 @@ Reusable pattern: after enabling production auth, curl
 `/api/auth/config` on the console origin (not the API host) so you are testing
 the same-origin proxy and the cookie domain together. Confirm `captchaRequired`
 is true before calling the login form done.
+
+## 2026-12-27 — console dialogs keep focus
+
+- Not yet run in a browser; covered by jsdom tests only.
+- To check: open an approval, Tab to **Approve action**, wait past one 5 s poll.
+  Focus stays on the button, Tab stays inside the dialog, and Escape returns
+  focus to the row that opened it.
