@@ -1,6 +1,18 @@
 import { readFileSync } from "node:fs";
-import ts from "typescript";
+import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
+import ts from "typescript";
+
+/** The options the build uses, so that dropping one of them fails these tests. */
+function buildOptions(): ts.CompilerOptions {
+  const file = fileURLToPath(new URL("../tsconfig.build.json", import.meta.url));
+  const { config } = ts.readConfigFile(file, ts.sys.readFile);
+  return ts.parseJsonConfigFileContent(
+    config,
+    ts.sys,
+    fileURLToPath(new URL("..", import.meta.url)),
+  ).options;
+}
 
 /**
  * Compiles a preload as the build does and runs it as a sandboxed window would: a plain
@@ -14,7 +26,7 @@ export function runPreload(
   const source = readFileSync(new URL(`../src/${name}.cts`, import.meta.url), "utf8");
   const { outputText } = ts.transpileModule(source, {
     fileName: `${name}.cts`,
-    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+    compilerOptions: buildOptions(),
   });
   runInNewContext(outputText, {
     require: (id: string) => {
