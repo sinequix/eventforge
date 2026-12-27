@@ -1026,20 +1026,29 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       return reply.status(403).send({ error: "eventforge:approve scope required." });
     if (idempotencyScope && idempotentDecisions.has(idempotencyScope))
       return idempotentDecisions.get(idempotencyScope);
-    if (workflow.policy.version !== action.policyVersion)
-      return reply.status(409).send({ error: "Action was created under a stale policy version." });
-    const policy = evaluatePolicy(workflow.policy, {
-      actor,
-      provider: action.resources.provider,
-      repository: action.resources.repository,
-      paths: action.resources.paths,
-      domains: action.resources.domains,
-      capabilities: action.requiredCapabilities,
-    });
-    if (!policy.allowed)
-      return reply
-        .status(403)
-        .send({ error: "Current policy denies this action.", reasons: policy.reasons });
+    // Only approval depends on the policy: a rejection grants nothing, so a
+    // stale or denying policy must never leave a proposal stuck.
+    if (parsed.data.approved) {
+      const policy = evaluatePolicy(workflow.policy, {
+        actor,
+        provider: action.resources.provider,
+        repository: action.resources.repository,
+        paths: action.resources.paths,
+        domains: action.resources.domains,
+        capabilities: action.requiredCapabilities,
+      });
+      if (
+        policy.policyVersion !== action.policyVersion ||
+        policy.policyDigest !== action.policySnapshotHash
+      )
+        return reply.status(409).send({
+          error: "Action does not match the current policy. Reject it instead.",
+        });
+      if (!policy.allowed)
+        return reply
+          .status(403)
+          .send({ error: "Current policy denies this action.", reasons: policy.reasons });
+    }
     const decided = store.decideAction(actionId, {
       approved: parsed.data.approved,
       reviewer: actor.actorId,
