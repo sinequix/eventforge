@@ -1,8 +1,11 @@
 import { type IdentityRole, normalizeIdentityEmail } from "./identity.js";
 import {
+  ATTEMPT_WINDOW_MS,
+  DECOY_PASSWORD_RECORD,
+  LOCKOUT_MS,
+  MAX_ATTEMPTS,
   type PasswordRecord,
   lockStateFor,
-  nextFailureState,
   verifyPassword,
 } from "./passwords.js";
 import { type AuthoritySession, sessionAuthorityFor } from "./session-authority.js";
@@ -402,12 +405,44 @@ export type PasswordSignIn =
     };
 
 /**
+ * Counts one failed password verification.
+ *
+ * The count, the window restart and the lock are all computed from the stored row
+ * inside a single statement. Verification is slow and runs concurrently, so a
+ * value derived from an earlier read would drop failures. A live or unreadable
+ * lock is carried over unchanged.
+ */
+async function recordFailedSignIn(db: D1Database, identityId: string, now: number): Promise<void> {
+  const iso = (time: number) => new Date(time).toISOString();
+  await db
+    .prepare(
+      // ?2 now, ?3 window start, ?4 threshold, ?5 new lock expiry.
+      // Every right-hand side of the update reads the row as it was before it.
+      `insert into identity_login_attempts (identity_id, failed_count, first_failed_at, locked_until)
+       values (?1, 1, ?2, case when ?4 <= 1 then ?5 end)
+       on conflict(identity_id) do update set
+         failed_count = case when julianday(first_failed_at) > julianday(?3)
+           then failed_count + 1 else 1 end,
+         first_failed_at = case when julianday(first_failed_at) > julianday(?3)
+           then first_failed_at else ?2 end,
+         locked_until = case
+           when locked_until is not null
+             and coalesce(julianday(locked_until) > julianday(?2), 1) then locked_until
+           when case when julianday(first_failed_at) > julianday(?3)
+             then failed_count + 1 else 1 end >= ?4 then ?5
+         end`,
+    )
+    .bind(identityId, iso(now), iso(now - ATTEMPT_WINDOW_MS), MAX_ATTEMPTS, iso(now + LOCKOUT_MS))
+    .run();
+}
+
+/**
  * Password sign-in.
  *
- * Every failure path returns `invalid_credentials` with the same shape, so the
- * endpoint cannot be used to learn whether an address exists or whether it has a
- * password set. The work factor is paid even when there is no password row, so
- * response timing does not leak account existence either.
+ * Every credential failure returns `invalid_credentials` with the same shape, so
+ * that response does not say whether an address exists or has a password set. The
+ * PBKDF2 work is paid even when there is no password row; the database work
+ * around it is not identical on every path.
  */
 export async function signInWithPassword(
   env: AuthEnv,
@@ -451,28 +486,10 @@ export async function signInWithPassword(
 
   // Always run a derivation. Skipping it for unknown accounts would make them
   // measurably faster to probe.
-  const decoy: PasswordRecord = {
-    algorithm: "pbkdf2-sha256",
-    iterations: 210_000,
-    salt: "00000000000000000000000000000000",
-    hash: "",
-  };
-  const matched = await verifyPassword(password, record ?? decoy);
+  const matched = await verifyPassword(password, record ?? DECOY_PASSWORD_RECORD);
 
   if (!identityRow || !record || !matched) {
-    if (identityRow) {
-      const next = nextFailureState(attempts, now.getTime());
-      await env.CONTROL_DB.prepare(
-        `insert into identity_login_attempts (identity_id, failed_count, first_failed_at, locked_until)
-         values (?, ?, ?, ?)
-         on conflict(identity_id) do update set
-           failed_count = excluded.failed_count,
-           first_failed_at = excluded.first_failed_at,
-           locked_until = excluded.locked_until`,
-      )
-        .bind(identityRow.id, next.failedCount, next.firstFailedAt, next.lockedUntil)
-        .run();
-    }
+    if (identityRow) await recordFailedSignIn(env.CONTROL_DB, identityRow.id, now.getTime());
     return { ok: false, reason: "invalid_credentials" };
   }
 

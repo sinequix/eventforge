@@ -21,8 +21,8 @@ const ALGORITHM = "pbkdf2-sha256";
 const KEY_LENGTH_BITS = 256;
 
 const MAX_FAILED_ATTEMPTS = 8;
-const LOCKOUT_MS = 15 * 60_000;
-const ATTEMPT_WINDOW_MS = 60 * 60_000;
+export const LOCKOUT_MS = 15 * 60_000;
+export const ATTEMPT_WINDOW_MS = 60 * 60_000;
 
 export type PasswordRecord = {
   algorithm: string;
@@ -89,6 +89,18 @@ export function constantTimeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+/**
+ * Stand-in verified when there is no stored password, so that path does the same
+ * PBKDF2 work as a real one. It has to pass every check in verifyPassword: a
+ * record rejected there returns before deriving anything.
+ */
+export const DECOY_PASSWORD_RECORD: PasswordRecord = {
+  algorithm: ALGORITHM,
+  iterations: PBKDF2_ITERATIONS,
+  salt: "0".repeat(32),
+  hash: "0".repeat(KEY_LENGTH_BITS / 4),
+};
+
 export async function verifyPassword(password: string, record: PasswordRecord): Promise<boolean> {
   // An unknown algorithm must fail closed rather than fall through to a default.
   if (record.algorithm !== ALGORITHM) return false;
@@ -125,24 +137,6 @@ export function lockStateFor(
         : Math.ceil(LOCKOUT_MS / 1000),
     };
   return { locked: false };
-}
-
-export function nextFailureState(
-  row: { failed_count: number; first_failed_at: string | null } | null,
-  now: number,
-): { failedCount: number; firstFailedAt: string; lockedUntil: string | null } {
-  const firstFailedAt = row?.first_failed_at ? Date.parse(row.first_failed_at) : Number.NaN;
-  // Outside the window (or unparseable) the counter restarts.
-  const withinWindow = Number.isFinite(firstFailedAt) && now - firstFailedAt < ATTEMPT_WINDOW_MS;
-  const failedCount = withinWindow ? (row?.failed_count ?? 0) + 1 : 1;
-  return {
-    failedCount,
-    firstFailedAt: withinWindow
-      ? new Date(firstFailedAt).toISOString()
-      : new Date(now).toISOString(),
-    lockedUntil:
-      failedCount >= MAX_FAILED_ATTEMPTS ? new Date(now + LOCKOUT_MS).toISOString() : null,
-  };
 }
 
 export const MAX_ATTEMPTS = MAX_FAILED_ATTEMPTS;
