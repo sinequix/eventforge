@@ -84,7 +84,7 @@ const stages: Stage[] = [
     features: [
       {
         title: "Signed webhook ingress",
-        text: "GitHub, Linear, Sentry and custom events with signature verification, raw payload preservation, and replay-window bounds on the timestamp.",
+        text: "GitHub, Linear and Sentry webhooks with signature verification over the raw request body, and a replay window on Linear and Sentry timestamps.",
         icon: Fingerprint,
         maturity: "available",
       },

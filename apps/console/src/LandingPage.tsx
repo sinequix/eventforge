@@ -243,7 +243,7 @@ const capabilities = [
   {
     label: "01 / Receive",
     title: "Verified ingress",
-    text: "Accept signed GitHub, Linear, Sentry, and custom events, preserve the raw payload, and keep provider identity attached from the first byte.",
+    text: "Accept signed GitHub, Linear and Sentry webhooks, check each signature against the raw request body, and keep provider identity attached from the first byte.",
     icon: Fingerprint,
     tone: "mint",
     status: "Available self-hosted",
@@ -451,7 +451,7 @@ const principles = [
   {
     marker: "01",
     title: "One event inbox",
-    text: "Bring GitHub, Linear, Sentry, and custom webhooks into one place instead of asking your team to keep five tabs open.",
+    text: "Bring GitHub, Linear and Sentry webhooks into one place instead of asking your team to keep a tab open for each.",
     icon: Waves,
   },
   {
@@ -519,7 +519,7 @@ function DecisionLedger() {
       <div className="ef-ledger-row">
         <span className="ef-ledger-index">A</span>
         <span>Sources</span>
-        <strong>GitHub, Linear, Sentry, custom</strong>
+        <strong>GitHub, Linear and Sentry</strong>
         <Check size={16} />
       </div>
       <div className="ef-ledger-row">
@@ -655,8 +655,8 @@ export default function LandingPage() {
           <span>stable MCP tools</span>
         </div>
         <div>
-          <strong>4</strong>
-          <span>event source types</span>
+          <strong>3</strong>
+          <span>signed webhook providers</span>
         </div>
         <div>
           <strong>0</strong>
@@ -681,9 +681,9 @@ export default function LandingPage() {
             <i>EventForge helps you hear the right things.</i>
           </p>
           <p>
-            GitHub alerts, Linear updates, Sentry issues, and custom webhooks create a constant
-            stream of activity. EventForge collects that stream, applies your rules, and gives your
-            team a calmer queue of events that are actually worth acting on.
+            GitHub alerts, Linear updates and Sentry issues create a constant stream of activity.
+            EventForge collects that stream, applies your rules, and gives your team a calmer queue
+            of events that are actually worth acting on.
           </p>
         </div>
         <div className="ef-side-annotation">
