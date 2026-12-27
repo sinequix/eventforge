@@ -621,7 +621,10 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     return done;
   }
 
-  /** Every automatically started run passes the queue bound and the hourly quota. */
+  /**
+   * Automatically started runs pass the queue bound and, when they call a model, the hourly
+   * quota. Issue events are assessed deterministically, so they do not use it up.
+   */
   function startAutomatically(
     workflow: WorkflowDefinition,
     event: EventEnvelope,
@@ -632,8 +635,10 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       refuseRun(run, event, `${NOT_STARTED} the agent-run queue is full.`);
       return undefined;
     }
-    const quota = consumeAgentQuota(event.workspaceId, source);
-    if (!quota.allowed) {
+    const quota = isGitHubIssueEvent(event)
+      ? undefined
+      : consumeAgentQuota(event.workspaceId, source);
+    if (quota && !quota.allowed) {
       refuseRun(
         run,
         event,
@@ -1291,8 +1296,8 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     if (inFlight) return reply.status(202).send(inFlight);
     if (!runQueue.canAccept(event.workspaceId))
       return reply.status(429).send({ error: "Agent-run queue is full." });
-    const quota = consumeAgentQuota(event.workspaceId);
-    if (!quota.allowed)
+    const quota = isGitHubIssueEvent(event) ? undefined : consumeAgentQuota(event.workspaceId);
+    if (quota && !quota.allowed)
       return reply
         .header("retry-after", quota.retryAfterSeconds)
         .status(429)
