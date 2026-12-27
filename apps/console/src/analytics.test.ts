@@ -107,7 +107,7 @@ async function capturePayload(
 }
 
 describe("captureEvent attribution", () => {
-  it("sends referrer, UTM params, user agent and first-touch $set_once", async () => {
+  it("sends referrer, user agent and first-touch $set_once, without URL parameters", async () => {
     Object.defineProperty(document, "referrer", {
       configurable: true,
       value: "https://news.ycombinator.com/item?id=1",
@@ -130,22 +130,17 @@ describe("captureEvent attribution", () => {
         source: "landing",
         product: "eventforge",
         $host: window.location.host,
-        $current_url: window.location.href,
-        $referrer: "https://news.ycombinator.com/item?id=1",
+        $current_url: "https://eventforge.dev/waitlist",
+        $referrer: "https://news.ycombinator.com/item",
         $referring_domain: "news.ycombinator.com",
-        $utm_source: "hn",
-        $utm_medium: "social",
-        $utm_campaign: "launch",
         $useragent: "Mozilla/5.0 EventForgeTest",
         $set_once: {
-          $initial_referrer: "https://news.ycombinator.com/item?id=1",
+          $initial_referrer: "https://news.ycombinator.com/item",
           $initial_referring_domain: "news.ycombinator.com",
-          $initial_utm_source: "hn",
-          $initial_utm_medium: "social",
-          $initial_utm_campaign: "launch",
         },
       }),
     );
+    expect(JSON.stringify(payload)).not.toMatch(/utm_|\?/);
   });
 
   it("uses $direct when there is no referrer and keeps first-touch across later events", async () => {
@@ -167,7 +162,7 @@ describe("captureEvent attribution", () => {
     window.history.pushState({}, "", "/waitlist?utm_source=twitter");
     const second = await capturePayload("waitlist_submit_started");
     expect(second.properties.$referrer).toBe("https://t.co/later");
-    expect(second.properties.$utm_source).toBe("twitter");
+    expect(second.properties.$current_url).toBe("https://eventforge.dev/waitlist");
     expect(second.properties.$set_once).toEqual({
       $initial_referrer: "$direct",
       $initial_referring_domain: "$direct",
@@ -189,10 +184,44 @@ describe("captureEvent attribution", () => {
 
     expect(JSON.stringify(payload)).not.toContain("token=");
     expect(payload.properties.$referrer).toBe("https://eventforge.dev/console");
-    expect(payload.properties.$current_url).toBe("https://eventforge.dev/waitlist?utm_source=hn");
+    expect(payload.properties.$current_url).toBe("https://eventforge.dev/waitlist");
     expect(payload.properties.$set_once).toEqual({
       $initial_referrer: "https://eventforge.dev/console",
     });
+  });
+});
+
+describe("events raised while the config loads", () => {
+  const sent = (fetchMock: ReturnType<typeof vi.fn>) =>
+    fetchMock.mock.calls
+      .filter(([url]) => String(url).includes("/capture/"))
+      .map(([, init]) => (JSON.parse(String(init.body)) as { event: string }).event);
+
+  it("are kept, bounded, and sent once after the page view", async () => {
+    let answer: (response: Response) => void = () => undefined;
+    const fetchMock = vi.fn().mockImplementation((url: string) =>
+      url === "/analytics-config.json"
+        ? new Promise<Response>((resolve) => {
+            answer = resolve;
+          })
+        : Promise.resolve(new Response(null)),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    window.history.pushState({}, "", "/features");
+    const { captureEvent, initializeAnalytics } = await loadAnalytics();
+
+    const ready = initializeAnalytics();
+    for (let index = 0; index < 30; index += 1) captureEvent(`event_${index}`);
+    expect(sent(fetchMock)).toEqual([]);
+    answer(Response.json({ posthogKey: "phc_test" }));
+    await ready;
+
+    expect(sent(fetchMock)).toEqual([
+      "page_view",
+      ...Array.from({ length: 20 }, (_, index) => `event_${index}`),
+    ]);
+    captureEvent("later");
+    expect(sent(fetchMock).at(-1)).toBe("later");
   });
 });
 
