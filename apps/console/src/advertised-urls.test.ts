@@ -6,7 +6,8 @@ import { describe, expect, it } from "vitest";
 import worker from "./worker.js";
 
 const publicDir = resolve("public");
-const pages = new Set(["/", "/features", "/waitlist", "/ai-info", "/ai-info/", "/console"]);
+// The two documents the build writes.
+const documents = new Set(["/", "/ai-info/"]);
 // What the hosted API really answers, checked against apps/cloudflare/src/index.ts.
 const apiPaths = new Set(["/health", "/mcp"]);
 const retired = [
@@ -22,7 +23,7 @@ const assets = {
     const { pathname } = new URL(request.url);
     const file = join(publicDir, pathname);
     if (existsSync(file) && statSync(file).isFile()) return new Response(readFileSync(file));
-    // Like the single-page fallback: anything else comes back as the shell.
+    if (!documents.has(pathname)) return new Response(null, { status: 404 });
     return new Response("<html></html>", { headers: { "content-type": "text/html" } });
   },
 };
@@ -59,10 +60,7 @@ describe("advertised URLs", () => {
         expect(apiPaths.has(pathname) || pathname === "/", value).toBe(true);
         continue;
       }
-      const response = await get(value);
-      expect(response.status, value).toBe(200);
-      const isShell = (await response.text()) === "<html></html>";
-      expect(isShell && !pages.has(pathname), `${value} has no file behind it`).toBe(false);
+      expect((await get(value)).status, value).toBe(200);
     }
   });
 

@@ -246,6 +246,50 @@ it("lists the AI Info page in the public sitemap", async () => {
   expect(xml).toContain("<loc>https://eventforge.dev/</loc>");
 });
 
+describe("unknown paths and trailing slashes", () => {
+  // Like the binding with no fallback: only the home document exists.
+  const assets = {
+    fetch: async (request: Request) =>
+      new URL(request.url).pathname === "/"
+        ? new Response("<html>shell</html>", { headers: { "content-type": "text/html" } })
+        : new Response(null, { status: 404 }),
+  };
+  const get = (path: string) =>
+    worker.fetch(new Request(`https://eventforge.dev${path}`), { ASSETS: assets });
+
+  it("answers a real 404 for unknown paths and missing assets", async () => {
+    for (const path of ["/nope", "/assets/index-missing.js", "/favicon.ico", "/consolex"]) {
+      const response = await get(path);
+      expect(response.status, path).toBe(404);
+      expect(await response.text(), path).toContain("Page not found");
+    }
+  });
+
+  it("serves the shell for app pages and console deep links", async () => {
+    for (const path of ["/features", "/waitlist", "/console", "/console/runs/42?view=all"]) {
+      const response = await get(path);
+      expect(response.status, path).toBe(200);
+      expect(await response.text(), path).toContain("shell");
+    }
+  });
+
+  it("redirects a trailing slash and keeps the query", async () => {
+    for (const [from, to] of [
+      ["/features/", "/features"],
+      ["/waitlist//?ref=a", "/waitlist?ref=a"],
+      ["/ai-info/", "/ai-info"],
+    ]) {
+      const response = await get(from!);
+      expect(response.status, from).toBe(301);
+      expect(response.headers.get("location"), from).toBe(`https://eventforge.dev${to}`);
+    }
+    // A protocol-relative path must not send the browser to another host.
+    const location = (await get("//other.example/")).headers.get("location")!;
+    expect(new URL(location).host).toBe("eventforge.dev");
+    expect((await get("/console/")).status).toBe(200);
+  });
+});
+
 it("serves the prerendered AI Info document at the canonical /ai-info path", async () => {
   const assets = {
     fetch: async (input: Request) => {

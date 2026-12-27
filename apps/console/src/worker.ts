@@ -113,13 +113,6 @@ const sitemapXml = `<?xml version="1.0" encoding="UTF-8"?>
 </urlset>
 `;
 
-const retiredPaths = new Set([
-  "/.well-known/openid-configuration",
-  "/.well-known/oauth-authorization-server",
-  "/.well-known/oauth-protected-resource",
-  "/openapi.json",
-]);
-
 const homepageLinks = [
   '<https://eventforge.dev/sitemap.xml>; rel="sitemap"',
   '<https://eventforge.dev/.well-known/api-catalog>; rel="api-catalog"; type="application/linkset+json"',
@@ -205,8 +198,48 @@ async function withoutAnalyticsTag(request: Request, env: Env): Promise<Response
   });
 }
 
+// Pages without a file of their own: index.html renders them. Ask for "/",
+// because the assets binding redirects /index.html there.
+const appPages = new Set(["/features", "/waitlist"]);
+
+function appShell(url: URL, request: Request): Request {
+  return new Request(new URL("/", url), request);
+}
+
+const notFoundDocument = `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Page not found · EventForge</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-content:center;gap:12px;padding:24px;background:#10151a;color:#f4efe4;font:16px/1.5 system-ui,sans-serif;text-align:center}a{color:#b9f7d0}</style></head>
+<body><h1>Page not found</h1><p>There is nothing at this address.</p><p><a href="/">Go to the EventForge home page</a></p></body>
+</html>
+`;
+
+function notFound(request: Request): Response {
+  return new Response(request.method === "HEAD" ? null : notFoundDocument, {
+    status: 404,
+    headers: { ...securityHeaders, "content-type": "text/html; charset=utf-8" },
+  });
+}
+
+// The console and the API keep their paths as written.
+function trailingSlashRedirect(request: Request, url: URL): Response | undefined {
+  const { pathname } = url;
+  if (pathname === "/" || !pathname.endsWith("/")) return;
+  if (request.method !== "GET" && request.method !== "HEAD") return;
+  if (pathname.startsWith("/console/") || pathname.startsWith("/api/")) return;
+  // Setting the path on the full URL keeps the host, so "//host/" stays local.
+  const target = new URL(url);
+  target.pathname = pathname.replace(/\/+$/, "") || "/";
+  return new Response(null, {
+    status: 301,
+    headers: { ...securityHeaders, location: target.href },
+  });
+}
+
 async function route(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
+  const redirect = trailingSlashRedirect(request, url);
+  if (redirect) return redirect;
 
   // Same-origin proxy for the auth/API surface. Keeping this on the console
   // origin is what lets the session cookie be SameSite=Strict instead of a
@@ -224,10 +257,9 @@ async function route(request: Request, env: Env): Promise<Response> {
   }
 
   if (isConsolePath(url.pathname)) {
-    // Pass the original request: `not_found_handling: single-page-application`
-    // serves index.html for /console. Fetching /index.html directly would be
-    // redirected to / by the assets binding.
-    const response = await env.ASSETS.fetch(request);
+    // Every console route is the same document, rendered on the client. The
+    // address bar keeps the deep link.
+    const response = await env.ASSETS.fetch(appShell(url, request));
     const headers = withHsts(new Headers(response.headers));
     headers.append("content-security-policy", consoleScriptPolicy);
     headers.set("referrer-policy", "strict-origin");
@@ -272,20 +304,14 @@ async function route(request: Request, env: Env): Promise<Response> {
       },
     });
   }
-  // Nothing serves these. Without an explicit 404 the single-page fallback would
-  // answer them with the HTML shell and a 200.
-  if (retiredPaths.has(url.pathname)) {
-    return new Response("Not found\n", {
-      status: 404,
-      headers: { ...securityHeaders, "content-type": "text/plain; charset=utf-8" },
-    });
-  }
-
   if (url.pathname === "/" && request.headers.get("accept")?.includes("text/markdown")) {
     return markdownResponse();
   }
 
-  const response = await env.ASSETS.fetch(request);
+  const response = await env.ASSETS.fetch(
+    appPages.has(url.pathname) ? appShell(url, request) : request,
+  );
+  if (response.status === 404) return notFound(request);
   const headers = withHsts(new Headers(response.headers));
   if (url.pathname === "/") headers.set("link", homepageLinks);
   if (url.pathname === "/.well-known/api-catalog") {
