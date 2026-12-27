@@ -16,6 +16,16 @@ other pod in the namespace. It allows ingress to the control-plane port, DNS to
 including the database, the model API and Cloudflare, must be listed in
 `networkPolicy.egress` or `networkPolicy.cloudflareTunnelEgress`.
 
+## Additional control-plane settings
+
+The chart renders a fixed set of variables. `env` accepts only the names that
+`values.yaml` lists there; any other name fails the render. Put further settings in
+`extraEnv` (Kubernetes `env` entries) or `extraEnvFrom` (`secretRef` or `configMapRef`
+entries). The render refuses an `extraEnv` name that the chart manages or lists twice,
+and a secret-like name (`*SECRET*`, `*TOKEN*`, `*PASSWORD*`, `*_KEY`, `*DATABASE_URL*`,
+and similar) must use `valueFrom.secretKeyRef`. The keys behind `extraEnvFrom` are not
+visible at render time: a variable set by the chart or by `extraEnv` wins over them.
+
 ## Production architecture
 
 EventForge is the product name; `eventforge.dev` is its canonical public domain. This deployment deliberately does not rename packages, containers, Helm releases, or runtime variables.

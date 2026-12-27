@@ -76,6 +76,15 @@ env:
   EVENTFORGE_RUNNER: codex
   EVENTFORGE_DEMO_MODE: "false"
   EVENTFORGE_ALLOWED_ORIGINS: "https://eventforge.dev"
+# Further variables for the control plane. `env` above takes only the names it already lists.
+# A name the chart manages is refused, and a secret-like name must use valueFrom.secretKeyRef.
+# Example:
+#   - { name: EVENTFORGE_AGENT_CONCURRENCY, value: "4" }
+#   - { name: EVENTFORGE_STATE_TOKEN, valueFrom: { secretKeyRef: { name: state, key: token } } }
+extraEnv: []
+# Whole Secrets or ConfigMaps, for example [{ secretRef: { name: eventforge-extra } }].
+# The chart cannot see their keys. A variable set by the chart or by extraEnv wins over them.
+extraEnvFrom: []
 cloudflareTunnel:
   enabled: false
   replicaCount: 2

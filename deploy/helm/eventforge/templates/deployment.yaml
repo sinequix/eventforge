@@ -1,3 +1,4 @@
+{{- include "eventforge.validateEnv" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -98,6 +99,12 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.secrets.existingSecret }}
                   key: {{ .Values.providerSecrets.sentry.authTokenKey }}
+{{- end }}
+{{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+{{- end }}
+{{- with .Values.extraEnvFrom }}
+          envFrom: {{- toYaml . | nindent 12 }}
 {{- end }}
           readinessProbe: { httpGet: { path: /health, port: http }, initialDelaySeconds: 5 }
           livenessProbe: { httpGet: { path: /health, port: http }, initialDelaySeconds: 15 }
