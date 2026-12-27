@@ -1,5 +1,5 @@
 // Writes dist/<route>.html, which the assets binding serves at /<route>. The
-// body stays empty: the client renders the page.
+// body is left empty here: prerender-pages.mjs fills the public ones.
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

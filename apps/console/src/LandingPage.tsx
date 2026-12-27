@@ -27,6 +27,7 @@ import {
   Waves,
   Workflow,
 } from "lucide-react";
+import { MCP_TOOLS } from "virtual:eventforge-mcp-tools";
 import { WaitlistForm } from "./WaitlistPage";
 import { CODEX_INSTALL_COMMAND } from "../scripts/install-command.mjs";
 
@@ -146,7 +147,25 @@ function madeUpSecret(): string {
   return `made-up-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
-type DemoResult = { sender: string; signature: string; accepted: boolean };
+type DemoDelivery = { body: string; signature: string };
+type DemoResult = DemoDelivery & {
+  sender: string;
+  outcome: "accepted" | "rejected" | "duplicate";
+};
+
+// packages/core also recognises a signed delivery by its content, taken from the
+// parsed JSON, because the signature does not cover the delivery id.
+function contentKey(body: string): string {
+  try {
+    return JSON.stringify(JSON.parse(body));
+  } catch {
+    return body;
+  }
+}
+
+function changedInTransit(body: string): string {
+  return body.includes("failure") ? body.replace("failure", "success") : `${body} `;
+}
 
 // A simulation for the page only: nothing here is sent or stored.
 export function WebhookDemo() {
@@ -154,17 +173,31 @@ export function WebhookDemo() {
   const [result, setResult] = useState<DemoResult | "unsupported" | null>(null);
   const [secret, setSecret] = useState("");
 
-  const send = async (forged: boolean) => {
+  // What this page has accepted so far, and the last delivery it accepted.
+  const received = useRef(new Set<string>());
+  const [last, setLast] = useState<DemoDelivery | null>(null);
+
+  const send = async (kind: "signed" | "forged" | "changed" | "repeated") => {
     try {
       // One made-up secret per visit, generated on first use.
       const shared = secret || madeUpSecret();
       setSecret(shared);
-      const signature = await signDelivery(forged ? madeUpSecret() : shared, body);
-      setResult({
-        sender: forged ? "Someone guessing the secret" : "The provider",
-        signature,
-        accepted: await verifyDelivery(shared, body, signature),
-      });
+      const delivery: DemoDelivery =
+        kind === "repeated" && last
+          ? last
+          : {
+              body: kind === "changed" ? changedInTransit(body) : body,
+              signature: await signDelivery(kind === "forged" ? madeUpSecret() : shared, body),
+            };
+      let outcome: DemoResult["outcome"] = "rejected";
+      if (await verifyDelivery(shared, delivery.body, delivery.signature)) {
+        const key = contentKey(delivery.body);
+        outcome = received.current.has(key) ? "duplicate" : "accepted";
+        received.current.add(key);
+        setLast(delivery);
+      }
+      const sender = kind === "forged" ? "Someone guessing the secret" : "The provider";
+      setResult({ ...delivery, sender, outcome });
     } catch {
       // Web Crypto only exists in secure contexts.
       setResult("unsupported");
@@ -181,6 +214,9 @@ export function WebhookDemo() {
           anywhere, and it is not the EventForge server.
         </p>
       </div>
+      <noscript>
+        <p>The simulation needs JavaScript.</p>
+      </noscript>
       <label htmlFor="ef-demo-body">Webhook body</label>
       <textarea
         id="ef-demo-body"
@@ -193,23 +229,33 @@ export function WebhookDemo() {
         }}
       />
       <div className="ef-demo-actions">
-        <button type="button" onClick={() => void send(false)}>
+        <button type="button" onClick={() => void send("signed")}>
           Send it signed
         </button>
-        <button type="button" onClick={() => void send(true)}>
+        <button type="button" onClick={() => void send("forged")}>
           Send it forged
+        </button>
+        <button type="button" onClick={() => void send("changed")}>
+          Change it after signing
+        </button>
+        <button type="button" disabled={!last} onClick={() => void send("repeated")}>
+          Deliver it again
         </button>
       </div>
       <div className="ef-demo-result" role="status">
         {result === "unsupported" && <p>This browser cannot run the simulation.</p>}
         {result && result !== "unsupported" && (
           <>
-            <p className={result.accepted ? "ef-demo-accepted" : "ef-demo-rejected"}>
-              {result.accepted
-                ? "Accepted: the signature matches the secret."
-                : "Rejected: the signature does not match the secret."}
+            <p className={result.outcome === "accepted" ? "ef-demo-accepted" : "ef-demo-rejected"}>
+              {result.outcome === "accepted" && "Accepted: the signature matches the secret."}
+              {result.outcome === "rejected" &&
+                "Rejected: the signature does not match this body and the secret."}
+              {result.outcome === "duplicate" &&
+                "Duplicate: this signed content already arrived, so nothing new starts, even under another delivery id."}
             </p>
-            <p>{result.sender} signed this body:</p>
+            <p>This body arrived:</p>
+            <code>{result.body}</code>
+            <p>{result.sender} sent it with this signature:</p>
             <code>x-hub-signature-256: {result.signature}</code>
             <p>
               The receiver&apos;s made-up secret: <code>{secret}</code>
@@ -243,7 +289,7 @@ const capabilities = [
   {
     label: "01 / Receive",
     title: "Verified ingress",
-    text: "Accept signed GitHub, Linear, Sentry, and custom events, preserve the raw payload, and keep provider identity attached from the first byte.",
+    text: "Accept signed GitHub, Linear and Sentry webhooks, check each signature against the raw request body, and keep provider identity attached from the first byte.",
     icon: Fingerprint,
     tone: "mint",
     status: "Available self-hosted",
@@ -451,7 +497,7 @@ const principles = [
   {
     marker: "01",
     title: "One event inbox",
-    text: "Bring GitHub, Linear, Sentry, and custom webhooks into one place instead of asking your team to keep five tabs open.",
+    text: "Bring GitHub, Linear and Sentry webhooks into one place instead of asking your team to keep a tab open for each.",
     icon: Waves,
   },
   {
@@ -519,7 +565,7 @@ function DecisionLedger() {
       <div className="ef-ledger-row">
         <span className="ef-ledger-index">A</span>
         <span>Sources</span>
-        <strong>GitHub, Linear, Sentry, custom</strong>
+        <strong>GitHub, Linear and Sentry</strong>
         <Check size={16} />
       </div>
       <div className="ef-ledger-row">
@@ -561,7 +607,7 @@ export default function LandingPage() {
         </a>
         <GitHubLink compact />
         <a className="ef-nav-console" href="/console">
-          Open console <ArrowUpRight size={15} />
+          Invited sign-in <ArrowUpRight size={15} />
         </a>
       </SiteHeader>
 
@@ -651,12 +697,14 @@ export default function LandingPage() {
 
       <section className="ef-proof-strip" aria-label="EventForge product facts">
         <div>
-          <strong>9</strong>
-          <span>stable MCP tools</span>
+          <strong>{MCP_TOOLS.length}</strong>
+          <span>
+            <a href="/features#mcp-tools">MCP tools: what each one does</a>
+          </span>
         </div>
         <div>
-          <strong>4</strong>
-          <span>event source types</span>
+          <strong>3</strong>
+          <span>signed webhook providers</span>
         </div>
         <div>
           <strong>0</strong>
@@ -681,9 +729,9 @@ export default function LandingPage() {
             <i>EventForge helps you hear the right things.</i>
           </p>
           <p>
-            GitHub alerts, Linear updates, Sentry issues, and custom webhooks create a constant
-            stream of activity. EventForge collects that stream, applies your rules, and gives your
-            team a calmer queue of events that are actually worth acting on.
+            GitHub alerts, Linear updates and Sentry issues create a constant stream of activity.
+            EventForge collects that stream, applies your rules, and gives your team a calmer queue
+            of events that are actually worth acting on.
           </p>
         </div>
         <div className="ef-side-annotation">
@@ -885,6 +933,9 @@ export default function LandingPage() {
           </h2>
           <p>EventForge starts locally with no account, no password, and no cloud setup.</p>
           <div className="ef-install-links">
+            <a href="/walkthrough">
+              From a verified event to an approval <ArrowUpRight size={15} />
+            </a>
             <a href={CONFIGURATION_GUIDE} target="_blank" rel="noreferrer">
               Read configuration docs <ArrowUpRight size={15} />
             </a>
@@ -948,9 +999,13 @@ export default function LandingPage() {
           <br />
           into <em>useful work.</em>
         </h2>
-        <a className="ef-close-link" href="/console">
-          Open your event inbox <ArrowUpRight size={23} />
+        <a className="ef-close-link" href="#install">
+          Run your event inbox locally <ArrowUpRight size={23} />
         </a>
+        <p className="ef-close-note">
+          The <a href="/console">hosted sign-in</a> is for invited users. Hosted event data is not
+          available there yet.
+        </p>
         <ChevronDown className="ef-close-arrow" size={23} aria-hidden="true" />
       </section>
 
@@ -962,6 +1017,8 @@ export default function LandingPage() {
         <span>Open source. Made by Sinequix in Tandil, Argentina.</span>
         <div className="ef-footer-links">
           <a href="#waitlist">Waitlist</a>
+          <a href="/walkthrough">Walkthrough</a>
+          <a href="/ai-info">AI Info</a>
           <a href={CONFIGURATION_GUIDE} target="_blank" rel="noreferrer">
             Docs
           </a>

@@ -1,13 +1,19 @@
 // The public pages: what the build writes a head for and what crawlers are told.
 export const SITE_ORIGIN = "https://eventforge.dev";
 
-// "/" keeps the head in index.html, and /ai-info has its own prerender.
+// "/" keeps the head in index.html, and ai-info-document.ts has /ai-info's.
 export const routeHeads = {
   features: {
     title: "EventForge features and their status",
     description:
       "What EventForge does today and what is still a foundation: every capability carries its status.",
     canonical: `${SITE_ORIGIN}/features`,
+  },
+  walkthrough: {
+    title: "EventForge walkthrough: from a verified event to an approval",
+    description:
+      "Run EventForge on your machine, receive a signed GitHub event, read the agent's investigation and approve or reject its proposal.",
+    canonical: `${SITE_ORIGIN}/walkthrough`,
   },
   waitlist: {
     title: "Join the EventForge waitlist",
@@ -17,7 +23,7 @@ export const routeHeads = {
   },
 };
 
-export const sitemapPaths = ["/", "/features", "/waitlist", "/ai-info"];
+export const sitemapPaths = ["/", "/features", "/walkthrough", "/waitlist", "/ai-info"];
 
 export function sitemapXml() {
   const urls = sitemapPaths.map(

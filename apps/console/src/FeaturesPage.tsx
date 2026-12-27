@@ -23,6 +23,7 @@ import {
   Users,
 } from "lucide-react";
 import { useEffect } from "react";
+import { MCP_TOOLS } from "virtual:eventforge-mcp-tools";
 import { captureEvent } from "./analytics";
 import { SiteHeader } from "./LandingPage";
 
@@ -84,7 +85,7 @@ const stages: Stage[] = [
     features: [
       {
         title: "Signed webhook ingress",
-        text: "GitHub, Linear, Sentry and custom events with signature verification, raw payload preservation, and replay-window bounds on the timestamp.",
+        text: "GitHub, Linear and Sentry webhooks with signature verification over the raw request body, and a replay window on Linear and Sentry timestamps.",
         icon: Fingerprint,
         maturity: "available",
       },
@@ -266,6 +267,34 @@ const stages: Stage[] = [
   },
 ];
 
+// Where a reader can check each status: a path in the public repository.
+const EVIDENCE: Record<string, string> = {
+  "Signed webhook ingress": "packages/core/src/events.ts",
+  "GitHub App trust boundary": "apps/control-plane/src/github-app.ts",
+  "OAuth 2.1 for remote MCP": "packages/mcp-server/src/oauth.ts",
+  "Durable delivery queue": "packages/core/src/durable-delivery.ts",
+  "Provider installations": "packages/core/src/provider-installations.ts",
+  "Additional demand sources": "packages/core/src/demand-sources.ts",
+  "Event inbox and issue review": "packages/core/src/issue-review.ts",
+  "Workspace and account identity": "apps/cloudflare/src/identity.ts",
+  "Incident correlation": "packages/core/test/correlation.test.ts",
+  "Timeline integrity": "packages/core/src/timeline.ts",
+  "Outcome analytics": "packages/core/src/outcomes.ts",
+  "OpenTelemetry export": "packages/core/src/telemetry.ts",
+  "Policy packs": "packages/core/src/policy-packs.ts",
+  "Graduated autonomy": "packages/core/src/autonomy.ts",
+  "Enterprise governance": "packages/core/src/platform.ts",
+  "Billing entitlements": "packages/core/src/billing.ts",
+  "Reaction reservation guard": "packages/core/src/reaction-worker.ts",
+  "Connector trust": "packages/core/src/connector-trust.ts",
+  "Connector SDK and marketplace": "packages/core/src/sdk.ts",
+  "Notification sinks": "packages/core/src/notifications.ts",
+  "Replay with audit": "packages/core/src/replay-audit.ts",
+  "Portable evidence export": "packages/core/src/replay-audit.ts",
+  "Operational readiness": "apps/control-plane/src/operational-readiness.ts",
+  "Private edge": "deploy/helm/eventforge/templates/private-edge-gate.yaml",
+};
+
 const counts = stages
   .flatMap((stage) => stage.features)
   .reduce<Record<Maturity, number>>(
@@ -305,7 +334,8 @@ export default function FeaturesPage() {
         <p className="ef-features-lead">
           EventForge is built safety-rails first. The contracts and gates below are implemented and
           tested before the automation that will use them, which means a lot of this surface is
-          deliberately closed rather than quietly half-working.
+          deliberately closed rather than quietly half-working. Each status links to its evidence in
+          the public repository.
         </p>
 
         <dl className="ef-maturity-key" aria-label="How to read the status on each capability">
@@ -340,9 +370,15 @@ export default function FeaturesPage() {
                 <article className={`ef-feature ef-feature--${tone}`} key={name}>
                   <div className="ef-feature-topline">
                     <Icon size={18} />
-                    <span className={`ef-feature-status ef-maturity--${maturity}`}>
+                    <a
+                      className={`ef-feature-status ef-maturity--${maturity}`}
+                      href={`${GITHUB_REPOSITORY}/blob/master/${EVIDENCE[name]}`}
+                      aria-label={`${statusLabel}: evidence for ${name}`}
+                      rel="noreferrer noopener"
+                      target="_blank"
+                    >
                       <StatusIcon size={12} /> {statusLabel}
-                    </span>
+                    </a>
                   </div>
                   <h3>{name}</h3>
                   <p>{text}</p>
@@ -352,6 +388,44 @@ export default function FeaturesPage() {
           </div>
         </section>
       ))}
+
+      <section className="ef-mcp-tools" id="mcp-tools" aria-labelledby="mcp-tools-title">
+        <span className="ef-section-label">MCP tools</span>
+        <h2 id="mcp-tools-title">What an agent can call</h2>
+        <p>
+          The local MCP server exposes these tools. This list is read from the server&apos;s source
+          when the site is built. The hosted MCP endpoint is a read-only demo with sample data.
+        </p>
+        {[
+          {
+            id: "mcp-tools-read",
+            title: "Read only",
+            note: "These only look things up.",
+            tools: MCP_TOOLS.filter((tool) => tool.readOnly),
+          },
+          {
+            id: "mcp-tools-act",
+            title: "These act",
+            note: "These can change something, such as starting an investigation or recording a decision.",
+            tools: MCP_TOOLS.filter((tool) => !tool.readOnly),
+          },
+        ].map(({ id, title, note, tools }) => (
+          <div id={id} key={id}>
+            <h3>{title}</h3>
+            <p>{note}</p>
+            <dl>
+              {tools.map((tool) => (
+                <div key={tool.name}>
+                  <dt>
+                    <code>{tool.name}</code>
+                  </dt>
+                  <dd>{tool.description}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        ))}
+      </section>
 
       <section className="ef-features-close">
         <h2>
@@ -383,6 +457,8 @@ export default function FeaturesPage() {
         <div className="ef-footer-links">
           <a href="/">Overview</a>
           <a href="/#pricing">Pricing</a>
+          <a href="/walkthrough">Walkthrough</a>
+          <a href="/ai-info">AI Info</a>
           <a href={GITHUB_REPOSITORY} rel="noreferrer noopener" target="_blank">
             GitHub
           </a>

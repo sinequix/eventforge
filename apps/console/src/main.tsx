@@ -5,6 +5,7 @@ import FeaturesPage from "./FeaturesPage";
 import LandingPage from "./LandingPage";
 import { captureSignInToken } from "./SignInPage";
 import WaitlistPage from "./WaitlistPage";
+import WalkthroughPage from "./WalkthroughPage";
 import { initializeAnalytics } from "./analytics";
 import "./styles.css";
 import { applyTheme, getInitialTheme } from "./theme";
@@ -51,6 +52,7 @@ const isConsoleRoute =
   window.location.pathname.startsWith("/console/");
 const isWaitlistRoute = window.location.pathname === "/waitlist";
 const isFeaturesRoute = window.location.pathname === "/features";
+const isWalkthroughRoute = window.location.pathname === "/walkthrough";
 const isAiInfoRoute =
   window.location.pathname === "/ai-info" || window.location.pathname === "/ai-info/";
 captureSignInToken();
@@ -68,6 +70,8 @@ const app = (
       <WaitlistPage />
     ) : isFeaturesRoute ? (
       <FeaturesPage />
+    ) : isWalkthroughRoute ? (
+      <WalkthroughPage />
     ) : isAiInfoRoute ? (
       <AiInfoPage />
     ) : (
@@ -77,7 +81,10 @@ const app = (
 );
 
 const rootElement = document.getElementById("root")!;
-if (isAiInfoRoute && rootElement.hasChildNodes()) {
+// Hydrate only the markup that was rendered for this address. Anything else in
+// the root is replaced.
+const path = window.location.pathname.replace(/\/+$/, "") || "/";
+if (rootElement.dataset.prerendered === path && rootElement.hasChildNodes()) {
   hydrateRoot(rootElement, app);
 } else {
   createRoot(rootElement).render(app);

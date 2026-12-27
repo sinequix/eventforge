@@ -62,6 +62,26 @@ describe("simulation", () => {
     expect(captureEvent).not.toHaveBeenCalled();
   });
 
+  it("rejects a body changed after signing and spots a repeated delivery", async () => {
+    const { container, press } = render();
+    const button = (label: string) =>
+      [...container.querySelectorAll("button")].find((node) => node.textContent === label)!;
+    expect(button("Deliver it again").disabled).toBe(true);
+
+    await press("Change it after signing");
+    await vi.waitFor(() => expect(container.textContent).toContain("Rejected:"));
+    expect(container.querySelector(".ef-demo-result code")?.textContent).toContain("success");
+    expect(button("Deliver it again").disabled).toBe(true);
+
+    await press("Send it signed");
+    await vi.waitFor(() => expect(container.textContent).toContain("Accepted:"));
+    await press("Deliver it again");
+    await vi.waitFor(() => expect(container.textContent).toContain("Duplicate:"));
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(captureEvent).not.toHaveBeenCalled();
+  });
+
   it("says so when the browser has no Web Crypto", async () => {
     vi.stubGlobal("crypto", {});
     const { container, press } = render();

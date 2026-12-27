@@ -1470,6 +1470,44 @@ body {
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
+.ef-proof-strip span a {
+  color: inherit;
+}
+.ef-close-note {
+  margin: 14px 0 0;
+  font-size: 13px;
+}
+.ef-close-note a {
+  color: inherit;
+}
+.ef-mcp-tools {
+  position: relative;
+  z-index: 1;
+  width: min(100%, 1180px);
+  margin: 0 auto;
+  padding: 46px 32px 24px;
+  border-top: 1px solid var(--line);
+  color: var(--paper-muted);
+}
+.ef-mcp-tools h2,
+.ef-mcp-tools h3 {
+  color: var(--paper);
+}
+.ef-mcp-tools dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 18px;
+  margin: 14px 0 34px;
+}
+.ef-mcp-tools dt {
+  color: var(--mint);
+  overflow-wrap: anywhere;
+}
+.ef-mcp-tools dd {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
 .ef-capabilities {
   padding: clamp(94px, 11vw, 160px) max(32px, calc((100vw - 1280px) / 2));
   border-top: 1px solid var(--line);
@@ -1853,7 +1891,7 @@ body {
   align-items: center;
   margin-top: 27px;
 }
-.ef-install-links > a:first-child {
+.ef-install-links > a:not(.ef-github-link) {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -2136,7 +2174,7 @@ body {
   font-size: clamp(17px, 1.2vw, 19px);
   line-height: 1.7;
 }
-.ef-install-links > a:first-child {
+.ef-install-links > a:not(.ef-github-link) {
   font-size: clamp(14px, 1vw, 16px);
 }
 .ef-code-header,
@@ -2410,6 +2448,10 @@ body {
   letter-spacing: 0.07em;
   text-transform: uppercase;
   white-space: nowrap;
+}
+a.ef-feature-status {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .ef-feature h3 {
   margin: 26px 0 0;
@@ -2764,6 +2806,13 @@ body {
   overflow-wrap: anywhere;
   font-size: 14px;
 }
+.ef-demo-result code {
+  display: block;
+}
+.ef-demo-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 .ef-demo-accepted {
   color: var(--mint);
   font-weight: 700;
@@ -2771,6 +2820,14 @@ body {
 .ef-demo-rejected {
   color: var(--signal);
   font-weight: 700;
+}
+
+/* Buttons that only work with scripting are not offered without it. */
+@media (scripting: none) {
+  .ef-copy,
+  .ef-demo-actions {
+    display: none;
+  }
 }
 
 /* Phone navigation. */

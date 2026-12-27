@@ -72,7 +72,9 @@ it("rewrites the homepage document head for a prerendered /ai-info response", ()
   expect(html).toContain(`<link rel="canonical" href="${AI_INFO_CANONICAL}" />`);
   expect(html).toContain(`content="${AI_INFO_DESCRIPTION}"`);
   expect(html).toContain(`<meta property="og:url" content="${AI_INFO_CANONICAL}" />`);
-  expect(html).toContain('<div id="root"><h1>EventForge, explained for AI assistants</h1></div>');
+  expect(html).toContain(
+    '<div id="root" data-prerendered="/ai-info"><h1>EventForge, explained for AI assistants</h1></div>',
+  );
   expect(html).not.toContain('href="https://eventforge.dev/"');
   expect(AI_INFO_TITLE).toBe("EventForge, explained for AI assistants");
 });
