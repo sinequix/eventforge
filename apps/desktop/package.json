@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
     "test": "vitest run",
-    "dev": "pnpm run build && electron .",
+    "dev": "pnpm --filter @eventforge/console build --mode desktop && pnpm run build && electron .",
     "package": "pnpm --filter @eventforge/console build --mode desktop && pnpm run build && CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --dir",
     "dist": "pnpm --filter @eventforge/console build --mode desktop && pnpm run build && electron-builder"
   },

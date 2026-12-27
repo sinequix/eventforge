@@ -14,7 +14,28 @@ With `networkPolicy.enabled=true` the chart closes its own release's pods, and n
 other pod in the namespace. It allows ingress to the control-plane port, DNS to
 `networkPolicy.dns`, and the tunnel connectors to the control plane. Everything else,
 including the database, the model API and Cloudflare, must be listed in
-`networkPolicy.egress` or `networkPolicy.cloudflareTunnelEgress`.
+`networkPolicy.egress` or `networkPolicy.cloudflareTunnelEgress`. With the tunnel
+enabled, an empty `cloudflareTunnelEgress` fails the render.
+
+The control-plane port accepts any source by default. `networkPolicy.ingressFrom`
+(a list of NetworkPolicy peers) limits it; the release's tunnel pods are added
+automatically, and an ingress controller or any other client has to be listed.
+
+## Additional control-plane settings
+
+The chart renders a fixed set of variables. `env` accepts only the names that
+`values.yaml` lists there; any other name fails the render. Put further settings in
+`extraEnv` (Kubernetes `env` entries) or `extraEnvFrom` (`secretRef` or `configMapRef`
+entries). The render refuses an `extraEnv` name that the chart manages or lists twice,
+and a secret-like name (`*SECRET*`, `*TOKEN*`, `*PASSWORD*`, `*_KEY`, `*DATABASE_URL*`,
+and similar) must use `valueFrom.secretKeyRef`. The keys behind `extraEnvFrom` are not
+visible at render time: a variable set by the chart or by `extraEnv` wins over them.
+
+## Database migrations
+
+Both deployment paths can apply the schema with the control-plane image: the Compose
+`migrate` service, and the opt-in Helm Job `migrations.enabled=true`. See
+[migrations](../workfiles/MIGRATIONS.md#deployment-steps).
 
 ## Production architecture
 

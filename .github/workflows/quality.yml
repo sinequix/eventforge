@@ -100,6 +100,7 @@ jobs:
           helm template eventforge deploy/helm/eventforge \
             --set replicaCount=2,ingress.enabled=true,ingress.clusterIssuer=issuer \
             --set networkPolicy.enabled=true,cloudflareTunnel.enabled=true \
+            --set 'networkPolicy.cloudflareTunnelEgress[0].ports[0].port=7844' \
             --set providerSecrets.github.webhookEnabled=true,providerSecrets.github.appCredentialsEnabled=true \
             --set providerSecrets.linear.webhookEnabled=true,providerSecrets.linear.oauthEnabled=true \
             --set providerSecrets.sentry.webhookEnabled=true,providerSecrets.sentry.authTokenEnabled=true \

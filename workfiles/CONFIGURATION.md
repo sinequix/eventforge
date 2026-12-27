@@ -69,9 +69,9 @@ codex mcp list
 ```
 
 The launcher downloads a self-contained bundle, starts an embedded API at
-`http://127.0.0.1:4310` if one is not already healthy, and exposes the nine
-EventForge tools over stdio. No repository checkout, database, Cloudflare
-account, or provider credential is required for the demo path.
+`http://127.0.0.1:4310` if one is not already healthy, and exposes the
+[EventForge tools](#verification-checklist) over stdio. No repository checkout,
+database, Cloudflare account, or provider credential is required for the demo path.
 
 To use an existing local API instead of starting one automatically:
 
@@ -250,20 +250,33 @@ visible deployment blocker, not a zero-tax fallback.
 | `EVENTFORGE_API_URL`   | `http://127.0.0.1:4310` | Control plane the desktop app talks to: `http` or `https`, no credentials |
 | `EVENTFORGE_API_TOKEN` | Empty                   | Bearer token for a local plane that requires one, see the table below     |
 
-The desktop main process sends the token to the `EVENTFORGE_API_URL` origin only
-and does not hand it to the console. With a token set, plain `http` is accepted
-only for a loopback host (`localhost`, `127.0.0.0/8` or `[::1]`): any other host
-needs `https`, or the app shows an error and does not start. The app does not
-follow redirects. Both variables
-are read from the environment that launches the app, so set them there; an app
-opened from the Finder or a desktop launcher does not see your shell profile.
+The desktop main process sends the token to the control-plane origin only and does
+not hand it to the console. With a token set, plain `http` is accepted only for a
+loopback host (`localhost`, `127.0.0.0/8` or `[::1]`): any other host needs
+`https`, or the app opens the settings window and sends nothing. The app does not
+follow redirects.
+
+Set the connection in **Connection Settings…** (app menu on macOS, File elsewhere;
+`Cmd/Ctrl+,`). The window shows whether the control plane is connected,
+unreachable or unauthorized, and opens by itself when the plane refuses the token
+or the settings cannot be used. The URL is saved in `connection.json` in the app's
+user-data folder, and the token in the same file, encrypted with Electron
+`safeStorage`. When the system cannot encrypt (including Linux without a keyring),
+the token is not saved: it is used until you quit. Changing the address removes
+the saved token unless you enter one in the same save.
+
+If `EVENTFORGE_API_URL` or `EVENTFORGE_API_TOKEN` is set in the environment that
+launches the app, both values come from the environment and the saved settings are
+ignored. An app opened from the Finder or a desktop launcher does not see your
+shell profile.
 
 The app also serves its local memory at `http://127.0.0.1:4311`. If that port is
 taken, the app opens with a warning and without that service.
 
 While it runs, the app asks the control plane for pending approvals every 15
 seconds, shows their number on the dock badge, and notifies you of new ones with
-their title. Clicking the notification opens the console; it approves nothing.
+their title. Clicking the notification shows the window and asks the console to
+open that proposal; it approves nothing.
 
 ### Local control plane and console
 
@@ -404,11 +417,13 @@ For a release-quality verification from a clean checkout, run:
 pnpm quality
 ```
 
-A successful MCP connection must expose these tools:
+A successful MCP connection exposes every tool named in `EVENTFORGE_TOOL_NAMES`,
+in [`packages/mcp-server/src/server.ts`](../packages/mcp-server/src/server.ts).
+That list is the current one; it reads today:
 
 `listen_for_webhook`, `emit_event`, `query_memory`, `spawn_subagent`,
-`approve_action`, `forge_mcp`, `approve_forge`, `list_events`, and
-`list_workflows`.
+`approve_action`, `forge_mcp`, `approve_forge`, `list_events`, `list_workflows`,
+`list_runs`, `list_pending_actions`, and `list_audit_entries`.
 
 ## Remove or reset a configuration
 
@@ -418,5 +433,5 @@ codex mcp remove eventforge
 
 Then remove any matching `mcp_servers.eventforge` block from
 `~/.codex/config.toml`. Removing the MCP registration does not delete local
-EventForge data or provider webhooks; clean those up separately when using the
-GitHub relay.
+EventForge data or provider webhooks. In a checkout that used the GitHub relay,
+`pnpm relay:cleanup` removes the recorded webhook after showing it and asking.

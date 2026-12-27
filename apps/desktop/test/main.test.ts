@@ -29,6 +29,13 @@ vi.mock("electron", () => ({
       state.handlers.set(name, handler),
     quit: state.quit,
     setBadgeCount: state.setBadgeCount,
+    name: "EventForge",
+  },
+  Menu: { setApplicationMenu: vi.fn(), buildFromTemplate: (template: unknown) => template },
+  safeStorage: {
+    isEncryptionAvailable: () => false,
+    encryptString: vi.fn(),
+    decryptString: vi.fn(),
   },
   Notification: class {
     static isSupported = () => true;
@@ -43,7 +50,14 @@ vi.mock("electron", () => ({
     show = vi.fn();
   },
   BrowserWindow: class {
-    webContents = { setWindowOpenHandler: vi.fn(), on: vi.fn() };
+    webContents = {
+      setWindowOpenHandler: vi.fn(),
+      on: vi.fn(),
+      once: vi.fn(),
+      send: vi.fn(),
+      isLoading: () => false,
+    };
+    show = vi.fn();
     once = vi.fn();
     on = vi.fn();
     loadFile = vi.fn(async () => {});
@@ -55,7 +69,10 @@ vi.mock("electron", () => ({
     }
   },
   dialog: { showMessageBox: state.showMessageBox },
-  ipcMain: { handle: vi.fn() },
+  ipcMain: {
+    handle: (channel: string, handler: (...args: unknown[]) => unknown) =>
+      state.handlers.set(channel, handler),
+  },
   shell: { openExternal: vi.fn() },
 }));
 
@@ -131,6 +148,7 @@ describe("desktop startup", () => {
     });
     expect(state.quit).not.toHaveBeenCalled();
     expect(state.windows[0]?.webPreferences.additionalArguments).toEqual([
+      "--eventforge-control-plane=http://127.0.0.1:4310",
       "--eventforge-no-local-daemon",
     ]);
     expect(otherRequests).toBe(0);
@@ -140,15 +158,28 @@ describe("desktop startup", () => {
   it("opens without a warning when the daemon starts", async () => {
     await import("../src/main.js");
     await vi.waitFor(() => expect(state.windows).toHaveLength(1));
-    expect(state.windows[0]?.webPreferences.additionalArguments).toEqual([]);
+    expect(state.windows[0]?.webPreferences.additionalArguments).toEqual([
+      "--eventforge-control-plane=http://127.0.0.1:4310",
+    ]);
     expect(state.showMessageBox).not.toHaveBeenCalled();
+  });
+
+  it("answers the settings channels only to the settings window", async () => {
+    await import("../src/main.js");
+    await vi.waitFor(() => expect(state.windows).toHaveLength(1));
+    const consoleContents = (state.instance as { webContents: unknown }).webContents;
+    for (const channel of ["eventforge:settings:read", "eventforge:settings:save"])
+      await expect(
+        (async () => state.handlers.get(channel)?.({ sender: consoleContents }, {}))(),
+      ).rejects.toThrow("Not allowed.");
   });
 
   it("announces a new approval, and a click only shows the console", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     await import("../src/main.js");
     await vi.waitFor(() => expect(state.setBadgeCount).toHaveBeenCalledWith(0));
-    state.actions = [{ id: "a", status: "pending", title: "Open a PR" }];
+    const id = "00000000-0000-4000-8000-000000000001";
+    state.actions = [{ id, status: "pending", title: "Open a PR" }];
     await vi.advanceTimersByTimeAsync(15_000);
     await vi.waitFor(() => expect(state.notifications).toHaveLength(1));
     expect(state.setBadgeCount).toHaveBeenLastCalledWith(1);
@@ -158,6 +189,10 @@ describe("desktop startup", () => {
     Object.assign(state.instance ?? {}, { focus, isMinimized: () => false });
     state.notifications[0]?.click?.();
     expect(focus).toHaveBeenCalled();
+    const { webContents } = state.instance as { webContents: { send: ReturnType<typeof vi.fn> } };
+    await vi.waitFor(() =>
+      expect(webContents.send.mock.calls).toEqual([["eventforge:open-proposal", id]]),
+    );
     expect(vi.mocked(fetch).mock.calls).toHaveLength(requests);
   });
 

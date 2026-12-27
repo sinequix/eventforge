@@ -132,7 +132,7 @@ Open `http://localhost:5173`, then select **Run GitHub CI demo**. The control pl
 
 For the shortest walkthrough, run the demo event, inspect the resulting agent run and approval proposal, then compare the flow with the [demo video](https://youtu.be/pht3rrl--pE).
 
-`docker compose up -d` starts the PostgreSQL/pgvector and MinIO development dependencies. The control-plane container remains behind the `app` profile because remote mode deliberately refuses to start until authentication is injected; run the local control plane with `pnpm dev`. Provider OAuth credentials are never included in this repository.
+`docker compose up -d` starts the PostgreSQL/pgvector and MinIO development dependencies; `docker compose run --rm --build migrate` applies the schema ([migrations](workfiles/MIGRATIONS.md#deployment-steps)). The control-plane container remains behind the `app` profile because remote mode deliberately refuses to start until authentication is injected; run the local control plane with `pnpm dev`. Provider OAuth credentials are never included in this repository.
 
 To exercise the Codex SDK instead of the deterministic runner, provide `OPENAI_API_KEY` externally and start the API with `EVENTFORGE_RUNNER=codex pnpm dev`. Analysis remains read-only and any proposed write remains approval-gated.
 
@@ -142,7 +142,7 @@ To exercise the Codex SDK instead of the deterministic runner, provide `OPENAI_A
 pnpm run doctor
 ```
 
-It reports Node.js, `gh`, `cloudflared`, control-plane health, runner, API token, relay and GitHub webhook state. It reads only, starts no service, and prints no secret. Use `pnpm run doctor`, not `pnpm doctor`, which is pnpm's own command.
+It reports Node.js, `gh`, `cloudflared`, the Codex CLI, whether `OPENAI_API_KEY` is set, build output, port 4311, control-plane health, runner, API token, relay and GitHub webhook state; `pnpm --silent run doctor --json` prints the same as JSON. It reads only, starts no service, and prints no secret. Use `pnpm run doctor`, not `pnpm doctor`, which is pnpm's own command.
 
 ## Quality and package checks
 
@@ -188,7 +188,7 @@ Leave both processes running, then open `http://localhost:5173`. Use the **Event
 gh workflow run "EventForge CI failure demo" --repo OWNER/REPOSITORY
 ```
 
-The workflow fails intentionally. Once GitHub finishes it, the console shows a verified GitHub event, a read-only agent investigation, and an approval-gated remediation proposal. You can inspect the raw local event stream with `curl http://127.0.0.1:4310/events`. The public webhook endpoint and webhook id are stored in ignored `.eventforge/github-local-webhook.json`; remove the corresponding repository webhook in GitHub when you are done. Quick Tunnels are for local testing only, never production traffic.
+The workflow fails intentionally. Once GitHub finishes it, the console shows a verified GitHub event, a read-only agent investigation, and an approval-gated remediation proposal. You can inspect the raw local event stream with `curl http://127.0.0.1:4310/events`. The public webhook endpoint and webhook id are stored in ignored `.eventforge/github-local-webhook.json`; when you are done, stop the control plane and run `pnpm relay:cleanup`. It shows the recorded webhook and record files, asks before removing them, leaves a webhook that now points elsewhere, and does not touch `.env`. Quick Tunnels are for local testing only, never production traffic.
 
 ## Review a new GitHub issue
 

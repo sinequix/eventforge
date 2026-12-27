@@ -1,4 +1,7 @@
 {{- if .Values.networkPolicy.enabled }}
+{{- if and .Values.cloudflareTunnel.enabled (not .Values.networkPolicy.cloudflareTunnelEgress) }}
+{{- fail "networkPolicy.enabled with cloudflareTunnel.enabled needs networkPolicy.cloudflareTunnelEgress: without it the tunnel cannot reach Cloudflare. Allow Cloudflare on 7844 (TCP and UDP) and 443, or disable one of the two." }}
+{{- end }}
 # Selects only this release's pods: the rest of the namespace is left alone.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -51,8 +54,19 @@ spec:
       app.kubernetes.io/instance: {{ .Release.Name }}
   policyTypes: [Ingress]
   ingress:
+    # Any source unless networkPolicy.ingressFrom names who may connect.
     - ports:
         - { protocol: TCP, port: {{ .Values.service.port }} }
+{{- if .Values.networkPolicy.ingressFrom }}
+      from:
+        {{- toYaml .Values.networkPolicy.ingressFrom | nindent 8 }}
+{{- if .Values.cloudflareTunnel.enabled }}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "eventforge.name" . }}-cloudflared
+              app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+{{- end }}
 {{- if .Values.networkPolicy.egress }}
 ---
 apiVersion: networking.k8s.io/v1

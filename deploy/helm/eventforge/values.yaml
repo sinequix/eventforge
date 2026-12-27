@@ -43,10 +43,23 @@ networkPolicy:
   # Example: - { to: [{ ipBlock: { cidr: 10.0.0.0/24 } }], ports: [{ protocol: TCP, port: 5432 }] }
   egress: []
   # Egress rules for the cloudflared pods, which need Cloudflare on 7844 (TCP and UDP) and 443.
+  # Required when the tunnel is enabled together with this policy.
   cloudflareTunnelEgress: []
+  # NetworkPolicy peers that may reach the control-plane port. Empty allows any source.
+  # The release's tunnel pods are added automatically; an ingress controller is not.
+  # Example: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: ingress-nginx } } }]
+  ingressFrom: []
 postgres:
   existingSecret: eventforge-postgres
   databaseUrlKey: database-url
+# Opt-in pre-install and pre-upgrade Job that applies the schema migrations in the image.
+# The database URL must be a direct connection: the runner holds a session advisory lock.
+migrations:
+  enabled: false
+  activeDeadlineSeconds: 600
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { cpu: 500m, memory: 256Mi }
 secrets:
   existingSecret: eventforge-runtime
   openaiApiKeyKey: openai-api-key
@@ -76,6 +89,15 @@ env:
   EVENTFORGE_RUNNER: codex
   EVENTFORGE_DEMO_MODE: "false"
   EVENTFORGE_ALLOWED_ORIGINS: "https://eventforge.dev"
+# Further variables for the control plane. `env` above takes only the names it already lists.
+# A name the chart manages is refused, and a secret-like name must use valueFrom.secretKeyRef.
+# Example:
+#   - { name: EVENTFORGE_AGENT_CONCURRENCY, value: "4" }
+#   - { name: EVENTFORGE_STATE_TOKEN, valueFrom: { secretKeyRef: { name: state, key: token } } }
+extraEnv: []
+# Whole Secrets or ConfigMaps, for example [{ secretRef: { name: eventforge-extra } }].
+# The chart cannot see their keys. A variable set by the chart or by extraEnv wins over them.
+extraEnvFrom: []
 cloudflareTunnel:
   enabled: false
   replicaCount: 2
