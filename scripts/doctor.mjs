@@ -111,12 +111,28 @@ async function checkPlane(config, send) {
       : {};
   const relay = await get(send, new URL("/relay", url), headers);
   const status = relay?.ok ? await json(relay) : undefined;
-  results.push(
-    status
-      ? ok("Relay", oneOf(status.state, ["stopped", "starting", "ready", "failed"]))
-      : warn("Relay", "status is not available"),
-  );
+  results.push(checkRelay(status, config.EVENTFORGE_GITHUB_LOCAL_WEBHOOK === "true"));
   return results;
+}
+
+/** `expected` is true when the control plane was asked to start the relay with itself. */
+function checkRelay(status, expected) {
+  switch (status?.state) {
+    case undefined:
+      return warn("Relay", "status is not available");
+    case "ready":
+      return ok("Relay", "ready");
+    case "starting":
+      return warn("Relay", "starting; run this again in a few seconds");
+    case "failed":
+      return fail("Relay", "failed; see the control plane log, then restart the relay");
+    case "stopped":
+      return expected
+        ? fail("Relay", "stopped, although EVENTFORGE_GITHUB_LOCAL_WEBHOOK is true")
+        : warn("Relay", "stopped; no provider delivery reaches this machine");
+    default:
+      return warn("Relay", "unrecognized state");
+  }
 }
 
 async function checkWebhook(config, readText, root, run, githubReady) {
