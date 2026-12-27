@@ -106,6 +106,121 @@ export function SiteHeader({ children }: { children: ReactNode }) {
   );
 }
 
+const SIGNATURE_PREFIX = "sha256=";
+const HMAC = { name: "HMAC", hash: "SHA-256" };
+const SAMPLE_DELIVERY = '{"action":"completed","check_run":{"name":"CI","conclusion":"failure"}}';
+
+function hmacKey(secret: string, usage: "sign" | "verify") {
+  return crypto.subtle.importKey("raw", new TextEncoder().encode(secret), HMAC, false, [usage]);
+}
+
+export async function signDelivery(secret: string, body: string): Promise<string> {
+  const mac = await crypto.subtle.sign(
+    "HMAC",
+    await hmacKey(secret, "sign"),
+    new TextEncoder().encode(body),
+  );
+  const hex = Array.from(new Uint8Array(mac), (byte) => byte.toString(16).padStart(2, "0"));
+  return SIGNATURE_PREFIX + hex.join("");
+}
+
+export async function verifyDelivery(
+  secret: string,
+  body: string,
+  signature: string,
+): Promise<boolean> {
+  const hex = signature.slice(SIGNATURE_PREFIX.length);
+  if (!signature.startsWith(SIGNATURE_PREFIX) || !/^[0-9a-f]{64}$/.test(hex)) return false;
+  const mac = Uint8Array.from(hex.match(/../g)!, (pair) => parseInt(pair, 16));
+  // subtle.verify compares the two codes itself.
+  return crypto.subtle.verify(
+    "HMAC",
+    await hmacKey(secret, "verify"),
+    mac,
+    new TextEncoder().encode(body),
+  );
+}
+
+function madeUpSecret(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  return `made-up-${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+type DemoResult = { sender: string; signature: string; accepted: boolean };
+
+// A simulation for the page only: nothing here is sent or stored.
+export function WebhookDemo() {
+  const [body, setBody] = useState(SAMPLE_DELIVERY);
+  const [result, setResult] = useState<DemoResult | "unsupported" | null>(null);
+  const [secret, setSecret] = useState("");
+
+  const send = async (forged: boolean) => {
+    try {
+      // One made-up secret per visit, generated on first use.
+      const shared = secret || madeUpSecret();
+      setSecret(shared);
+      const signature = await signDelivery(forged ? madeUpSecret() : shared, body);
+      setResult({
+        sender: forged ? "Someone guessing the secret" : "The provider",
+        signature,
+        accepted: await verifyDelivery(shared, body, signature),
+      });
+    } catch {
+      // Web Crypto only exists in secure contexts.
+      setResult("unsupported");
+    }
+  };
+
+  return (
+    <section className="ef-demo" id="simulation" aria-labelledby="ef-demo-title">
+      <div className="ef-section-heading">
+        <span className="ef-section-label">Simulation</span>
+        <h2 id="ef-demo-title">Forged or signed?</h2>
+        <p>
+          This is a simulation that runs in your browser with a made-up secret. Nothing is sent
+          anywhere, and it is not the EventForge server.
+        </p>
+      </div>
+      <label htmlFor="ef-demo-body">Webhook body</label>
+      <textarea
+        id="ef-demo-body"
+        rows={3}
+        spellCheck={false}
+        value={body}
+        onChange={(event) => {
+          setBody(event.target.value);
+          setResult(null);
+        }}
+      />
+      <div className="ef-demo-actions">
+        <button type="button" onClick={() => void send(false)}>
+          Send it signed
+        </button>
+        <button type="button" onClick={() => void send(true)}>
+          Send it forged
+        </button>
+      </div>
+      <div className="ef-demo-result" role="status">
+        {result === "unsupported" && <p>This browser cannot run the simulation.</p>}
+        {result && result !== "unsupported" && (
+          <>
+            <p className={result.accepted ? "ef-demo-accepted" : "ef-demo-rejected"}>
+              {result.accepted
+                ? "Accepted: the signature matches the secret."
+                : "Rejected: the signature does not match the secret."}
+            </p>
+            <p>{result.sender} signed this body:</p>
+            <code>x-hub-signature-256: {result.signature}</code>
+            <p>
+              The receiver&apos;s made-up secret: <code>{secret}</code>
+            </p>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
 const howItWorks = [
   {
     marker: "01",
@@ -496,6 +611,8 @@ export default function LandingPage() {
           ))}
         </ol>
       </section>
+
+      <WebhookDemo />
 
       <section className="ef-proof-strip" aria-label="EventForge product facts">
         <div>

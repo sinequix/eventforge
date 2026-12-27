@@ -2716,6 +2716,63 @@ body {
   }
 }
 
+/* Signature simulation. */
+.ef-demo {
+  position: relative;
+  z-index: 1;
+  width: min(880px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 72px 0;
+}
+.ef-demo label {
+  display: block;
+  margin: 24px 0 8px;
+  color: var(--paper-muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+.ef-demo textarea {
+  width: 100%;
+  padding: 14px;
+  border: 1px solid var(--line);
+  background: var(--ink-soft);
+  color: var(--mint);
+  font-family: "Courier New", monospace;
+  font-size: 13px;
+}
+.ef-demo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 14px;
+}
+.ef-demo-actions button {
+  min-height: 44px;
+  padding: 10px 18px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--paper);
+  font-weight: 700;
+  cursor: pointer;
+}
+.ef-demo-actions button:hover {
+  border-color: var(--mint);
+  color: var(--mint);
+}
+.ef-demo-result {
+  margin-top: 18px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.ef-demo-accepted {
+  color: var(--mint);
+  font-weight: 700;
+}
+.ef-demo-rejected {
+  color: var(--signal);
+  font-weight: 700;
+}
+
 /* Phone navigation. */
 .ef-nav-toggle {
   display: none;

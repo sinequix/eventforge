@@ -428,3 +428,10 @@ Reusable pattern: block `challenges.cloudflare.com` to see the bot-check alert, 
 - Not yet run; to check at 375 px: open it by touch and by keyboard, follow an
   in-page link, press Escape, and confirm no horizontal scroll. With JavaScript
   off, the links are visible.
+
+## 2026-12-27 — signature simulation
+
+- The landing page has a **Forged or signed?** section, labelled as a
+  simulation: **Send it signed** is accepted, **Send it forged** is rejected.
+- Not yet run; to check: both buttons, an edited body, the 375 px layout, and
+  that the network panel shows no request.
