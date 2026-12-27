@@ -283,6 +283,46 @@ const parseRun: Parser<RunItem> = (value) => {
     eventId: optionalString(item.eventId, "run.eventId"),
   };
 };
+const parseHealth: Parser<HealthItem> = (value) => {
+  const item = record(value, "health");
+  const store = record(item.store, "health.store");
+  return {
+    ok: item.ok === true,
+    runtime: string(item.runtime, "health.runtime"),
+    runner: string(item.runner, "health.runner"),
+    storeMode: string(store.mode, "health.store.mode"),
+  };
+};
+const parseRelay: Parser<RelayItem> = (value) => {
+  const item = record(value, "relay");
+  return {
+    state: string(item.state, "relay.state"),
+    provider: optionalString(item.provider, "relay.provider"),
+    endpoint: optionalString(item.endpoint, "relay.endpoint"),
+    publicUrl: optionalString(item.publicUrl, "relay.publicUrl"),
+    tunnelName: optionalString(item.tunnelName, "relay.tunnelName"),
+    error: optionalString(item.error, "relay.error"),
+  };
+};
+
+/** 409 and 503 mean this control plane has no relay to report, which is not a failure. */
+async function relayStatus(signal?: AbortSignal): Promise<RelayItem> {
+  try {
+    return await request("/relay", parseRelay, { signal });
+  } catch (error) {
+    if (!(error instanceof ApiError) || (error.status !== 409 && error.status !== 503)) throw error;
+    let detail: unknown;
+    try {
+      detail = JSON.parse(error.message).error;
+    } catch {
+      // Not a JSON body; the status alone decides the wording.
+    }
+    return {
+      state: "unavailable",
+      error: typeof detail === "string" ? detail : "This control plane has no relay.",
+    };
+  }
+}
 const parseWorkflow: Parser<WorkflowItem> = (value) => {
   const item = record(value, "workflow");
   const trigger = record(item.trigger, "workflow.trigger");
@@ -394,6 +434,8 @@ export const api = {
   actions: (signal?: AbortSignal) => request("/actions", array(parseAction, "actions"), { signal }),
   runs: (signal?: AbortSignal) => request("/runs", array(parseRun, "runs"), { signal }),
   audit: (signal?: AbortSignal) => request("/audit", array(parseAudit, "audit"), { signal }),
+  health: (signal?: AbortSignal) => request("/health", parseHealth, { signal }),
+  relay: relayStatus,
   workflows: (signal?: AbortSignal) =>
     request("/workflows", array(parseWorkflow, "workflows"), { signal }),
   // Encoded, because the desktop bridge refuses spaces, control characters and backslashes.
@@ -477,6 +519,15 @@ export type RunItem = {
   eventId?: string;
 };
 export type IngestResult = { duplicate: boolean; runs?: RunItem[] };
+export type HealthItem = { ok: boolean; runtime: string; runner: string; storeMode: string };
+export type RelayItem = {
+  state: string;
+  provider?: string;
+  endpoint?: string;
+  publicUrl?: string;
+  tunnelName?: string;
+  error?: string;
+};
 export type WorkflowItem = {
   id: string;
   name: string;

@@ -454,3 +454,10 @@ Reusable pattern: block `challenges.cloudflare.com` to see the bot-check alert, 
   their origin, time and tags; unverified ones are marked.
 - The same search with spaces or a backslash works in the desktop app.
 - The fourth metric now counts enabled workflows.
+
+## 2026-12-27 — runtime and relay status (not yet run)
+
+- "Runtime & relay" shows health, runtime, agent runner and store, and the
+  relay state with its public URL once started.
+- Against a remote control plane, or one without a relay, it says the relay is
+  unavailable and the connection badge stays online.

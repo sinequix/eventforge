@@ -6,6 +6,8 @@ import {
   type ConnectorItem,
   type EventItem,
   type ForgeItem,
+  type HealthItem,
+  type RelayItem,
   type RunItem,
   type WorkflowItem,
 } from "./api";
@@ -25,6 +27,8 @@ type DashboardResources = {
   connectors: Resource<ConnectorItem[]>;
   forges: Resource<ForgeItem[]>;
   workflows: Resource<WorkflowItem[]>;
+  health: Resource<HealthItem | undefined>;
+  relay: Resource<RelayItem | undefined>;
 };
 
 type ResourceKey = keyof DashboardResources;
@@ -50,6 +54,8 @@ const initial: DashboardResources = {
   connectors: empty<ConnectorItem[]>([]),
   forges: empty<ForgeItem[]>([]),
   workflows: empty<WorkflowItem[]>([]),
+  health: empty<HealthItem | undefined>(undefined),
+  relay: empty<RelayItem | undefined>(undefined),
 };
 
 const loaders = {
@@ -60,6 +66,8 @@ const loaders = {
   connectors: api.connectors,
   forges: api.forges,
   workflows: api.workflows,
+  health: api.health,
+  relay: api.relay,
 } satisfies {
   [K in ResourceKey]: (signal?: AbortSignal) => Promise<DashboardResources[K]["data"]>;
 };

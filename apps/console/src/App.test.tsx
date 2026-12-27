@@ -9,6 +9,8 @@ const mockApi = vi.hoisted(() => ({
   audit: vi.fn(),
   memory: vi.fn(),
   workflows: vi.fn(),
+  health: vi.fn(),
+  relay: vi.fn(),
   connectors: vi.fn(),
   forges: vi.fn(),
   demo: vi.fn(),
@@ -93,6 +95,13 @@ beforeEach(() => {
   mockApi.runs.mockResolvedValue([run]);
   mockApi.audit.mockResolvedValue([audit]);
   mockApi.workflows.mockResolvedValue([]);
+  mockApi.health.mockResolvedValue({
+    ok: true,
+    runtime: "local",
+    runner: "demo",
+    storeMode: "memory",
+  });
+  mockApi.relay.mockResolvedValue({ state: "stopped" });
   mockApi.connectors.mockResolvedValue([connector]);
   mockApi.forges.mockResolvedValue([forge]);
   mockApi.demo.mockResolvedValue({ ok: true });

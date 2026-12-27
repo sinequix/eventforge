@@ -25,6 +25,7 @@ import { demoNotice } from "./components/demo-notice";
 import { EventInspector } from "./components/EventInspector";
 import { relativeTime } from "./components/format";
 import { MemoryPanel } from "./components/MemoryPanel";
+import { RuntimePanel } from "./components/RuntimePanel";
 import { ThemeControl } from "./components/ThemeControl";
 import { Panel, ResourceBoundary } from "./components/ui";
 import { WorkflowsPanel } from "./components/WorkflowsPanel";
@@ -452,6 +453,7 @@ export default function App() {
         <section className="mt-5 grid items-start gap-5 xl:grid-cols-2">
           <WorkflowsPanel resource={resources.workflows} />
           <MemoryPanel />
+          <RuntimePanel health={resources.health} relay={resources.relay} />
         </section>
       </section>
       {selectedAction && (
