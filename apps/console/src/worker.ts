@@ -128,6 +128,7 @@ function markdownResponse(): Response {
       "cache-control": "public, max-age=300",
       "content-type": "text/markdown; charset=utf-8",
       link: homepageLinks,
+      vary: "Accept",
     },
   });
 }
@@ -197,6 +198,16 @@ async function withoutAnalyticsTag(request: Request, env: Env): Promise<Response
     statusText: response.statusText,
     headers,
   });
+}
+
+// The build names everything under /assets/ by its content, so it never changes.
+// HTML is never cached this way.
+function isHashedAsset(pathname: string, response: Response): boolean {
+  return (
+    pathname.startsWith("/assets/") &&
+    (response.status === 200 || response.status === 304) &&
+    !response.headers.get("content-type")?.includes("text/html")
+  );
 }
 
 // Ask for "/", because the assets binding redirects /index.html there.
@@ -310,7 +321,14 @@ async function route(request: Request, env: Env): Promise<Response> {
   const response = await env.ASSETS.fetch(request);
   if (response.status === 404) return notFound(request);
   const headers = withHsts(new Headers(response.headers));
-  if (url.pathname === "/") headers.set("link", homepageLinks);
+  if (url.pathname === "/") {
+    headers.set("link", homepageLinks);
+    // The same address also answers in Markdown.
+    headers.append("vary", "Accept");
+  }
+  if (isHashedAsset(url.pathname, response)) {
+    headers.set("cache-control", "public, max-age=31536000, immutable");
+  }
   if (url.pathname === "/.well-known/api-catalog") {
     headers.set("content-type", "application/linkset+json; charset=utf-8");
   }

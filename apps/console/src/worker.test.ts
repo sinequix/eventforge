@@ -292,6 +292,40 @@ describe("unknown paths and trailing slashes", () => {
   });
 });
 
+describe("caching and negotiation", () => {
+  const assets = {
+    fetch: async (request: Request) => {
+      const script = new URL(request.url).pathname.endsWith(".js");
+      return new Response("x", {
+        headers: {
+          "content-type": script ? "text/javascript" : "text/html; charset=utf-8",
+          "cache-control": "public, max-age=0, must-revalidate",
+        },
+      });
+    },
+  };
+  const get = (path: string, accept = "text/html") =>
+    worker.fetch(new Request(`https://eventforge.dev${path}`, { headers: { accept } }), {
+      ASSETS: assets,
+    });
+
+  it("marks hashed assets immutable and never HTML", async () => {
+    expect((await get("/assets/index-abc123.js")).headers.get("cache-control")).toBe(
+      "public, max-age=31536000, immutable",
+    );
+    for (const path of ["/", "/features", "/console", "/assets/page.html", "/llms.txt"]) {
+      expect((await get(path)).headers.get("cache-control"), path).not.toContain("immutable");
+    }
+  });
+
+  it("varies the home page on Accept in both forms", async () => {
+    for (const accept of ["text/html", "text/markdown"]) {
+      expect((await get("/", accept)).headers.get("vary"), accept).toBe("Accept");
+    }
+    expect((await get("/features")).headers.has("vary")).toBe(false);
+  });
+});
+
 it("serves the prerendered AI Info document at the canonical /ai-info path", async () => {
   const assets = {
     fetch: async (input: Request) => {

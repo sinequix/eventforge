@@ -1,6 +1,5 @@
-import { StrictMode } from "react";
+import { lazy, StrictMode, Suspense } from "react";
 import { createRoot, hydrateRoot } from "react-dom/client";
-import ConsoleGate from "./ConsoleGate";
 import AiInfoPage from "./AiInfoPage";
 import FeaturesPage from "./FeaturesPage";
 import LandingPage from "./LandingPage";
@@ -38,6 +37,14 @@ function registerWebMcpTool() {
   });
 }
 
+// The console is its own chunk, so public visitors do not download it. A tab
+// left open across a deploy can ask for a chunk that is gone.
+const ConsoleGate = lazy(() =>
+  import("./ConsoleGate").catch(() => ({
+    default: () => <p role="alert">The console could not be loaded. Reload the page.</p>,
+  })),
+);
+
 const isConsoleRoute =
   Boolean(window.eventforgeDesktop) ||
   window.location.pathname === "/console" ||
@@ -54,7 +61,9 @@ registerWebMcpTool();
 const app = (
   <StrictMode>
     {isConsoleRoute ? (
-      <ConsoleGate />
+      <Suspense fallback={<p role="status">Loading the console…</p>}>
+        <ConsoleGate />
+      </Suspense>
     ) : isWaitlistRoute ? (
       <WaitlistPage />
     ) : isFeaturesRoute ? (
