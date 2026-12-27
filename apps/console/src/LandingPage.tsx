@@ -562,7 +562,7 @@ export default function LandingPage() {
         </a>
         <GitHubLink compact />
         <a className="ef-nav-console" href="/console">
-          Open console <ArrowUpRight size={15} />
+          Invited sign-in <ArrowUpRight size={15} />
         </a>
       </SiteHeader>
 
@@ -951,9 +951,13 @@ export default function LandingPage() {
           <br />
           into <em>useful work.</em>
         </h2>
-        <a className="ef-close-link" href="/console">
-          Open your event inbox <ArrowUpRight size={23} />
+        <a className="ef-close-link" href="#install">
+          Run your event inbox locally <ArrowUpRight size={23} />
         </a>
+        <p className="ef-close-note">
+          The <a href="/console">hosted sign-in</a> is for invited users. Hosted event data is not
+          available there yet.
+        </p>
         <ChevronDown className="ef-close-arrow" size={23} aria-hidden="true" />
       </section>
 
