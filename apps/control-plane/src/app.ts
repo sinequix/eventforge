@@ -29,6 +29,7 @@ import {
 } from "@eventforge/core";
 import { createRunner, type AgentResult, type AgentRunner } from "./runner.js";
 import { RunQueue } from "./run-queue.js";
+import { proposalContent } from "./proposal.js";
 import { PostgresAuditSink } from "./postgres-audit.js";
 import {
   createAutomationAuthContext,
@@ -736,7 +737,7 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
           ? "Create a remediation branch and PR proposal"
           : "Create a reviewed remediation proposal",
         type: isGitHubCiFailure(event) ? "open_pull_request" : "custom",
-        risk: "medium",
+        ...proposalContent(result.structured),
         requiredCapabilities: capabilities,
         resources: {
           provider: event.provider,
@@ -747,7 +748,6 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
         policyVersion: decision.policyVersion,
         policySnapshotHash,
         version: 1,
-        diff: "# Proposed remediation\n\n1. Reproduce the failure.\n2. Add a focused regression test.\n3. Prepare a branch and pull request after approval.",
         status: "pending",
         createdAt: new Date().toISOString(),
         expiresAt: new Date(Date.now() + 24 * 60 * 60_000).toISOString(),
