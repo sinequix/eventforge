@@ -1114,12 +1114,12 @@ describe("guarded forge and policy", () => {
     store.audit("w", "agent_run", "subject-2", "message");
     expect(listener).toHaveBeenCalledTimes(1);
     const forge = store.addForge(createForgeDraft("w", "Create GitHub connector"));
-    expect(store.decideForge(forge.id, true, "owner")).toMatchObject({
+    expect(store.decideForge(forge.id, true, "owner").value).toMatchObject({
       status: "approved",
       approvedBy: "owner",
     });
-    expect(store.decideForge(forge.id, false, "owner")?.status).toBe("approved");
-    expect(store.decideForge(randomUUID(), true, "owner")).toBeUndefined();
+    expect(store.decideForge(forge.id, false, "owner").value?.status).toBe("approved");
+    expect(store.decideForge(randomUUID(), true, "owner").value).toBeUndefined();
   });
 
   it("matches workflow filters and guards untrusted input", () => {

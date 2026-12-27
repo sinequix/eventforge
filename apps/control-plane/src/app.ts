@@ -22,6 +22,7 @@ import {
   type ActionProposal,
   type AuthContext,
   type EventEnvelope,
+  type ForgeJob,
   type Provider,
   type WorkflowDefinition,
 } from "@eventforge/core";
@@ -312,7 +313,10 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
   });
   const agentLimiter = new FixedWindowLimiter(runtime.agentRunsPerHour, 60 * 60_000);
   const authContexts = new WeakMap<object, AuthContext>();
-  const idempotentDecisions = new Map<string, ActionProposal>();
+  // A key replays only the decision it was first used for.
+  const idempotentDecisions = new Map<string, { approved: boolean; action: ActionProposal }>();
+  const idempotentForgeDecisions = new Map<string, { approved: boolean; job: ForgeJob }>();
+  const REUSED_KEY = "Idempotency-Key was already used for the opposite decision.";
   const allowedOrigins = configuredBrowserOrigins();
   const allowedRepositories = configuredAllowedRepositories();
   const apiToken = runtime.mode === "remote" ? undefined : process.env.EVENTFORGE_API_TOKEN;
@@ -1024,8 +1028,11 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     }
     if (runtime.mode === "remote" && !actor.scopes.includes("eventforge:approve"))
       return reply.status(403).send({ error: "eventforge:approve scope required." });
-    if (idempotencyScope && idempotentDecisions.has(idempotencyScope))
-      return idempotentDecisions.get(idempotencyScope);
+    const previous = idempotencyScope ? idempotentDecisions.get(idempotencyScope) : undefined;
+    if (previous)
+      return previous.approved === parsed.data.approved
+        ? previous.action
+        : reply.status(409).send({ error: REUSED_KEY, action: previous.action });
     // Only approval depends on the policy: a rejection grants nothing, so a
     // stale or denying policy must never leave a proposal stuck.
     if (parsed.data.approved) {
@@ -1074,7 +1081,11 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       });
       notifyRun(linkedRun.id, approved ? "approved" : "rejected");
     }
-    if (idempotencyScope && decided.value) idempotentDecisions.set(idempotencyScope, decided.value);
+    if (idempotencyScope && decided.value)
+      idempotentDecisions.set(idempotencyScope, {
+        approved: parsed.data.approved,
+        action: decided.value,
+      });
     return decided.value;
   });
 
@@ -1110,9 +1121,23 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     const existing = store.forgeById(forgeId);
     if (existing && !ownsWorkspace(request, existing.workspaceId))
       return reply.status(403).send({ error: "Cannot decide another workspace forge job." });
-    const job = store.decideForge(forgeId, parsed.data.approved, actor.actorId);
-    if (!job) return reply.status(404).send({ error: "Forge job not found" });
-    return job;
+    const idempotencyKey = String(request.headers["idempotency-key"] ?? "");
+    const idempotencyScope = idempotencyKey ? `${forgeId}:${idempotencyKey}` : undefined;
+    const previous = idempotencyScope ? idempotentForgeDecisions.get(idempotencyScope) : undefined;
+    if (previous)
+      return previous.approved === parsed.data.approved
+        ? previous.job
+        : reply.status(409).send({ error: REUSED_KEY, job: previous.job });
+    const decided = store.decideForge(forgeId, parsed.data.approved, actor.actorId);
+    if (decided.error === "not_found") return reply.status(404).send({ error: decided.message });
+    if (decided.error)
+      return reply.status(409).send({ error: decided.message, job: decided.value });
+    if (idempotencyScope && decided.value)
+      idempotentForgeDecisions.set(idempotencyScope, {
+        approved: parsed.data.approved,
+        job: decided.value,
+      });
+    return decided.value;
   });
 
   app.get("/relay", async (_request, reply) => {
