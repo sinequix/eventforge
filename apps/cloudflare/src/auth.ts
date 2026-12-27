@@ -29,9 +29,8 @@ import { type AuthoritySession, SESSION_TTL_MS, sessionAuthorityFor } from "./se
 
 export const SESSION_COOKIE = "ef_session";
 const CHALLENGE_TTL_MS = 15 * 60_000;
-/** Unused sign-in links one address may be sent within the window. */
+/** Unused, unexpired sign-in links one address may hold at a time. */
 const CHALLENGE_LIMIT = 3;
-const CHALLENGE_WINDOW_MS = 60 * 60_000;
 
 export type AuthEnv = {
   CONTROL_DB: D1Database;
@@ -250,8 +249,7 @@ export async function requestSignIn(
       expiresAt.toISOString(),
       now.toISOString(),
       identity.id,
-      // A link issued inside the window expires after this moment.
-      new Date(now.getTime() - (CHALLENGE_WINDOW_MS - CHALLENGE_TTL_MS)).toISOString(),
+      now.toISOString(),
       CHALLENGE_LIMIT,
     )
     .run();

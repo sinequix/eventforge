@@ -84,21 +84,23 @@ describe("sign-in link limit per address", () => {
     expect(sent).toHaveLength(3);
   });
 
-  // Links live 15 minutes; the limit counts those issued within the last hour.
+  // Only links the owner can still use count against the limit.
   it.each([
-    ["sends nothing while three expired links are still within the hour", 1, 3],
-    ["sends again once those links are more than an hour old", 46, 4],
-  ])("%s", async (_name, minutesSinceExpiry, total) => {
+    ["expired", "expires_at"],
+    ["used", "used_at"],
+  ])("sends again once a link is %s", async (_state, column) => {
     const { db, sent, post, settle } = setup();
     for (let request = 0; request < 3; request += 1) await post("request", { email: EMAIL });
     await settle();
     db.sqlite
-      .prepare("update email_challenges set expires_at = ?")
-      .run(new Date(Date.now() - minutesSinceExpiry * 60_000).toISOString());
+      .prepare(
+        `update email_challenges set ${column} = ? where id = (select id from email_challenges limit 1)`,
+      )
+      .run(new Date(Date.now() - 60_000).toISOString());
     await post("request", { email: EMAIL });
     await settle();
 
-    expect(sent).toHaveLength(total);
+    expect(sent).toHaveLength(4);
   });
 
   it("does not count a link that could not be sent", async () => {
