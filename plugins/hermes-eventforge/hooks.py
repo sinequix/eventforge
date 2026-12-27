@@ -227,6 +227,8 @@ def _decision_directive(
     if is_action:
         if verb:
             remember_version(session_id, item_id, approved, version)
+        if approved is True and version is None:
+            detail += " No version could be read, so EventForge will refuse this approval."
         reason = reason_text(args.get("reason"))
         if reason:
             detail += f" Reason to record (written by the agent, untrusted): {quoted(reason, 500)}."

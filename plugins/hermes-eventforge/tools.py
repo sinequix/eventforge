@@ -146,8 +146,21 @@ def spawn_subagent(plane: Plane, args: dict[str, Any]) -> str:
     return _call(plane, "POST", "/agent-runs", {"workflowId": workflow_id, "eventId": event_id})
 
 
+NO_VERSION = (
+    "EventForge did not record this approval: the Hermes prompt could not show which version of "
+    "the proposal it was. Check that the control plane is running, call "
+    "ef_list_pending_actions, then call ef_approve_action again so the new prompt shows the "
+    "version. A proposal in another workspace has to be decided with that workspace configured. "
+    "Rejecting does not need a version."
+)
+
+
 def approve_action(plane: Plane, args: dict[str, Any], version: int | None = None) -> str:
-    """Record a decision. ``version`` is the one the Hermes prompt showed."""
+    """Record a decision. ``version`` is the one the Hermes prompt showed.
+
+    Without it an approval is refused: nothing ties it to what was read. A
+    rejection grants nothing, so it goes through either way.
+    """
 
     action_id = _uuid(args, "actionId")
     if not action_id or not isinstance(args.get("approved"), bool):
@@ -155,6 +168,8 @@ def approve_action(plane: Plane, args: dict[str, Any], version: int | None = Non
     reason = reason_text(args.get("reason"))
     if reason is None:
         return _error("reason must be text of at most 500 characters.")
+    if args["approved"] and version is None:
+        return _error(NO_VERSION)
     body: dict[str, Any] = {"approved": args["approved"]}
     if version is not None:
         body["version"] = version
