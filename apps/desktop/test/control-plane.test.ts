@@ -90,6 +90,52 @@ describe("control plane origin", () => {
   });
 });
 
+describe("plain HTTP with a token", () => {
+  it.each([
+    "http://plane.example:4310",
+    "http://192.168.1.10:4310",
+    "http://128.0.0.1:4310",
+    "http://0.0.0.0:4310",
+    "http://127.0.0.1.example.com",
+    "http://localhost.example.com",
+    "http://[::2]:4310",
+  ])("refuses to start with %s, without quoting the token", (baseUrl) => {
+    let message = "";
+    try {
+      createControlPlaneRequest({ baseUrl, token: TOKEN });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toBe(
+      "EVENTFORGE_API_TOKEN is only sent over plain HTTP to a loopback host. Use https.",
+    );
+  });
+
+  it.each([
+    "http://127.0.0.1:4310",
+    "http://127.255.0.9:4310",
+    "http://localhost:4310",
+    "http://LOCALHOST:4310",
+    "http://[::1]:4310",
+    "https://plane.example",
+  ])("attaches the token for %s", async (baseUrl) => {
+    const send = spyFetch();
+    await createControlPlaneRequest({ baseUrl, token: TOKEN, fetch: send })("/events", {});
+    expect(send.mock.calls[0]?.[1]?.headers).toEqual({ authorization: `Bearer ${TOKEN}` });
+  });
+
+  it.each([undefined, "  "])("is not restricted when the token is %j", async (token) => {
+    const send = spyFetch();
+    const request = createControlPlaneRequest({
+      baseUrl: "http://plane.example",
+      token,
+      fetch: send,
+    });
+    await request("/events", {});
+    expect(send.mock.calls[0]?.[1]?.headers).toEqual({});
+  });
+});
+
 describe("control plane token", () => {
   it("is attached by the main process", async () => {
     const plane = await listen(200);

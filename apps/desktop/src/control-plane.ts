@@ -23,6 +23,11 @@ function parseBaseUrl(value: string): URL {
   return url;
 }
 
+// The parsed hostname is already canonical: lower case, IPv4 in dotted form, IPv6 bracketed.
+function isLoopback(hostname: string): boolean {
+  return hostname === "localhost" || hostname === "[::1]" || /^127(\.\d+){3}$/.test(hostname);
+}
+
 // URL parsing reads a backslash as "/" and drops tabs and newlines, so any of them can turn a
 // path into a host. Resolving and comparing the origin is the final check.
 function resolvePath(path: unknown, base: URL): URL {
@@ -45,6 +50,10 @@ export function createControlPlaneRequest(options: ControlPlaneOptions): Control
   // Checked here because the Headers error for an invalid value quotes the value.
   if (token && !/^[\u0021-\u007e]+(?: [\u0021-\u007e]+)*$/.test(token))
     throw new Error("EVENTFORGE_API_TOKEN contains characters that are not allowed.");
+  if (token && base.protocol === "http:" && !isLoopback(base.hostname))
+    throw new Error(
+      "EVENTFORGE_API_TOKEN is only sent over plain HTTP to a loopback host. Use https.",
+    );
   const send = options.fetch ?? fetch;
   return async (path, init) => {
     const url = resolvePath(path, base);
