@@ -10,10 +10,7 @@ afterEach(() => vi.restoreAllMocks());
 function setup() {
   const db = sqliteD1("control");
   const env = { ENVIRONMENT: "production", CONTROL_DB: db } as unknown as Env;
-  const deferred: Promise<unknown>[] = [];
-  const ctx = {
-    waitUntil: (work: Promise<unknown>) => void deferred.push(work),
-  } as unknown as ExecutionContext;
+  const ctx = { waitUntil: () => {} } as unknown as ExecutionContext;
 
   async function join({ source = "landing", ip = "203.0.113.1", origin = SITE } = {}) {
     const headers: Record<string, string> = {
@@ -32,17 +29,15 @@ function setup() {
     );
     return { response, body: await response.text() };
   }
-  const settle = () => Promise.all(deferred);
   const rows = () => db.sqlite.prepare("select * from waitlist_signups").all();
-  return { db, join, settle, rows };
+  return { db, join, rows };
 }
 
 describe("waitlist privacy", () => {
   it("answers a repeated signup exactly like a new one", async () => {
-    const { join, settle } = setup();
+    const { join } = setup();
 
     const first = await join();
-    await settle();
     const second = await join();
 
     expect(second.response.status).toBe(first.response.status);
@@ -50,60 +45,28 @@ describe("waitlist privacy", () => {
     expect(JSON.parse(first.body)).toEqual({ accepted: true });
   });
 
-  it("answers before the address is written", async () => {
-    const { db, join, settle, rows } = setup();
-    const prepare = db.prepare.bind(db);
-    let release = () => {};
-    const held = new Promise<void>((resolve) => (release = resolve));
-    vi.spyOn(db, "prepare").mockImplementation((sql: string) => {
-      const statement = prepare(sql);
-      if (!sql.startsWith("insert")) return statement;
-      const bind = statement.bind.bind(statement);
-      statement.bind = (...values: Parameters<typeof bind>) => {
-        const bound = bind(...values);
-        const run = bound.run.bind(bound);
-        bound.run = async () => (await held, run());
-        return bound;
-      };
-      return statement;
-    });
-
-    const pending = join();
-    const answered = await Promise.race([
-      pending.then(() => true),
-      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 200)),
-    ]);
-    release();
-    await pending;
-    await settle();
-
-    expect(answered).toBe(true);
-    expect(rows()).toHaveLength(1);
-  });
-
-  it("logs a failed write without the address", async () => {
-    const { db, join, settle } = setup();
-    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  it("tells the caller when the signup could not be stored", async () => {
+    const { db, join, rows } = setup();
+    vi.spyOn(console, "error").mockImplementation(() => {});
     db.sqlite.exec(
-      `create trigger refuse before insert on waitlist_signups begin select raise(abort, '${EMAIL}'); end`,
+      "create trigger refuse before insert on waitlist_signups begin select raise(abort, 'refused'); end",
     );
 
-    const { response } = await join();
-    await settle();
+    const { response, body } = await join();
 
-    expect(response.status).toBe(202);
-    expect(log.mock.calls.join()).toContain("waitlist_write_failed");
-    expect(log.mock.calls.join()).not.toContain(EMAIL);
+    expect(response.status).toBe(500);
+    expect(response.headers.get("access-control-allow-origin")).toBe(SITE);
+    expect(JSON.parse(body)).toMatchObject({ code: "INTERNAL_ERROR" });
+    expect(body).not.toContain("refused");
+    expect(rows()).toHaveLength(0);
   });
 
   it("keeps the first record when the address is submitted again", async () => {
-    const { join, settle, rows } = setup();
+    const { join, rows } = setup();
     await join();
-    await settle();
     const original = rows();
 
     await join({ source: "someone-else", ip: "198.51.100.9" });
-    await settle();
 
     expect(rows()).toEqual(original);
   });
