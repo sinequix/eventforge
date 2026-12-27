@@ -80,7 +80,7 @@ Every tool with side effects asks first. The read-only tools never prompt. Each 
 - `/eventforge pending` lists action proposals and validated connector drafts that wait for a decision.
 - `/eventforge runs` lists the newest agent runs of the configured workspace, including queued ones and ones that never started.
 - `/eventforge show <id>` prints one action, run, or connector draft. These commands only read, show at most 10 rows per list, and clean and quote provider text.
-- `/eventforge replay <id>` prints one stored event and related audit lines. It does not re-run a workflow.
+- `/eventforge replay <id>` prints one stored event and related audit lines. It does not re-run a workflow. Provider text and the payload are cleaned, quoted and put in a code span, with mentions replaced and links broken.
 - The skill `eventforge:triage` tells the model to investigate read-only and to wait for Hermes approval before the gated tools.
 
 ## Disclosure

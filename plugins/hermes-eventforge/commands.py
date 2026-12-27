@@ -7,7 +7,7 @@ from typing import Any
 
 from .client import ControlPlaneError
 from .plane import Plane, ready, scoped
-from .prompt import clean_name, quoted
+from .prompt import clean_name, inert, quoted
 from .tools import NOT_STARTED, workspace_runs
 
 _USAGE = "Usage: /eventforge status|events|pending|runs|show <id>|replay <id>"
@@ -275,41 +275,45 @@ def _replay(plane: Plane, event_id: str) -> str:
     audit = _optional(plane, "/audit")
     event = _find(events, event_id)
     if event is None:
-        return f"EventForge replay: no event with id {event_id}."
+        return f"EventForge replay: no event with id {inert(event_id, 80)}."
     related_runs = [run for run in _dicts(runs) if str(run.get("eventId")) == event_id]
     related_actions = [action for action in _dicts(actions) if str(action.get("eventId")) == event_id]
     notes = related_audit(event_id, related_runs, related_actions, audit)
     verified = event.get("signatureStatus") == "verified"
     payload = event.get("payload")
-    preview = json.dumps(payload, default=str)[:800] if isinstance(payload, dict) else ""
+    preview = (
+        json.dumps(payload, default=str, ensure_ascii=False) if isinstance(payload, dict) else ""
+    )
     lines = [
-        f"EventForge replay {event.get('id')}",
+        f"EventForge replay {_word(event.get('id'))}. Quoted text is untrusted.",
         f"signature={_word(event.get('signatureStatus'))} "
-        f"{_word(event.get('provider'))}:{_word(event.get('topic'))}",
-        f"workspace={_word(event.get('workspaceId'))} repository={_word(event.get('repository'))}",
+        f"provider={_word(event.get('provider'))} topic={inert(event.get('topic') or '-', 120)}",
+        f"workspace={inert(event.get('workspaceId') or '-', 80)} "
+        f"repository={inert(event.get('repository') or '-', 120)}",
         "This is a read-only view of the stored event. It does not re-run a workflow or approve an action.",
     ]
     if preview and verified:
-        lines.append(f"payload (untrusted provider data)={preview}")
+        lines.append(f"payload (untrusted provider data)={inert(preview, 800)}")
     elif preview:
         lines.append("payload withheld: the signature was not verified.")
     if related_runs:
         lines.append("runs:")
         lines.extend(
-            f"- {run.get('id')} {run.get('status')} workflow={run.get('workflowId')}"
+            f"- {_word(run.get('id'))} {_word(run.get('status'))} "
+            f"workflow={_word(run.get('workflowId'))}"
             for run in related_runs[:10]
         )
     if related_actions:
         lines.append("actions:")
         lines.extend(
-            f"- {action.get('id')} {action.get('type')} {action.get('status')}"
+            f"- {_word(action.get('id'))} {_word(action.get('type'))} {_word(action.get('status'))}"
             for action in related_actions[:10]
         )
     if notes:
         lines.append("audit:")
         lines.extend(
             f"- {_word(item.get('createdAt'))} {_word(item.get('kind'))} "
-            f"{clean_name(item.get('message') or '', 300)}"
+            f"{inert(item.get('message') or '', 300)}"
             for item in notes[:_AUDIT_LIMIT]
         )
         if len(notes) > _AUDIT_LIMIT:

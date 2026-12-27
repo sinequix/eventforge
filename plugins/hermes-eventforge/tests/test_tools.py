@@ -180,6 +180,23 @@ class ToolProxyTest(unittest.TestCase):
             next(i for i, l in enumerate(lines) if "agent_run" in l),
         )
 
+    def test_slash_replay_leaves_no_live_mention_or_link(self):
+        event_id = "55555555-5555-5555-5555-555555555555"
+        hostile = "@everyone <!channel> [x](https://evil.test) www.evil.test ``` \n done"
+        fake = FakeClient(
+            routes={
+                ("GET", "/events"): [
+                    {"id": event_id, "signatureStatus": "verified", "provider": "github",
+                     "topic": hostile, "repository": hostile, "payload": {"title": hostile}}
+                ],
+                ("GET", "/runs"): [{"id": hostile, "eventId": event_id, "status": hostile}],
+                ("GET", "/audit"): [{"subjectId": event_id, "message": hostile}],
+            }
+        )
+        text = commands.handle_command(make_plane(fake), f"replay {event_id}")
+        for live in ("@", "<", "[x]", "https://", "www.", "```"):
+            self.assertNotIn(live, text)
+
     def test_slash_replay_withholds_unverified_payloads(self):
         event_id = "55555555-5555-5555-5555-555555555555"
         fake = FakeClient(
