@@ -25,6 +25,19 @@ export type AuthoritySession = {
   ipLabel: string;
 };
 
+/** What an owner may see of their own session: no id and no request token. */
+export type SessionSummary = {
+  current: boolean;
+  createdAt: string;
+  lastUsedAt: string;
+  device: string;
+};
+
+// Written this way round so an unreadable creation time counts as expired.
+function isExpired(createdAt: string): boolean {
+  return !(Date.now() - Date.parse(createdAt) < SESSION_TTL_MS);
+}
+
 export type AuthorityValidation =
   | { ok: true; session: AuthoritySession; epoch: number }
   | { ok: false; reason: "unknown" | "blocked" | "stale" | "quarantined" };
@@ -211,8 +224,7 @@ export class SessionAuthority extends DurableObject<Env> {
       // Not one(): a revoked or unknown session is an expected answer, not a fault.
       .toArray()[0];
     if (!session || session.request_token !== requestToken) return { ok: false, reason: "unknown" };
-    // Written this way round so an unreadable creation time counts as expired.
-    if (!(Date.now() - Date.parse(session.created_at) < SESSION_TTL_MS)) {
+    if (isExpired(session.created_at)) {
       this.ctx.storage.sql.exec("DELETE FROM sessions WHERE id = ?", sessionId);
       return { ok: false, reason: "unknown" };
     }
@@ -259,6 +271,33 @@ export class SessionAuthority extends DurableObject<Env> {
     this.assertHealthy();
     if (sessionId) this.ctx.storage.sql.exec("DELETE FROM sessions WHERE id = ?", sessionId);
     else this.ctx.storage.sql.exec("DELETE FROM sessions");
+  }
+
+  /** The sessions that would still validate, newest first. */
+  async list(currentSessionId: string, membershipVersion: number): Promise<SessionSummary[]> {
+    this.assertHealthy();
+    return this.ctx.storage.sql
+      .exec<{ id: string; created_at: string; last_used_at: string; user_agent_label: string }>(
+        "SELECT id, created_at, last_used_at, user_agent_label FROM sessions WHERE membership_version = ? ORDER BY created_at DESC",
+        membershipVersion,
+      )
+      .toArray()
+      .filter((session) => !isExpired(session.created_at))
+      .map((session) => ({
+        current: session.id === currentSessionId,
+        createdAt: session.created_at,
+        lastUsedAt: session.last_used_at,
+        device: session.user_agent_label,
+      }));
+  }
+
+  /** Closes every session but one, and returns how many usable ones it closed. */
+  async revokeOthers(keepSessionId: string, membershipVersion: number): Promise<number> {
+    if (!keepSessionId) throw new Error("session to keep is required");
+    // Nothing is awaited between the count and the delete, so no request intervenes.
+    const listed = this.list(keepSessionId, membershipVersion);
+    this.ctx.storage.sql.exec("DELETE FROM sessions WHERE id <> ?", keepSessionId);
+    return (await listed).filter((session) => !session.current).length;
   }
 
   /** Recovery must never resurrect credentials from restored storage. */

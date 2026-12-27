@@ -4,7 +4,9 @@ import {
   signInWithPassword,
   clearedSessionCookie,
   consoleOriginFor,
+  listSessions,
   requestSignIn,
+  revokeOtherSessions,
   revokeSession,
   roleAllows,
   sessionCookie,
@@ -256,6 +258,22 @@ export async function handleAuth(
         canOwn: caller.memberships.some((m) => roleAllows(m.role, "owner")),
       },
     });
+  }
+
+  const list = route === "sessions" && request.method === "GET";
+  if (list || (route === "sessions/revoke-all" && request.method === "POST")) {
+    const caller = await authenticate(
+      env,
+      request,
+      request.headers.get(REQUEST_TOKEN_HEADER) ?? undefined,
+    );
+    if (!caller)
+      return fault(401, "UNAUTHENTICATED", "No valid session.", {
+        "set-cookie": clearedSessionCookie,
+      });
+    return list
+      ? json({ sessions: await listSessions(env, caller) })
+      : json({ ok: true, revoked: await revokeOtherSessions(env, caller) });
   }
 
   if (route === "logout" && request.method === "POST") {

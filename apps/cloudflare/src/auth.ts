@@ -7,7 +7,12 @@ import {
   type PasswordRecord,
   verifyPassword,
 } from "./passwords.js";
-import { type AuthoritySession, SESSION_TTL_MS, sessionAuthorityFor } from "./session-authority.js";
+import {
+  type AuthoritySession,
+  SESSION_TTL_MS,
+  type SessionSummary,
+  sessionAuthorityFor,
+} from "./session-authority.js";
 
 // Hosted passwordless sign-in.
 //
@@ -62,6 +67,8 @@ type SessionAuthorityStub = {
     | { ok: false; reason: "unknown" | "blocked" | "stale" | "quarantined" }
   >;
   revoke(sessionId?: string): Promise<void>;
+  list(currentSessionId: string, membershipVersion: number): Promise<SessionSummary[]>;
+  revokeOthers(keepSessionId: string, membershipVersion: number): Promise<number>;
 };
 
 export type Identity = { id: string; normalizedEmail: string; verifiedAt?: string };
@@ -409,6 +416,28 @@ export async function revokeSession(
   sessionId: string,
 ): Promise<void> {
   await sessionAuthorityFor<SessionAuthorityStub>(env, identityId).revoke(sessionId);
+}
+
+// Both take an authenticated caller, never an identity from the request, so they
+// can only reach the caller's own authority.
+export async function listSessions(
+  env: AuthEnv,
+  caller: AuthenticatedCaller,
+): Promise<SessionSummary[]> {
+  return sessionAuthorityFor<SessionAuthorityStub>(env, caller.identity.id).list(
+    caller.session.id,
+    caller.memberships[0]!.version,
+  );
+}
+
+export async function revokeOtherSessions(
+  env: AuthEnv,
+  caller: AuthenticatedCaller,
+): Promise<number> {
+  return sessionAuthorityFor<SessionAuthorityStub>(env, caller.identity.id).revokeOthers(
+    caller.session.id,
+    caller.memberships[0]!.version,
+  );
 }
 
 export type PasswordSignIn =
