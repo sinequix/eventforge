@@ -291,6 +291,12 @@ function secretFor(provider: Provider): string | undefined {
 
 const SUPPORTED_HOSTED_GITHUB_EVENTS = new Set(["check_run", "issues", "pull_request"]);
 
+function headSha(event: EventEnvelope): string | undefined {
+  const source = event.payload.check_run ?? event.payload.workflow_run;
+  const sha = (source as Record<string, unknown> | undefined)?.head_sha;
+  return typeof sha === "string" && /^[a-f\d]{40,64}$/i.test(sha) ? sha.toLowerCase() : undefined;
+}
+
 function githubRepositoryName(payload: Record<string, unknown>): string | undefined {
   const repository = payload.repository;
   if (!repository || typeof repository !== "object" || Array.isArray(repository)) return undefined;
@@ -600,6 +606,34 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     return scheduleRun(run, workflow, event);
   }
 
+  /**
+   * One CI failure arrives as several deliveries (each check run, then the workflow run).
+   * Events of another signature status never stand in for this one.
+   */
+  function pendingProposalForCommit(
+    event: EventEnvelope,
+    policyDigest: string,
+  ): ActionProposal | undefined {
+    const sha = isGitHubCiFailure(event) ? headSha(event) : undefined;
+    if (!sha || !event.repository) return undefined;
+    return store.actions(event.workspaceId).find((action) => {
+      if (
+        action.status !== "pending" ||
+        action.policySnapshotHash !== policyDigest ||
+        (action.expiresAt && Date.parse(action.expiresAt) <= Date.now())
+      )
+        return false;
+      const prior = store.eventById(action.eventId);
+      return (
+        prior !== undefined &&
+        prior.repository === event.repository &&
+        prior.signatureStatus === event.signatureStatus &&
+        isGitHubCiFailure(prior) &&
+        headSha(prior) === sha
+      );
+    });
+  }
+
   async function executeRun(
     run: AgentRun,
     workflow: WorkflowDefinition,
@@ -729,6 +763,23 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
         return;
       }
       const policySnapshotHash = decision.policyDigest;
+      const existing = pendingProposalForCommit(event, policySnapshotHash);
+      if (existing) {
+        store.updateRun(run.id, {
+          threadId: result.threadId,
+          summary: `${result.summary} A proposal for this commit is already pending (${existing.id}).`,
+          structuredResult: result.structured,
+          status: "completed",
+          finishedAt: new Date().toISOString(),
+        });
+        store.audit(
+          event.workspaceId,
+          "agent_run",
+          run.id,
+          `Agent analysis completed; pending proposal ${existing.id} already covers this commit.`,
+        );
+        return;
+      }
       const proposal: ActionProposal = {
         id: randomUUID(),
         workflowId: workflow.id,

@@ -267,6 +267,33 @@ describe("automatic agent-run admission", () => {
     await app.close();
   });
 
+  it("keeps one pending proposal for the failures of a commit", async () => {
+    const { app, store, release, webhook } = await heldApp();
+    const sha = "a".repeat(40);
+    const { repository } = failure;
+    await webhook("check_run", {
+      check_run: { conclusion: "failure", head_sha: sha },
+      repository,
+    });
+    await webhook("workflow_run", {
+      action: "completed",
+      workflow_run: { conclusion: "failure", head_sha: sha },
+      repository,
+    });
+    await vi.waitFor(() => expect(release).toHaveLength(2));
+    release[0]!();
+    release[1]!();
+    await vi.waitFor(() => expect(store.runs().every((run) => run.finishedAt)).toBe(true));
+    expect(store.actions("demo-workspace")).toHaveLength(1);
+    expect(
+      store
+        .runs()
+        .map((run) => run.status)
+        .sort(),
+    ).toEqual(["completed", "waiting_for_approval"]);
+    await app.close();
+  });
+
   const pullRequest = {
     action: "opened",
     number: 5,
