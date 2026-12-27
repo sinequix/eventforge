@@ -11,6 +11,7 @@ import {
   ExecutionPolicySchema,
   WorkflowDefinitionSchema,
   createForgeDraft,
+  forgeFilesDigest,
   demoEvents,
   githubPullRequestNumber,
   assessGitHubIssueEvent,
@@ -370,6 +371,12 @@ function githubRepositoryName(payload: Record<string, unknown>): string | undefi
   )
     return undefined;
   return fullName;
+}
+
+/** A Forge job as the API returns it. The digest is computed per response and never stored. */
+function forgeView(job: ForgeJob): ForgeJob & { filesDigest?: string } {
+  const filesDigest = forgeFilesDigest(job.generatedFiles);
+  return filesDigest ? { ...job, filesDigest } : job;
 }
 
 export async function createApp(options: AppOptions = {}): Promise<FastifyInstance> {
@@ -1714,10 +1721,10 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       return reply.status(403).send({ error: "Cannot forge in another workspace." });
     const job = store.addForge(createForgeDraft(parsed.data.workspaceId, parsed.data.prompt));
     store.audit(job.workspaceId, "forge", job.id, `Forge draft ${job.status}.`);
-    return reply.status(job.status === "validated" ? 201 : 422).send(job);
+    return reply.status(job.status === "validated" ? 201 : 422).send(forgeView(job));
   });
   app.get("/forge", async (request, reply) =>
-    sendPage(request, reply, (workspaceId) => store.forgeJobs(workspaceId)),
+    sendPage(request, reply, (workspaceId) => store.forgeJobs(workspaceId).map(forgeView)),
   );
   app.post("/forge/:id/decision", async (request, reply) => {
     const actor = authFor(request);
@@ -1727,29 +1734,44 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     ) {
       return reply.status(403).send({ error: "Owner role and eventforge:forge scope required." });
     }
-    const parsed = z.object({ approved: z.boolean() }).safeParse(request.body);
+    const parsed = z
+      .object({ approved: z.boolean(), filesDigest: z.string().optional() })
+      .safeParse(request.body);
     if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() });
     const forgeId = (request.params as { id: string }).id;
     const existing = store.forgeById(forgeId);
     if (existing && !ownsWorkspace(request, existing.workspaceId))
       return reply.status(403).send({ error: "Cannot decide another workspace forge job." });
+    // Checked before any replay: a decision stands only for the source the reader names.
+    const { filesDigest } = parsed.data;
+    if (
+      existing &&
+      filesDigest !== undefined &&
+      filesDigest !== forgeFilesDigest(existing.generatedFiles)
+    )
+      return reply.status(409).send({
+        error: "The generated files differ from the ones named by filesDigest.",
+        job: forgeView(existing),
+      });
     const idempotencyKey = String(request.headers["idempotency-key"] ?? "");
     const idempotencyScope = idempotencyKey ? `${forgeId}:${idempotencyKey}` : undefined;
     const previous = idempotencyScope ? idempotentForgeDecisions.get(idempotencyScope) : undefined;
     if (previous)
       return previous.approved === parsed.data.approved
-        ? previous.job
-        : reply.status(409).send({ error: REUSED_KEY, job: previous.job });
+        ? forgeView(previous.job)
+        : reply.status(409).send({ error: REUSED_KEY, job: forgeView(previous.job) });
     const decided = store.decideForge(forgeId, parsed.data.approved, actor.actorId);
     if (decided.error === "not_found") return reply.status(404).send({ error: decided.message });
     if (decided.error)
-      return reply.status(409).send({ error: decided.message, job: decided.value });
+      return reply
+        .status(409)
+        .send({ error: decided.message, job: decided.value && forgeView(decided.value) });
     if (idempotencyScope && decided.value)
       idempotentForgeDecisions.set(idempotencyScope, {
         approved: parsed.data.approved,
         job: decided.value,
       });
-    return decided.value;
+    return decided.value && forgeView(decided.value);
   });
 
   app.get("/relay", async (_request, reply) => {
