@@ -5,7 +5,13 @@ const focusableSelector =
 
 export function useDialog(onClose: () => void) {
   const dialogRef = useRef<HTMLElement>(null);
+  const onCloseRef = useRef(onClose);
 
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  // Runs once per opening: running it again on a rerender would move focus.
   useEffect(() => {
     const previousFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
@@ -17,18 +23,24 @@ export function useDialog(onClose: () => void) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== "Tab") return;
       const elements = focusable();
-      if (elements.length === 0) return;
+      if (elements.length === 0) {
+        event.preventDefault();
+        dialog?.focus();
+        return;
+      }
       const first = elements[0];
       const last = elements.at(-1);
-      if (event.shiftKey && document.activeElement === first) {
+      // A decision disables the controls, which can leave focus outside them.
+      const adrift = document.activeElement === dialog || !dialog?.contains(document.activeElement);
+      if (event.shiftKey && (adrift || document.activeElement === first)) {
         event.preventDefault();
         last?.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
+      } else if (!event.shiftKey && (adrift || document.activeElement === last)) {
         event.preventDefault();
         first?.focus();
       }
@@ -41,7 +53,7 @@ export function useDialog(onClose: () => void) {
       document.body.style.overflow = "";
       previousFocus?.focus();
     };
-  }, [onClose]);
+  }, []);
 
   return dialogRef;
 }

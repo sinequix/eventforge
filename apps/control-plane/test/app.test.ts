@@ -1493,3 +1493,140 @@ describe("control plane", () => {
     );
   });
 });
+
+describe("action decision gate", () => {
+  async function pendingProposal() {
+    const store = new EventForgeStore();
+    const app = await createApp({ store, runner, persistAudit: false });
+    await app.inject({ method: "POST", url: "/events/demo", payload: { provider: "github" } });
+    const action = store.actions()[0]!;
+    const workflow = store.workflowById(action.workflowId)!;
+    const policy = structuredClone(workflow.policy);
+    const setPolicy = async (next: typeof policy) => {
+      const response = await app.inject({
+        method: "PATCH",
+        url: `/workflows/${workflow.id}/policy`,
+        payload: next,
+      });
+      expect(response.statusCode).toBe(200);
+    };
+    const decide = (approved: boolean) =>
+      app.inject({
+        method: "POST",
+        url: `/actions/${action.id}/decision`,
+        // Reused on purpose: a refused approval must not be replayed to the rejection.
+        headers: { "idempotency-key": "decision-1" },
+        payload: { approved, version: 1 },
+      });
+    return { app, store, action, policy, setPolicy, decide };
+  }
+
+  function expectUndecided(store: EventForgeStore): void {
+    expect(store.actions()[0]).toMatchObject({ status: "pending", version: 1 });
+    expect(store.runs()[0]).toMatchObject({ status: "waiting_for_approval" });
+    expect(store.auditEntries().filter((entry) => entry.kind === "approval")).toHaveLength(0);
+  }
+
+  it("refuses approval when the policy content changed under the same version label", async () => {
+    const { app, store, policy, setPolicy, decide } = await pendingProposal();
+    await setPolicy({
+      ...policy,
+      allowedRepositories: [...policy.allowedRepositories, "eventforge/another"],
+    });
+    const response = await decide(true);
+    expect(response.statusCode).toBe(409);
+    expect(response.json().error).toContain("does not match the current policy");
+    expectUndecided(store);
+    await app.close();
+  });
+
+  it.each([
+    ["has a new version label", { version: 2 }],
+    ["now denies the action", { allowedRepositories: [] }],
+    ["is stale and denies the action", { version: 2, allowedCapabilities: ["read" as const] }],
+  ])("can always reject when the policy %s", async (_name, change) => {
+    const { app, store, policy, setPolicy, decide } = await pendingProposal();
+    await setPolicy({ ...policy, ...change });
+    expect((await decide(true)).statusCode).toBe(409);
+    expectUndecided(store);
+    const rejected = await decide(false);
+    expect(rejected.statusCode).toBe(200);
+    expect(rejected.json()).toMatchObject({ status: "rejected", version: 2 });
+    expect(store.runs()[0]).toMatchObject({
+      status: "completed",
+      summary: expect.stringContaining("no write was performed"),
+    });
+    await app.close();
+  });
+
+  it("approves when the same policy content is saved again with another key order", async () => {
+    const { app, policy, setPolicy, decide } = await pendingProposal();
+    await setPolicy(Object.fromEntries(Object.entries(policy).reverse()) as typeof policy);
+    const response = await decide(true);
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ status: "approved" });
+    await app.close();
+  });
+
+  it("refuses approval but allows rejection for a proposal without a policy snapshot", async () => {
+    const { app, store, action, decide } = await pendingProposal();
+    action.policySnapshotHash = "legacy";
+    expect((await decide(true)).statusCode).toBe(409);
+    expectUndecided(store);
+    expect((await decide(false)).json()).toMatchObject({ status: "rejected" });
+    await app.close();
+  });
+
+  it("still denies approval of resources outside an unchanged policy", async () => {
+    const { app, store, action, decide } = await pendingProposal();
+    action.resources.repository = "eventforge/outside-policy";
+    const response = await decide(true);
+    expect(response.statusCode).toBe(403);
+    expectUndecided(store);
+    await app.close();
+  });
+
+  it.each([
+    ["an owner with the approve scope", remoteOwner, 200],
+    ["a viewer", { ...remoteOwner, role: "viewer" as const }, 403],
+    ["no approve scope", { ...remoteOwner, scopes: ["eventforge:read" as const] }, 403],
+    ["another workspace", { ...remoteOwner, workspaceId: "workspace-2" }, 403],
+  ])("keeps access checks on a remote stale rejection by %s", async (_name, auth, status) => {
+    const store = new EventForgeStore();
+    const workflow = store.addWorkflow(workspaceWorkflow("workspace-1", "project-1"));
+    const action = store.addAction({
+      id: randomUUID(),
+      workflowId: workflow.id,
+      eventId: randomUUID(),
+      title: "Stale proposal",
+      type: "custom",
+      risk: "medium",
+      requiredCapabilities: ["provider_write"],
+      resources: {
+        provider: "github",
+        repository: "eventforge/demo-service",
+        paths: [],
+        domains: [],
+      },
+      policyVersion: workflow.policy.version + 1,
+      policySnapshotHash: "outdated",
+      version: 1,
+      status: "pending",
+      createdAt: new Date().toISOString(),
+      auditEventIds: [],
+    });
+    await withRemoteApp(
+      store,
+      async (app) => {
+        const response = await app.inject({
+          method: "POST",
+          url: `/actions/${action.id}/decision`,
+          payload: { approved: false },
+        });
+        expect(response.statusCode).toBe(status);
+        expect(store.actionById(action.id)?.status).toBe(status === 200 ? "rejected" : "pending");
+      },
+      auth,
+    );
+  });
+});

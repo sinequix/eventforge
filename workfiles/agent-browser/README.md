@@ -354,6 +354,13 @@ Reusable pattern: after enabling production auth, curl
 the same-origin proxy and the cookie domain together. Confirm `captchaRequired`
 is true before calling the login form done.
 
+## 2026-12-27 — console dialogs keep focus
+
+- Not yet run in a browser; covered by jsdom tests only.
+- To check: open an approval, Tab to **Approve action**, wait past one 5 s poll.
+  Focus stays on the button, Tab stays inside the dialog, and Escape returns
+  focus to the row that opened it.
+
 ## 2026-12-27 — sign-in link retry and analytics routes
 
 - If the sign-in link cannot be verified because the request never reaches the server, the sign-in page shows an alert and a **Try the sign-in link again** button. The token is already gone from the address bar, so reloading does not retry.
