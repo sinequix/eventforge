@@ -19,6 +19,10 @@ it persists its state in the `eventforge-state` Worker (`apps/state`).
   acknowledged. Failures are retried with backoff (1 s to 30 s), logged with `err`, and reported in
   `/health` under `store` (`connected`, `pending`, `lastError`). The request path never waits on
   Cloudflare.
+- **Refused records.** A record is set aside (not retried, copied to `<spool>.rejected`) on `413`,
+  on `422` with `RECORD_TOO_LARGE` or `RECORD_UNSERIALIZABLE`, or when it fails with an unexplained
+  `422` three more times although other writes to its workspace succeed. Every other failure keeps
+  the record pending, so an outage drops nothing. `/health` counts them as `rejected` and `held`.
 - **Startup.** The plane hydrates every workspace (paged: at most 1000 records or 1 MiB of stored
   JSON per call, and always at least one record) and replays the spool on top. If the Worker stays unreachable for `EVENTFORGE_STATE_HYDRATE_TIMEOUT_MS`, the
   process exits non-zero instead of serving an empty plane. On SIGTERM it drains queued writes for up
