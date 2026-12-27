@@ -141,7 +141,11 @@ export function normalizeWaitlistEmail(value: unknown): string | null {
   return email;
 }
 
-async function joinWaitlist(request: Request, env: Env): Promise<Response> {
+async function joinWaitlist(
+  request: Request,
+  env: Env,
+  ctx: Pick<ExecutionContext, "waitUntil">,
+): Promise<Response> {
   const origin = request.headers.get("origin");
   const cors = waitlistCors(origin);
   if (origin && !WAITLIST_ORIGINS.has(origin))
@@ -219,15 +223,25 @@ async function joinWaitlist(request: Request, env: Env): Promise<Response> {
   const now = new Date().toISOString();
   const source =
     typeof payload.source === "string" ? payload.source.trim().slice(0, 64) || "direct" : "direct";
-  const result = await env.CONTROL_DB.prepare(
-    "insert into waitlist_signups (id,email,source,consent_at,ip_hash,created_at) values (?,?,?,?,?,?) on conflict(email) do nothing",
-  )
-    .bind(crypto.randomUUID(), email, source, now, ipHash, now)
-    .run();
-  return Response.json(
-    { accepted: true, alreadyRegistered: Number(result.meta.changes ?? 0) === 0 },
-    { status: 202, headers: cors },
+  // The write is the only step that depends on whether the address is already
+  // listed, so it runs after the response. A repeat leaves the first record as is.
+  ctx.waitUntil(
+    env.CONTROL_DB.prepare(
+      "insert into waitlist_signups (id,email,source,consent_at,ip_hash,created_at) values (?,?,?,?,?,?) on conflict(email) do nothing",
+    )
+      .bind(crypto.randomUUID(), email, source, now, ipHash, now)
+      .run()
+      .catch((error: unknown) => {
+        // The error name only: a message can quote the address.
+        console.error(
+          JSON.stringify({
+            event: "waitlist_write_failed",
+            error: error instanceof Error ? error.name : "unknown",
+          }),
+        );
+      }),
   );
+  return Response.json({ accepted: true }, { status: 202, headers: cors });
 }
 
 async function publishOutbox(env: Env, limit = 100): Promise<number> {
@@ -572,7 +586,7 @@ export default {
         return await mcp(request);
       if (surface === "unknown") return problem(404, "NOT_FOUND", "Route not found.");
       if ((surface === "api" || surface === "preview") && url.pathname === "/v1/waitlist")
-        return await joinWaitlist(request, env);
+        return await joinWaitlist(request, env, ctx);
       if (request.method === "GET" && url.pathname === "/health")
         return Response.json({
           ok: true,
@@ -606,7 +620,14 @@ export default {
           error: error instanceof Error ? error.message : "unknown",
         }),
       );
-      return problem(500, "INTERNAL_ERROR", "The request could not be completed.", requestId);
+      // Without CORS headers the site cannot read its own waitlist errors.
+      return problem(
+        500,
+        "INTERNAL_ERROR",
+        "The request could not be completed.",
+        requestId,
+        url.pathname === "/v1/waitlist" ? waitlistCors(request.headers.get("origin")) : undefined,
+      );
     }
   },
   async queue(batch: MessageBatch<IngestMessage>, env: Env): Promise<void> {
