@@ -67,6 +67,15 @@ describe("dashboard polling", () => {
     expect(dashboard.status).toBe("online");
   });
 
+  it("polls workflows and status less often than activity", async () => {
+    await mount();
+    await advance(5_000);
+    expect(mockApi.events).toHaveBeenCalledTimes(6);
+    expect(mockApi.health).toHaveBeenCalledTimes(1);
+    await advance(25_000);
+    expect(mockApi.health).toHaveBeenCalledTimes(2);
+  });
+
   it("does not poll a hidden tab and refreshes when it returns", async () => {
     await mount();
     await show("hidden");
