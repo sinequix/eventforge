@@ -31,6 +31,19 @@ privateEdge:
 networkPolicy:
   # Enable only after preflight validates DNS and external dependency egress CIDRs.
   enabled: false
+  # DNS is the only egress allowed by default. Adjust for NodeLocal DNSCache or another resolver.
+  dns:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: kube-system
+    podSelector:
+      matchLabels:
+        k8s-app: kube-dns
+  # NetworkPolicy egress rules for the control plane (database, model API, providers).
+  # Example: - { to: [{ ipBlock: { cidr: 10.0.0.0/24 } }], ports: [{ protocol: TCP, port: 5432 }] }
+  egress: []
+  # Egress rules for the cloudflared pods, which need Cloudflare on 7844 (TCP and UDP) and 443.
+  cloudflareTunnelEgress: []
 postgres:
   existingSecret: eventforge-postgres
   databaseUrlKey: database-url
