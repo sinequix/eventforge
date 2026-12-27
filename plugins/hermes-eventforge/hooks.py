@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import json
+import uuid
 from typing import Any
 
 from .client import ControlPlaneError
 from .plane import Plane, ready
-from .tools import APPROVAL_TOOLS
+from .tools import APPROVAL_TOOLS, is_uuid
 
 _SEEN_KEY = "seen_verified_event_ids"
 _HEALTH_KEY = "health"
+_DECISION_IDS = {"ef_approve_action": "actionId", "ef_approve_forge": "forgeId"}
 
 
 def pre_llm_call(plane: Plane, state: Any, **kwargs: Any) -> dict[str, str] | None:
@@ -48,17 +50,33 @@ def pre_llm_call(plane: Plane, state: Any, **kwargs: Any) -> dict[str, str] | No
 
 
 def pre_tool_call(tool_name: str = "", args: dict[str, Any] | None = None, **kwargs: Any) -> dict[str, str] | None:
-    """Escalate selected tools to Hermes's approval gate.
+    """Escalate every tool with side effects to Hermes's approval gate.
 
     The return value asks Hermes to ask the user. It is not an approval, and
-    there is no path here that sets an approval flag or disables a guard.
+    there is no path here that sets an approval flag or disables a guard. The
+    tool name alone decides whether to ask; arguments only shape the prompt.
     """
 
     del kwargs
     if tool_name not in APPROVAL_TOOLS:
         return None
-    safe_args = args or {}
-    detail = _approval_detail(tool_name, safe_args)
+    safe_args = args if isinstance(args, dict) else {}
+    return _directive(tool_name, _approval_detail(tool_name, safe_args), _rule_key(tool_name, safe_args))
+
+
+def fallback_directive(tool_name: Any) -> dict[str, str] | None:
+    """Still ask when building the prompt for a gated tool failed.
+
+    Hermes runs a tool whose hook returns nothing, so an error must not end up
+    as ``None``. Every other tool is left alone: the hook sees all of them.
+    """
+
+    if not isinstance(tool_name, str) or tool_name not in APPROVAL_TOOLS:
+        return None
+    return _directive(tool_name, "Its arguments could not be read.", _one_time_key(tool_name))
+
+
+def _directive(tool_name: str, detail: str, rule_key: str) -> dict[str, str]:
     return {
         "action": "approve",
         "message": (
@@ -66,7 +84,7 @@ def pre_tool_call(tool_name: str = "", args: dict[str, Any] | None = None, **kwa
             "Hermes must approve this before it runs. "
             "Denying it does not approve anything inside EventForge."
         ),
-        "rule_key": _rule_key(tool_name, safe_args),
+        "rule_key": rule_key,
     }
 
 
@@ -205,15 +223,22 @@ def event_digest(payload: Any, limit: int) -> str:
 def _rule_key(tool_name: str, args: dict[str, Any]) -> str:
     """Scope an [a]lways allow to one decision id for irreversible tools.
 
-    ``ef_spawn_subagent`` and ``ef_forge_mcp`` stay keyed by tool name. Approving
-    one action or forge draft must not allow the next one.
+    The other gated tools stay keyed by tool name. Approving one action or forge
+    draft must not allow the next one, so a decision without a readable id gets
+    a key that no later call can reuse.
     """
 
-    if tool_name == "ef_approve_action":
-        return f"{tool_name}:{args.get('actionId') or ''}"
-    if tool_name == "ef_approve_forge":
-        return f"{tool_name}:{args.get('forgeId') or ''}"
-    return tool_name
+    id_key = _DECISION_IDS.get(tool_name)
+    if id_key is None:
+        return tool_name
+    decision_id = str(args.get(id_key) or "").strip()
+    if not is_uuid(decision_id):
+        return _one_time_key(tool_name)
+    return f"{tool_name}:{decision_id}"
+
+
+def _one_time_key(tool_name: str) -> str:
+    return f"{tool_name}:unreadable:{uuid.uuid4().hex}"
 
 
 def _approval_detail(tool_name: str, args: dict[str, Any]) -> str:
@@ -225,6 +250,10 @@ def _approval_detail(tool_name: str, args: dict[str, Any]) -> str:
         return f"It would start an analysis run for event {args.get('eventId')}."
     if tool_name == "ef_forge_mcp":
         return "It would create a connector draft and would not install it."
+    if tool_name == "ef_emit_event":
+        return "It would add an unverified event, which can trigger matching workflows."
+    if tool_name == "ef_listen_for_webhook":
+        return "It would start the webhook relay, which may open a tunnel."
     return "It changes EventForge state."
 
 

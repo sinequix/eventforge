@@ -7,7 +7,13 @@ from pathlib import Path
 from typing import Any
 
 from .commands import handle_command
-from .hooks import on_session_start, post_tool_call, pre_llm_call, pre_tool_call
+from .hooks import (
+    fallback_directive,
+    on_session_start,
+    post_tool_call,
+    pre_llm_call,
+    pre_tool_call,
+)
 from .plane import open_plane
 from .tools import TOOL_SPECS
 
@@ -47,7 +53,8 @@ def register(ctx: Any) -> None:
         try:
             return pre_tool_call(**kwargs)
         except Exception:
-            return None
+            # Returning None would let the tool run without a prompt.
+            return fallback_directive(kwargs.get("tool_name"))
 
     def _on_post_tool_call(**kwargs: Any) -> None:
         try:

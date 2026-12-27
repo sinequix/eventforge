@@ -39,7 +39,7 @@ Expect `ok=True` and `service=eventforge-control-plane`.
 Call ef_listen_for_webhook for github. Tell me the endpoint and do not approve anything else.
 ```
 
-Hermes calls `ef_listen_for_webhook`. The local plane returns the verified GitHub webhook endpoint. No Hermes approval prompt should appear for this read-to-relay call.
+Hermes calls `ef_listen_for_webhook` and asks you to approve, because starting the relay may open a tunnel. Approve it. The local plane returns the verified GitHub webhook endpoint.
 
 ## 3. Trigger the failure (about 15s)
 
