@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
 from collections.abc import Callable
@@ -83,7 +84,7 @@ def pre_tool_call(
     The return value asks Hermes to ask the user. It is not an approval, and
     there is no path here that sets an approval flag or disables a guard. The
     tool name alone decides whether to ask; arguments and the control-plane
-    lookup only shape the prompt.
+    lookup only shape the prompt and the scope of an always-allow.
     """
 
     del kwargs
@@ -92,7 +93,7 @@ def pre_tool_call(
     safe_args = args if isinstance(args, dict) else {}
     if tool_name in _DECISIONS:
         return _decision_directive(tool_name, safe_args, open_plane, session_id)
-    return _directive(tool_name, _approval_detail(tool_name, safe_args), tool_name)
+    return _target_directive(tool_name, safe_args, open_plane)
 
 
 def fallback_directive(tool_name: Any) -> dict[str, str] | None:
@@ -240,18 +241,97 @@ def _one_time_key(tool_name: str) -> str:
     return f"{tool_name}:once:{uuid.uuid4().hex}"
 
 
-def _approval_detail(tool_name: str, args: dict[str, Any]) -> str:
-    if tool_name == "ef_spawn_subagent":
-        event_id = str(args.get("eventId") or "").strip()
-        event = event_id if is_uuid(event_id) else "(no readable id)"
-        return f"It would start an analysis run for event {event}."
-    if tool_name == "ef_forge_mcp":
-        return "It would create a connector draft and would not install it."
-    if tool_name == "ef_emit_event":
-        return "It would add an unverified event, which can trigger matching workflows."
-    if tool_name == "ef_listen_for_webhook":
-        return "It would start the webhook relay, which may open a tunnel."
-    return "It changes EventForge state."
+def _target_directive(
+    tool_name: str, args: dict[str, Any], open_plane: Callable[[], Plane] | None
+) -> dict[str, str]:
+    """The prompt for a tool that acts on a target, and an [a]lways for that target only.
+
+    The key is a digest of the values the handler will use, defaults included.
+    When any of them cannot be read, the key is one no later call can reuse.
+    """
+
+    try:
+        # Reads settings only: no request and no control-plane start.
+        plane = open_plane() if open_plane is not None else None
+    except Exception:
+        plane = None
+    describe = {
+        "ef_emit_event": _emit_target,
+        "ef_spawn_subagent": _spawn_target,
+        "ef_forge_mcp": _forge_target,
+        "ef_listen_for_webhook": _relay_target,
+    }.get(tool_name)
+    if describe is None:
+        return _directive(tool_name, "It changes EventForge state.", _one_time_key(tool_name))
+    detail, target = describe(args, plane)
+    if target is None or plane is None:
+        return _directive(tool_name, detail, _one_time_key(tool_name))
+    canonical = json.dumps([plane.settings.api_url, *target], ensure_ascii=True)
+    digest = hashlib.sha256(canonical.encode("ascii")).hexdigest()
+    return _directive(tool_name, detail, f"{tool_name}:target:{digest}")
+
+
+def _scope(args: dict[str, Any], key: str, plane: Plane | None, setting: str) -> str | None:
+    """The workspace or project the handler will send, resolved the same way."""
+
+    value = args.get(key) or (getattr(plane.settings, setting) if plane else None)
+    return str(value) if value else None
+
+
+def _named(value: str | None) -> str:
+    return quoted(value, 80) if value else "(unknown)"
+
+
+def _emit_target(args: dict[str, Any], plane: Plane | None) -> tuple[str, list[str] | None]:
+    topic = str(args.get("topic") or "").strip()
+    provider = str(args.get("provider") or "custom")
+    workspace = _scope(args, "workspaceId", plane, "workspace_id")
+    project = _scope(args, "projectId", plane, "project_id")
+    detail = (
+        f"It would add an unverified event, which can trigger matching workflows: topic "
+        f"{quoted(topic, 120) if topic else '(missing)'}, provider {quoted(provider, 40)}, "
+        f"workspace {_named(workspace)}, project {_named(project)}."
+    )
+    if not topic or not workspace or not project or not isinstance(args.get("payload"), dict):
+        return detail, None
+    detail += " An always-allow covers this target with any payload."
+    return detail, [provider, topic, workspace, project]
+
+
+def _spawn_target(args: dict[str, Any], plane: Plane | None) -> tuple[str, list[str] | None]:
+    del plane
+    workflow_id = str(args.get("workflowId") or "").strip()
+    event_id = str(args.get("eventId") or "").strip()
+    workflow = workflow_id if is_uuid(workflow_id) else "(no readable id)"
+    event = event_id if is_uuid(event_id) else "(no readable id)"
+    detail = f"It would start an analysis run of workflow {workflow} for event {event}."
+    if not is_uuid(workflow_id) or not is_uuid(event_id):
+        return detail, None
+    return detail, [workflow_id, event_id]
+
+
+def _forge_target(args: dict[str, Any], plane: Plane | None) -> tuple[str, list[str] | None]:
+    prompt = str(args.get("prompt") or "").strip()
+    workspace = _scope(args, "workspaceId", plane, "workspace_id")
+    detail = (
+        f"It would create a connector draft in workspace {_named(workspace)} and would not "
+        f"install it. Requested (untrusted): {quoted(prompt, 300)}."
+    )
+    if len(prompt) < 8 or not workspace:
+        return detail, None
+    return detail, [workspace, prompt]
+
+
+def _relay_target(args: dict[str, Any], plane: Plane | None) -> tuple[str, list[str] | None]:
+    del plane
+    provider = str(args.get("provider") or "").strip()
+    detail = (
+        f"It would start the webhook relay for provider {quoted(provider, 40)}, "
+        "which may open a tunnel."
+    )
+    if provider not in {"github", "linear", "sentry"}:
+        return detail, None
+    return detail, [provider]
 
 
 def _result_failed(result: str) -> bool:

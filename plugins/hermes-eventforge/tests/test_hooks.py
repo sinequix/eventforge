@@ -114,8 +114,8 @@ class HookTest(unittest.TestCase):
         self.assertEqual(
             forge["rule_key"], "ef_approve_forge:reject:bbbbbbbb-9999-9999-9999-999999999999"
         )
-        self.assertEqual(spawn["rule_key"], "ef_spawn_subagent")
-        self.assertEqual(draft["rule_key"], "ef_forge_mcp")
+        self.assertTrue(spawn["rule_key"].startswith("ef_spawn_subagent:once:"))
+        self.assertTrue(draft["rule_key"].startswith("ef_forge_mcp:once:"))
         self.assertNotEqual(action["rule_key"], spawn["rule_key"])
         self.assertIsNone(hooks.pre_tool_call(tool_name="ef_list_events", args={}))
         self.assertIsNone(hooks.pre_tool_call(tool_name="terminal", args={"command": "rm -rf /"}))
