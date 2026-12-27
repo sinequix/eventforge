@@ -441,6 +441,22 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
   const restrictedRepositories = process.env.EVENTFORGE_ALLOWED_REPOS?.trim()
     ? allowedRepositories
     : undefined;
+  /**
+   * A restart removes repositories outside an explicit EVENTFORGE_ALLOWED_REPOS from the
+   * built-in workflows, so a change that adds one is refused when it is made.
+   */
+  function repositoryRefusal(workflowId: string, policy: WorkflowDefinition["policy"]) {
+    if (!restrictedRepositories || !builtins.some((item) => item.id === workflowId))
+      return undefined;
+    const outside = policy.allowedRepositories.filter(
+      (repository) => !restrictedRepositories.includes(repository),
+    );
+    if (!outside.length) return undefined;
+    return {
+      error: `Repositories outside EVENTFORGE_ALLOWED_REPOS: ${outside.join(", ")}.`,
+      repositories: outside,
+    };
+  }
   let started = false;
   // Until start() has run, nothing is served: a change made then could be lost.
   app.addHook("onRequest", async (_request, reply) => {
@@ -1274,6 +1290,8 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     if (runtime.mode === "remote" && authFor(request, workflow.workspaceId).role !== "owner")
       return reply.status(403).send({ error: "Owner role required." });
     if (!("policy" in parsed)) return reply.status(400).send(parsed);
+    const refusal = repositoryRefusal(workflow.id, parsed.policy);
+    if (refusal) return reply.status(400).send(refusal);
     // The server numbers policy versions; the one in the request is ignored.
     const { version } = workflow.policy;
     if (isDeepStrictEqual(workflow.policy, { ...parsed.policy, version })) return workflow;
@@ -1298,6 +1316,8 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     if (!workflow) return reply.status(404).send({ error: "Workflow not found" });
     const parsed = parsePolicyChange(request.body);
     if (!("policy" in parsed)) return reply.status(400).send(parsed);
+    const refusal = repositoryRefusal(workflow.id, parsed.policy);
+    if (refusal) return reply.status(400).send(refusal);
     const current = workflow.policy;
     const changed = !isDeepStrictEqual(current, { ...parsed.policy, version: current.version });
     const proposed = { ...parsed.policy, version: current.version + (changed ? 1 : 0) };
