@@ -1,5 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 
+/** How long a session lasts from its creation. Using it does not extend it. */
+export const SESSION_TTL_MS = 12 * 60 * 60_000;
+
 const AUTHORITY_SCHEMA_VERSION = "1";
 const AUTHORITY_META_COLUMNS = ["key", "value"];
 const AUTHORITY_SESSION_COLUMNS = [
@@ -205,8 +208,14 @@ export class SessionAuthority extends DurableObject<Env> {
         user_agent_label: string;
         ip_label: string;
       }>("SELECT * FROM sessions WHERE id = ?", sessionId)
-      .one();
+      // Not one(): a revoked or unknown session is an expected answer, not a fault.
+      .toArray()[0];
     if (!session || session.request_token !== requestToken) return { ok: false, reason: "unknown" };
+    // Written this way round so an unreadable creation time counts as expired.
+    if (!(Date.now() - Date.parse(session.created_at) < SESSION_TTL_MS)) {
+      this.ctx.storage.sql.exec("DELETE FROM sessions WHERE id = ?", sessionId);
+      return { ok: false, reason: "unknown" };
+    }
     if (session.membership_version !== membershipVersion) return { ok: false, reason: "stale" };
     const now = new Date().toISOString();
     this.ctx.storage.sql.exec("UPDATE sessions SET last_used_at = ? WHERE id = ?", now, sessionId);

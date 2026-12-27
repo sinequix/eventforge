@@ -6,6 +6,7 @@ import {
   hashPassword,
   type PasswordRecord,
 } from "../src/passwords.js";
+import { authorityStorage } from "./session-storage.js";
 import { sqliteD1 } from "./sqlite-d1.js";
 
 const IDENTITY = "11111111-1111-4111-8111-111111111111";
@@ -16,7 +17,7 @@ const labels = { userAgentLabel: "test", ipLabel: "test" };
 
 afterEach(() => vi.restoreAllMocks());
 
-async function setup({ withPassword = true } = {}) {
+async function setup({ withPassword = true, member = true } = {}) {
   const db = sqliteD1("control");
   db.sqlite
     .prepare("insert into identities (id, normalized_email, created_at) values (?, ?, ?)")
@@ -37,7 +38,22 @@ async function setup({ withPassword = true } = {}) {
         NOW.toISOString(),
       );
   }
-  const env = { CONTROL_DB: db } as unknown as AuthEnv;
+  const created = NOW.toISOString();
+  db.sqlite.exec(`
+    insert into workspaces (id, name, created_at) values ('workspace-1', 'One', '${created}');
+  `);
+  const join = () =>
+    db.sqlite
+      .prepare(
+        "insert into workspace_memberships (workspace_id, identity_id, role, created_at, updated_at) values ('workspace-1', ?, 'owner', ?, ?)",
+      )
+      .run(IDENTITY, created, created);
+  if (member) join();
+  const authority = authorityStorage().open();
+  const env = {
+    CONTROL_DB: db,
+    IDENTITY_AUTHORITY: { getByName: () => authority },
+  } as unknown as AuthEnv;
   const signIn = (password: string, email = EMAIL, now = NOW) =>
     signInWithPassword(env, email, password, labels, now);
   const attempts = () =>
@@ -90,13 +106,83 @@ describe("sign-in lockout", () => {
     const derive = crypto.subtle.deriveBits.bind(crypto.subtle);
     vi.spyOn(crypto.subtle, "deriveBits").mockImplementationOnce(async (...args) => {
       db.sqlite
-        .prepare("insert into identity_login_attempts values (?, ?, ?, ?)")
+        .prepare("insert or replace into identity_login_attempts values (?, ?, ?, ?)")
         .run(IDENTITY, MAX_ATTEMPTS, "2026-06-01T10:00:00.000Z", lockedUntil);
       return derive(...args);
     });
     await signIn("wrong password!!");
 
     expect(attempts()?.locked_until).toBe(lockedUntil);
+  });
+});
+
+describe("sign-in attempt budget", () => {
+  // Invariant: an attempt is reserved before its password is checked, so no more
+  // than the threshold are ever checked before a lock, however many arrive at once.
+  const wrong = (signIn: (password: string) => Promise<unknown>, count: number) =>
+    Array.from({ length: count }, () => signIn("wrong password!!"));
+
+  it("checks no more passwords than the threshold in a concurrent burst", async () => {
+    const { signIn } = await setup();
+    const deriveBits = vi.spyOn(crypto.subtle, "deriveBits");
+    await Promise.all(wrong(signIn, 3 * MAX_ATTEMPTS));
+
+    expect(deriveBits).toHaveBeenCalledTimes(MAX_ATTEMPTS);
+  });
+
+  it("refuses a correct password that arrives after the budget is spent", async () => {
+    const { signIn } = await setup();
+    const results = await Promise.all([...wrong(signIn, MAX_ATTEMPTS), signIn(PASSWORD)]);
+
+    expect(results.at(-1)).toMatchObject({ ok: false, reason: "locked", retryAfterSeconds: 900 });
+  });
+
+  it("treats an unreadable lock as live and leaves it in place", async () => {
+    const { db, signIn, attempts } = await setup();
+    db.sqlite
+      .prepare("insert into identity_login_attempts values (?, ?, ?, ?)")
+      .run(IDENTITY, 1, NOW.toISOString(), "whenever");
+    const deriveBits = vi.spyOn(crypto.subtle, "deriveBits");
+
+    await expect(signIn(PASSWORD)).resolves.toMatchObject({ ok: false, reason: "locked" });
+    expect(deriveBits).not.toHaveBeenCalled();
+    expect(attempts()).toEqual({
+      failed_count: 1,
+      first_failed_at: NOW.toISOString(),
+      locked_until: "whenever",
+    });
+  });
+
+  it("does not penalise a single correct sign-in", async () => {
+    const { signIn, attempts } = await setup();
+
+    await expect(signIn(PASSWORD)).resolves.toMatchObject({ ok: true });
+    expect(attempts()).toBeUndefined();
+  });
+
+  it("accepts a correct password on the last attempt and clears the counter", async () => {
+    const { signIn, attempts } = await setup();
+    for (let failure = 1; failure < MAX_ATTEMPTS; failure += 1) await signIn("wrong password!!");
+
+    await expect(signIn(PASSWORD)).resolves.toMatchObject({ ok: true });
+    expect(attempts()).toBeUndefined();
+  });
+
+  it("accepts a correct password once a lock has expired", async () => {
+    const { signIn, attempts } = await setup();
+    await Promise.all(wrong(signIn, MAX_ATTEMPTS));
+    const later = new Date(NOW.getTime() + 16 * 60_000);
+
+    await expect(signIn(PASSWORD, EMAIL, later)).resolves.toMatchObject({ ok: true });
+    expect(attempts()).toBeUndefined();
+  });
+
+  it("clears the counter for a correct password without a membership", async () => {
+    const { signIn, attempts } = await setup({ member: false });
+    await signIn("wrong password!!");
+
+    await expect(signIn(PASSWORD)).resolves.toMatchObject({ reason: "no_membership" });
+    expect(attempts()).toBeUndefined();
   });
 });
 

@@ -8,7 +8,7 @@ import {
   lockStateFor,
   verifyPassword,
 } from "./passwords.js";
-import { type AuthoritySession, sessionAuthorityFor } from "./session-authority.js";
+import { type AuthoritySession, SESSION_TTL_MS, sessionAuthorityFor } from "./session-authority.js";
 
 // Hosted passwordless sign-in.
 //
@@ -30,7 +30,6 @@ import { type AuthoritySession, sessionAuthorityFor } from "./session-authority.
 
 export const SESSION_COOKIE = "ef_session";
 const CHALLENGE_TTL_MS = 15 * 60_000;
-const SESSION_TTL_MS = 12 * 60 * 60_000;
 
 export type AuthEnv = {
   CONTROL_DB: D1Database;
@@ -405,35 +404,54 @@ export type PasswordSignIn =
     };
 
 /**
- * Counts one failed password verification.
+ * Takes one attempt from an account's budget before its password is checked.
+ * Returns false, writing nothing, while a lock is live or unreadable.
  *
  * The count, the window restart and the lock are all computed from the stored row
- * inside a single statement. Verification is slow and runs concurrently, so a
- * value derived from an earlier read would drop failures. A live or unreadable
- * lock is carried over unchanged.
+ * inside a single statement. Verification is slow and runs concurrently, so an
+ * attempt counted only afterwards would let any number of requests be checked
+ * before the lock exists. A successful sign-in deletes the row.
  */
-async function recordFailedSignIn(db: D1Database, identityId: string, now: number): Promise<void> {
+async function reserveSignInAttempt(
+  db: D1Database,
+  identityId: string,
+  now: number,
+): Promise<boolean> {
   const iso = (time: number) => new Date(time).toISOString();
-  await db
+  const current = iso(now);
+  const windowStart = iso(now - ATTEMPT_WINDOW_MS);
+  const lockExpiry = iso(now + LOCKOUT_MS);
+  const result = await db
     .prepare(
-      // ?2 now, ?3 window start, ?4 threshold, ?5 new lock expiry.
       // Every right-hand side of the update reads the row as it was before it.
       `insert into identity_login_attempts (identity_id, failed_count, first_failed_at, locked_until)
-       values (?1, 1, ?2, case when ?4 <= 1 then ?5 end)
+       values (?, 1, ?, case when ? <= 1 then ? end)
        on conflict(identity_id) do update set
-         failed_count = case when julianday(first_failed_at) > julianday(?3)
+         failed_count = case when julianday(first_failed_at) > julianday(?)
            then failed_count + 1 else 1 end,
-         first_failed_at = case when julianday(first_failed_at) > julianday(?3)
-           then first_failed_at else ?2 end,
+         first_failed_at = case when julianday(first_failed_at) > julianday(?)
+           then first_failed_at else ? end,
          locked_until = case
-           when locked_until is not null
-             and coalesce(julianday(locked_until) > julianday(?2), 1) then locked_until
-           when case when julianday(first_failed_at) > julianday(?3)
-             then failed_count + 1 else 1 end >= ?4 then ?5
-         end`,
+           when case when julianday(first_failed_at) > julianday(?)
+             then failed_count + 1 else 1 end >= ? then ?
+         end
+       where locked_until is null or julianday(locked_until) <= julianday(?)`,
     )
-    .bind(identityId, iso(now), iso(now - ATTEMPT_WINDOW_MS), MAX_ATTEMPTS, iso(now + LOCKOUT_MS))
+    .bind(
+      identityId,
+      current,
+      MAX_ATTEMPTS,
+      lockExpiry,
+      windowStart,
+      windowStart,
+      current,
+      windowStart,
+      MAX_ATTEMPTS,
+      lockExpiry,
+      current,
+    )
     .run();
+  return Number(result.meta.changes ?? 0) > 0;
 }
 
 /**
@@ -460,21 +478,19 @@ export async function signInWithPassword(
     .bind(email)
     .first<{ id: string; normalized_email: string; verified_at: string | null }>();
 
-  const attempts = identityRow
-    ? await env.CONTROL_DB.prepare(
-        "select failed_count, first_failed_at, locked_until from identity_login_attempts where identity_id = ?",
-      )
-        .bind(identityRow.id)
-        .first<{
-          failed_count: number;
-          first_failed_at: string | null;
-          locked_until: string | null;
-        }>()
-    : null;
-
-  const lock = lockStateFor(attempts, now.getTime());
-  if (lock.locked)
-    return { ok: false, reason: "locked", retryAfterSeconds: lock.retryAfterSeconds };
+  if (identityRow && !(await reserveSignInAttempt(env.CONTROL_DB, identityRow.id, now.getTime()))) {
+    const attempts = await env.CONTROL_DB.prepare(
+      "select failed_count, first_failed_at, locked_until from identity_login_attempts where identity_id = ?",
+    )
+      .bind(identityRow.id)
+      .first<{
+        failed_count: number;
+        first_failed_at: string | null;
+        locked_until: string | null;
+      }>();
+    const { retryAfterSeconds } = lockStateFor(attempts, now.getTime());
+    return { ok: false, reason: "locked", retryAfterSeconds };
+  }
 
   const record = identityRow
     ? await env.CONTROL_DB.prepare(
@@ -488,19 +504,18 @@ export async function signInWithPassword(
   // measurably faster to probe.
   const matched = await verifyPassword(password, record ?? DECOY_PASSWORD_RECORD);
 
-  if (!identityRow || !record || !matched) {
-    if (identityRow) await recordFailedSignIn(env.CONTROL_DB, identityRow.id, now.getTime());
-    return { ok: false, reason: "invalid_credentials" };
-  }
+  // A failure needs no further write: its attempt is already counted.
+  if (!identityRow || !record || !matched) return { ok: false, reason: "invalid_credentials" };
+
+  // A correct password clears the counter, whether or not it leads to a session.
+  await env.CONTROL_DB.prepare("delete from identity_login_attempts where identity_id = ?")
+    .bind(identityRow.id)
+    .run();
 
   const memberships = await membershipsFor(env.CONTROL_DB, identityRow.id);
   // A correct password is not authorization. No membership, no session.
   if (memberships.length === 0) return { ok: false, reason: "no_membership" };
 
-  // Successful sign-in clears the counter.
-  await env.CONTROL_DB.prepare("delete from identity_login_attempts where identity_id = ?")
-    .bind(identityRow.id)
-    .run();
   await env.CONTROL_DB.prepare(
     "update identities set verified_at = coalesce(verified_at, ?) where id = ?",
   )
