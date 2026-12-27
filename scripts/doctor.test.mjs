@@ -66,6 +66,19 @@ const level = (results, name) => results.find((result) => result.name === name)?
   assert.equal(await relayLevel(SECRET), "warn");
 }
 
+// PORT is honoured, and a loopback URL that disagrees with it is called out.
+{
+  const moved = setup({ env: { PORT: "5000" } });
+  assert.equal(level(await moved.results, "Port"), undefined);
+  assert.ok(moved.requests[0].url.startsWith("http://127.0.0.1:5000/"));
+
+  const env = { PORT: "5000", EVENTFORGE_API_URL: "http://127.0.0.1:4310" };
+  assert.equal(level(await setup({ env }).results, "Port"), "warn");
+  env.EVENTFORGE_API_URL = "https://plane.example";
+  assert.equal(level(await setup({ env }).results, "Port"), undefined);
+  assert.equal(level(await setup({ env: { PORT: SECRET } }).results, "Port"), "warn");
+}
+
 // The token never leaves over plain http to another host.
 {
   const env = { EVENTFORGE_API_URL: "http://plane.example", EVENTFORGE_API_TOKEN: TOKEN };

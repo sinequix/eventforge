@@ -68,16 +68,46 @@ async function json(response) {
 
 const oneOf = (value, allowed) => (allowed.includes(value) ? value : "unrecognized");
 
+/** The port the control plane listens on, or undefined when `PORT` is unset or unusable. */
+function listenPort(value) {
+  const port = Number(value);
+  return /^\d+$/.test(value ?? "") && port > 0 && port < 65_536 ? port : undefined;
+}
+
+/**
+ * `PORT` moves the control plane but not the clients, which read `EVENTFORGE_API_URL`.
+ * Only a loopback URL is compared: another host's port says nothing about this setting.
+ */
+function checkPort(config, url) {
+  if (!config.PORT) return [];
+  const port = listenPort(config.PORT);
+  if (!port) return [warn("Port", "PORT is not a port number")];
+  const used = Number(url.port) || (url.protocol === "https:" ? 443 : 80);
+  return config.EVENTFORGE_API_URL && isLoopback(url.hostname) && used !== port
+    ? [
+        warn(
+          "Port",
+          `PORT is ${port}, and EVENTFORGE_API_URL points at ${used}: clients miss the plane`,
+        ),
+      ]
+    : [];
+}
+
 async function checkPlane(config, send) {
-  const url = planeUrl(config.EVENTFORGE_API_URL || DEFAULT_URL);
+  const fallback = listenPort(config.PORT);
+  const url = planeUrl(
+    config.EVENTFORGE_API_URL || (fallback ? `http://127.0.0.1:${fallback}` : DEFAULT_URL),
+  );
   if (!url) return [fail("Control plane", "EVENTFORGE_API_URL is not a usable http(s) URL")];
+  const port = checkPort(config, url);
 
   const health = await get(send, new URL("/health", url));
   const body = health?.ok ? await json(health) : undefined;
   if (body?.service !== "eventforge-control-plane")
-    return [fail("Control plane", `no healthy EventForge control plane at ${url.origin}`)];
+    return [...port, fail("Control plane", `no healthy EventForge control plane at ${url.origin}`)];
 
   const results = [
+    ...port,
     ok(
       "Control plane",
       `healthy at ${url.origin}, ${oneOf(body.runtime, ["local", "remote", "test"])} mode`,
