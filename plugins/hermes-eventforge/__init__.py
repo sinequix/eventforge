@@ -89,8 +89,8 @@ def register(ctx: Any) -> None:
     ctx.register_command(
         "eventforge",
         handler=_command,
-        description="Show EventForge status, recent events, or a read-only event replay",
-        args_hint="status|events|replay <id>",
+        description="Show EventForge status, events, pending approvals, runs, or one item (read-only)",
+        args_hint="status|events|pending|runs|show <id>|replay <id>",
     )
     ctx.register_skill(
         "triage",
