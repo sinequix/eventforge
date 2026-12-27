@@ -2,6 +2,7 @@ import { ChevronRight, CircleAlert, ShieldCheck } from "lucide-react";
 import type { ActionItem } from "../api";
 import type { Resource } from "../use-dashboard";
 import { relativeTime } from "./format";
+import { findHidden, Revealed } from "./hidden-text";
 import { Panel, ResourceBoundary } from "./ui";
 
 const RISK: Record<string, number> = { high: 0, medium: 1, low: 2 };
@@ -42,7 +43,14 @@ export function ApprovalQueue({
             >
               <CircleAlert size={19} className="shrink-0" />
               <span className="min-w-0 flex-1">
-                <span className="block break-words text-sm font-medium">{action.title}</span>
+                <span className="block break-words text-sm font-medium">
+                  <Revealed text={action.title} />
+                </span>
+                {findHidden(`${action.title}\n${action.diff ?? ""}`).length > 0 && (
+                  <span className="validation-fail mt-1 block text-xs font-semibold">
+                    Contains hidden characters
+                  </span>
+                )}
                 <span className="muted-text mt-1 block text-xs">
                   {action.type.replaceAll("_", " ")} · {action.requiredCapabilities.join(", ")}
                 </span>

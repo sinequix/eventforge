@@ -3,6 +3,7 @@ import { History } from "lucide-react";
 import type { ActionItem } from "../api";
 import type { Resource } from "../use-dashboard";
 import { formatDate } from "./format";
+import { revealHidden } from "./hidden-text";
 import { Panel, ResourceBoundary, ViewAll } from "./ui";
 
 const PREVIEW = 5;
@@ -50,7 +51,9 @@ export function DecisionHistory({
               aria-haspopup="dialog"
               onClick={() => onOpen(action)}
             >
-              <span className="block break-words text-sm font-medium">{action.title}</span>
+              <span className="block break-words text-sm font-medium">
+                {revealHidden(action.title)}
+              </span>
               <span className="muted-text mt-1 block text-xs">{decisionSummary(action)}</span>
               {action.decisionReason && (
                 <span className="secondary-text mt-1 block break-words text-xs">

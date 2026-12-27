@@ -4,6 +4,7 @@ import type { ActionItem, DecisionFailure, ForgeItem } from "../api";
 import { useDialog } from "../use-dialog";
 import { decisionSummary } from "./DecisionHistory";
 import { formatDate } from "./format";
+import { HiddenWarning, Revealed } from "./hidden-text";
 
 type DecisionProps = {
   busy: boolean;
@@ -85,7 +86,7 @@ export function ApprovalDialog({
               {settled ? "Proposal" : "Approval required"}
             </p>
             <h2 id="approval-title" className="text-xl font-semibold">
-              {action.title}
+              <Revealed text={action.title} />
             </h2>
             <p id="approval-description" className="muted-text mt-2 text-sm">
               {settled
@@ -104,6 +105,12 @@ export function ApprovalDialog({
             <X />
           </button>
         </div>
+        <HiddenWarning
+          fields={[
+            ["Title", action.title],
+            ["Diff", action.diff ?? ""],
+          ]}
+        />
         <div className="mt-5 grid gap-4 md:grid-cols-2">
           <div className="dialog-detail rounded-lg p-4">
             <p className="dim-text text-xs uppercase tracking-wider">Requested capabilities</p>
@@ -137,7 +144,7 @@ export function ApprovalDialog({
           </div>
         </div>
         <pre className="dialog-diff secondary-text mt-4 max-h-56 overflow-auto rounded-lg p-4 text-xs leading-5">
-          {action.diff ?? "No code diff supplied."}
+          <Revealed text={action.diff ?? "No code diff supplied."} />
         </pre>
         <label className="dim-text mt-4 block text-xs uppercase tracking-wider">
           Reason (optional)
