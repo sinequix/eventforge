@@ -97,7 +97,6 @@ export function useDashboard(pollInterval = 5_000) {
     controller.current?.abort();
     const nextController = new AbortController();
     controller.current = nextController;
-    setRefreshing(true);
 
     const operation: Promise<void> = Promise.all(
       Object.entries(loaders).map(async ([untypedKey, loader]) => {
@@ -127,7 +126,6 @@ export function useDashboard(pollInterval = 5_000) {
         if (controller.current === nextController) {
           controller.current = undefined;
           inFlight.current = undefined;
-          setRefreshing(false);
         }
       });
     inFlight.current = operation;
@@ -136,6 +134,16 @@ export function useDashboard(pollInterval = 5_000) {
 
   /** Fetches everything, as after a change or on request. */
   const refresh = useCallback(() => load(true), [load]);
+
+  /** A refresh the user asked for, which is the only kind `refreshing` reports. */
+  const refreshOnRequest = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await refresh();
+    } finally {
+      setRefreshing(false);
+    }
+  }, [refresh]);
 
   useEffect(() => {
     let timer: number | undefined;
@@ -170,5 +178,5 @@ export function useDashboard(pollInterval = 5_000) {
     );
   }, [resources]);
 
-  return { resources, status, refreshing, refresh };
+  return { resources, status, refreshing, refresh, refreshOnRequest };
 }

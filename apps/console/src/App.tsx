@@ -48,7 +48,7 @@ const MIN_PROMPT = 8;
 
 /** The operations console, for a local or desktop control plane. */
 export default function App() {
-  const { resources, status, refreshing, refresh } = useDashboard();
+  const { resources, status, refreshing, refresh, refreshOnRequest } = useDashboard();
   const state = useMemo(
     () => ({
       events: resources.events.data,
@@ -178,7 +178,7 @@ export default function App() {
           <button
             className="quiet-button refresh-button hidden sm:inline-flex"
             disabled={refreshing}
-            onClick={() => void refresh()}
+            onClick={() => void refreshOnRequest()}
           >
             {refreshing ? "Refreshing…" : "Refresh"}
           </button>
