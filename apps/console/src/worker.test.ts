@@ -254,7 +254,9 @@ describe("unknown paths and trailing slashes", () => {
   // Like the binding with no fallback: only the built documents exist.
   const assets = {
     fetch: async (request: Request) =>
-      ["/", "/features", "/walkthrough", "/waitlist"].includes(new URL(request.url).pathname)
+      ["/", "/console", "/features", "/walkthrough", "/waitlist"].includes(
+        new URL(request.url).pathname,
+      )
         ? new Response("<html>shell</html>", { headers: { "content-type": "text/html" } })
         : new Response(null, { status: 404 }),
   };

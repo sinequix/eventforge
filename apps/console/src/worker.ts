@@ -161,9 +161,10 @@ function isHashedAsset(pathname: string, response: Response): boolean {
   );
 }
 
-// Ask for "/", because the assets binding redirects /index.html there.
+// The console's own empty document: "/" carries the prerendered home page. Ask
+// for "/console", because the assets binding redirects /console.html there.
 function appShell(url: URL, request: Request): Request {
-  return new Request(new URL("/", url), request);
+  return new Request(new URL("/console", url), request);
 }
 
 const notFoundDocument = `<!doctype html>

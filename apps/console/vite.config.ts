@@ -28,7 +28,7 @@ export default defineConfig(({ command, mode }) => ({
     environment: "jsdom",
     coverage: {
       include: ["src/**/*.{ts,tsx}"],
-      exclude: ["src/main.tsx", "src/prerender-ai-info-entry.tsx"],
+      exclude: ["src/main.tsx", "src/prerender-entry.tsx"],
       thresholds: { lines: 75, branches: 70 },
     },
   },

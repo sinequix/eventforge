@@ -1,7 +1,7 @@
 // The public pages: what the build writes a head for and what crawlers are told.
 export const SITE_ORIGIN = "https://eventforge.dev";
 
-// "/" keeps the head in index.html, and /ai-info has its own prerender.
+// "/" keeps the head in index.html, and ai-info-document.ts has /ai-info's.
 export const routeHeads = {
   features: {
     title: "EventForge features and their status",

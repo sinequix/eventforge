@@ -81,7 +81,10 @@ const app = (
 );
 
 const rootElement = document.getElementById("root")!;
-if (isAiInfoRoute && rootElement.hasChildNodes()) {
+// Hydrate only the markup that was rendered for this address. Anything else in
+// the root is replaced.
+const path = window.location.pathname.replace(/\/+$/, "") || "/";
+if (rootElement.dataset.prerendered === path && rootElement.hasChildNodes()) {
   hydrateRoot(rootElement, app);
 } else {
   createRoot(rootElement).render(app);

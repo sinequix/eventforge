@@ -24,6 +24,7 @@ await build({
 
 // The desktop shell loads only index.html, so it has no use for the other documents.
 if (values.mode !== "desktop") {
-  await import("./prerender-ai-info.mjs");
+  // In this order: the heads are written while index.html is still empty.
   await import("./prerender-route-heads.mjs");
+  await import("./prerender-pages.mjs");
 }

@@ -182,6 +182,9 @@ export function WebhookDemo() {
           anywhere, and it is not the EventForge server.
         </p>
       </div>
+      <noscript>
+        <p>The simulation needs JavaScript.</p>
+      </noscript>
       <label htmlFor="ef-demo-body">Webhook body</label>
       <textarea
         id="ef-demo-body"

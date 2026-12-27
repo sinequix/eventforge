@@ -2811,6 +2811,14 @@ body {
   font-weight: 700;
 }
 
+/* Buttons that only work with scripting are not offered without it. */
+@media (scripting: none) {
+  .ef-copy,
+  .ef-demo-actions {
+    display: none;
+  }
+}
+
 /* Phone navigation. */
 .ef-nav-toggle {
   display: none;

@@ -1,3 +1,12 @@
+// Puts server-rendered markup into the empty root. The attribute tells main.tsx
+// which route the markup belongs to.
+export function applyPrerenderedBody(html, route, body) {
+  const empty = '<div id="root"></div>';
+  if (!html.includes(empty)) throw new Error("prerender expected an empty #root");
+  // A replacer function keeps "$" in the markup literal.
+  return html.replace(empty, () => `<div id="root" data-prerendered="${route}">${body}</div>`);
+}
+
 // Rewrites the head of the built index.html for another public route.
 function escapeAttribute(value) {
   return value
