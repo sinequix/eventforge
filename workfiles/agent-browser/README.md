@@ -502,3 +502,19 @@ Reusable pattern: block `challenges.cloudflare.com` to see the bot-check alert, 
   cannot read local memory.
 - A new pending approval shows a notification and a dock badge; clicking the
   notification only opens the console.
+
+## 2026-12-27 — console review, history and recovery (not yet run)
+
+- Run two demos at once, and approve a proposal while one is still running:
+  every click takes effect.
+- Open a proposal, decide it from another client, wait one poll: the buttons go,
+  the dialog says why and focus stays on **Close**. Repeat with a Forge draft.
+- Start the control plane with `EVENTFORGE_API_TOKEN`: the browser shows one
+  explanation; the desktop app with the same token works.
+- **View all** on events, drafts, runs and history; filter events by provider and
+  trust, then open one.
+- Open a run: findings, risk, validation and links. On a failed run, **Retry
+  investigation**, including with the quota used up.
+- Pending proposals show risk, repository and expiry, soonest first, and the tab
+  title counts them.
+- A proposal whose diff holds `U+202E` or `U+200B` warns and marks the place.
