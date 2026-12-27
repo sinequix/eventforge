@@ -1165,6 +1165,28 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     return updated;
   });
 
+  app.patch("/workflows/:id/enabled", async (request, reply) => {
+    const workflow = store.workflowById((request.params as { id: string }).id);
+    if (!workflow) return reply.status(404).send({ error: "Workflow not found" });
+    if (!ownsWorkspace(request, workflow.workspaceId))
+      return reply.status(403).send({ error: "Cannot change another workspace workflow." });
+    const actor = authFor(request, workflow.workspaceId);
+    if (runtime.mode === "remote" && actor.role !== "owner")
+      return reply.status(403).send({ error: "Owner role required." });
+    const parsed = z.object({ enabled: z.boolean() }).safeParse(request.body);
+    if (!parsed.success) return reply.status(400).send({ error: parsed.error.flatten() });
+    const { enabled } = parsed.data;
+    if (workflow.enabled === enabled) return workflow;
+    const updated = store.setWorkflowEnabled(workflow.id, enabled);
+    store.audit(
+      workflow.workspaceId,
+      "workflow",
+      workflow.id,
+      `${actor.actorId} ${enabled ? "enabled" : "disabled"} the workflow.`,
+    );
+    return updated;
+  });
+
   app.post("/webhooks/:provider", { config: { rawBody: true } }, async (request, reply) => {
     const provider = z
       .enum(["github", "linear", "sentry"])

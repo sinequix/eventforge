@@ -171,6 +171,13 @@ export class EventForgeStore {
     this.#emit("workflows", workflow.id, workflow.workspaceId, workflow);
     return workflow;
   }
+  setWorkflowEnabled(id: string, enabled: boolean): WorkflowDefinition | undefined {
+    const workflow = this.workflowById(id);
+    if (!workflow) return undefined;
+    workflow.enabled = enabled;
+    this.#emit("workflows", workflow.id, workflow.workspaceId, workflow);
+    return workflow;
+  }
   actions(workspaceId?: string): ActionProposal[] {
     return workspaceId
       ? this.#actions.filter(
