@@ -2,7 +2,8 @@ import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import cors from "@fastify/cors";
 import rawBody from "fastify-raw-body";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import { paginate, pageSize, type PageQuery } from "./pagination.js";
 import { RateLimiterMemory, type RateLimiterRes } from "rate-limiter-flexible";
 import { z } from "zod";
 import {
@@ -370,6 +371,7 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     credentials: true,
     methods: ["GET", "POST", "PATCH", "OPTIONS"],
     allowedHeaders: ["content-type", "authorization", "idempotency-key", "x-csrf-token"],
+    exposedHeaders: ["x-next-cursor"],
     maxAge: 86_400,
   });
   await app.register(rawBody, { global: false, encoding: false, runFirst: true });
@@ -919,33 +921,41 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     runner: process.env.EVENTFORGE_RUNNER ?? "demo",
     store: options.stateStatus?.() ?? { mode: "memory" },
   }));
-  app.get("/events", async (request) =>
-    store.events(scopedWorkspace(request, (request.query as { workspaceId?: string }).workspaceId)),
+  /** Lists answer with a plain array; a further page is named in the x-next-cursor header. */
+  function sendPage<T extends { id: string }>(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    items: (workspaceId: string | undefined) => T[],
+  ) {
+    const query = request.query as PageQuery & { workspaceId?: string };
+    const page = paginate(items(scopedWorkspace(request, query.workspaceId)), query);
+    if ("error" in page) return reply.status(400).send({ error: page.error });
+    if (page.next) reply.header("x-next-cursor", page.next);
+    return page.items;
+  }
+
+  app.get("/events", async (request, reply) =>
+    sendPage(request, reply, (workspaceId) => store.events(workspaceId)),
   );
-  app.get("/workflows", async (request) =>
-    store.workflows(
-      scopedWorkspace(request, (request.query as { workspaceId?: string }).workspaceId),
-    ),
+  app.get("/workflows", async (request, reply) =>
+    sendPage(request, reply, (workspaceId) => store.workflows(workspaceId)),
   );
-  app.get("/runs", async (request) => {
+  app.get("/runs", async (request, reply) => {
     expireProposals();
-    const workspaceId = scopedWorkspace(request);
-    return workspaceId
-      ? store
-          .runs()
-          .filter((run) => store.workflowById(run.workflowId)?.workspaceId === workspaceId)
-      : store.runs();
-  });
-  app.get("/actions", async (request) => {
-    expireProposals();
-    return store.actions(
-      scopedWorkspace(request, (request.query as { workspaceId?: string }).workspaceId),
+    return sendPage(request, reply, (workspaceId) =>
+      workspaceId
+        ? store
+            .runs()
+            .filter((run) => store.workflowById(run.workflowId)?.workspaceId === workspaceId)
+        : store.runs(),
     );
   });
-  app.get("/audit", async (request) =>
-    store.auditEntries(
-      scopedWorkspace(request, (request.query as { workspaceId?: string }).workspaceId),
-    ),
+  app.get("/actions", async (request, reply) => {
+    expireProposals();
+    return sendPage(request, reply, (workspaceId) => store.actions(workspaceId));
+  });
+  app.get("/audit", async (request, reply) =>
+    sendPage(request, reply, (workspaceId) => store.auditEntries(workspaceId)),
   );
   app.post("/audit", async (request, reply) => {
     const parsed = z
@@ -975,12 +985,21 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     );
     return reply.status(201).send(entry);
   });
-  app.get("/memory", async (request) => {
-    const query = request.query as { workspaceId?: string; projectId?: string; q?: string };
+  app.get("/memory", async (request, reply) => {
+    const query = request.query as {
+      workspaceId?: string;
+      projectId?: string;
+      q?: string;
+      limit?: string;
+    };
+    const limit = query.limit === undefined ? undefined : pageSize(query.limit);
+    if (query.limit !== undefined && !limit)
+      return reply.status(400).send({ error: "limit must be a positive whole number." });
     return store.memory.query(
       scopedWorkspace(request, query.workspaceId) ?? DEFAULT_WORKSPACE,
       query.projectId ?? DEFAULT_PROJECT,
       query.q ?? "event",
+      { limit },
     );
   });
   app.get("/connectors", async (request) => {
@@ -1373,10 +1392,8 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     store.audit(job.workspaceId, "forge", job.id, `Forge draft ${job.status}.`);
     return reply.status(job.status === "validated" ? 201 : 422).send(job);
   });
-  app.get("/forge", async (request) =>
-    store.forgeJobs(
-      scopedWorkspace(request, (request.query as { workspaceId?: string }).workspaceId),
-    ),
+  app.get("/forge", async (request, reply) =>
+    sendPage(request, reply, (workspaceId) => store.forgeJobs(workspaceId)),
   );
   app.post("/forge/:id/decision", async (request, reply) => {
     const actor = authFor(request);

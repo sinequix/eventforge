@@ -11,6 +11,8 @@ export type MemoryRecord = {
   origin?: "verified" | "unverified";
 };
 
+const MAX_QUERY_TERMS = 200;
+
 export class ScopedMemory {
   #records: MemoryRecord[] = [];
   #listeners = new Set<(record: MemoryRecord) => void>();
@@ -47,7 +49,11 @@ export class ScopedMemory {
     query: string,
     { limit = 8, verifiedOnly = false }: { limit?: number; verifiedOnly?: boolean } = {},
   ): MemoryRecord[] {
-    const terms = query.toLowerCase().split(/\W+/).filter(Boolean);
+    // A query can be a whole event payload: bound the work per record.
+    const terms = [...new Set(query.toLowerCase().split(/\W+/).filter(Boolean))].slice(
+      0,
+      MAX_QUERY_TERMS,
+    );
     return this.#records
       .filter((record) => record.workspaceId === workspaceId && record.projectId === projectId)
       .filter((record) => !verifiedOnly || record.origin === "verified")
