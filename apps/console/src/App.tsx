@@ -6,9 +6,9 @@ import {
   ChevronRight,
   CircleAlert,
   FileCode2,
-  MemoryStick,
   Play,
   ShieldCheck,
+  Workflow,
 } from "lucide-react";
 import {
   api,
@@ -24,6 +24,7 @@ import { ApprovalDialog, ForgeReviewDialog } from "./components/Dialogs";
 import { demoNotice } from "./components/demo-notice";
 import { EventInspector } from "./components/EventInspector";
 import { relativeTime } from "./components/format";
+import { MemoryPanel } from "./components/MemoryPanel";
 import { ThemeControl } from "./components/ThemeControl";
 import { Panel, ResourceBoundary } from "./components/ui";
 import { WorkflowsPanel } from "./components/WorkflowsPanel";
@@ -46,7 +47,7 @@ export default function App() {
       actions: resources.actions.data,
       runs: resources.runs.data,
       audit: resources.audit.data,
-      memory: resources.memory.data,
+      workflows: resources.workflows.data,
       connectors: resources.connectors.data,
       forges: resources.forges.data,
     }),
@@ -234,10 +235,10 @@ export default function App() {
             color="amber"
           />
           <Metric
-            icon={<MemoryStick />}
-            label="Scoped memories"
-            value={state.memory.length}
-            detail="project-private context"
+            icon={<Workflow />}
+            label="Enabled workflows"
+            value={state.workflows.filter((workflow) => workflow.enabled).length}
+            detail={`${state.workflows.length} defined`}
             color="emerald"
           />
         </section>
@@ -450,6 +451,7 @@ export default function App() {
         </section>
         <section className="mt-5 grid items-start gap-5 xl:grid-cols-2">
           <WorkflowsPanel resource={resources.workflows} />
+          <MemoryPanel />
         </section>
       </section>
       {selectedAction && (

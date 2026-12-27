@@ -336,6 +336,7 @@ const parseMemory: Parser<MemoryItem> = (value) => {
     text: string(item.text, "memory.text"),
     tags: strings(item.tags, "memory.tags"),
     createdAt: string(item.createdAt, "memory.createdAt"),
+    origin: optionalString(item.origin, "memory.origin"),
   };
 };
 const parseConnector: Parser<ConnectorItem> = (value) => {
@@ -395,8 +396,9 @@ export const api = {
   audit: (signal?: AbortSignal) => request("/audit", array(parseAudit, "audit"), { signal }),
   workflows: (signal?: AbortSignal) =>
     request("/workflows", array(parseWorkflow, "workflows"), { signal }),
-  memory: (signal?: AbortSignal) =>
-    request("/memory?q=CI", array(parseMemory, "memory"), { signal }),
+  // Encoded, because the desktop bridge refuses spaces, control characters and backslashes.
+  memory: (query: string, signal?: AbortSignal) =>
+    request(`/memory?q=${encodeURIComponent(query)}`, array(parseMemory, "memory"), { signal }),
   connectors: (signal?: AbortSignal) =>
     request("/connectors", array(parseConnector, "connectors"), { signal }),
   forges: (signal?: AbortSignal) => request("/forge", array(parseForge, "forge jobs"), { signal }),
@@ -500,7 +502,13 @@ export type AuditItem = {
   createdAt: string;
   subjectId?: string;
 };
-export type MemoryItem = { id: string; text: string; tags: string[]; createdAt: string };
+export type MemoryItem = {
+  id: string;
+  text: string;
+  tags: string[];
+  createdAt: string;
+  origin?: string;
+};
 export type ConnectorItem = { provider: string; status: string; capabilities: string[] };
 export type ForgeItem = {
   id: string;

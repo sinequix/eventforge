@@ -6,7 +6,6 @@ import {
   type ConnectorItem,
   type EventItem,
   type ForgeItem,
-  type MemoryItem,
   type RunItem,
   type WorkflowItem,
 } from "./api";
@@ -23,7 +22,6 @@ type DashboardResources = {
   actions: Resource<ActionItem[]>;
   runs: Resource<RunItem[]>;
   audit: Resource<AuditItem[]>;
-  memory: Resource<MemoryItem[]>;
   connectors: Resource<ConnectorItem[]>;
   forges: Resource<ForgeItem[]>;
   workflows: Resource<WorkflowItem[]>;
@@ -49,7 +47,6 @@ const initial: DashboardResources = {
   actions: empty<ActionItem[]>([]),
   runs: empty<RunItem[]>([]),
   audit: empty<AuditItem[]>([]),
-  memory: empty<MemoryItem[]>([]),
   connectors: empty<ConnectorItem[]>([]),
   forges: empty<ForgeItem[]>([]),
   workflows: empty<WorkflowItem[]>([]),
@@ -60,7 +57,6 @@ const loaders = {
   actions: api.actions,
   runs: api.runs,
   audit: api.audit,
-  memory: api.memory,
   connectors: api.connectors,
   forges: api.forges,
   workflows: api.workflows,

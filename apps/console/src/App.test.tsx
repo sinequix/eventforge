@@ -55,12 +55,6 @@ const audit = {
   message: "Event received",
   createdAt: "2026-07-18T00:00:00.000Z",
 };
-const memory = {
-  id: "memory-1",
-  text: "CI context",
-  tags: ["ci"],
-  createdAt: "2026-07-18T00:00:00.000Z",
-};
 const connector = { provider: "github", status: "configured", capabilities: ["webhooks"] };
 const forge = {
   id: "forge-1",
@@ -98,7 +92,6 @@ beforeEach(() => {
   mockApi.actions.mockResolvedValue([action]);
   mockApi.runs.mockResolvedValue([run]);
   mockApi.audit.mockResolvedValue([audit]);
-  mockApi.memory.mockResolvedValue([memory]);
   mockApi.workflows.mockResolvedValue([]);
   mockApi.connectors.mockResolvedValue([connector]);
   mockApi.forges.mockResolvedValue([forge]);

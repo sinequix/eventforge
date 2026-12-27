@@ -7,7 +7,6 @@ const mockApi = vi.hoisted(() => ({
   actions: vi.fn(),
   runs: vi.fn(),
   audit: vi.fn(),
-  memory: vi.fn(),
   workflows: vi.fn(),
   connectors: vi.fn(),
   forges: vi.fn(),

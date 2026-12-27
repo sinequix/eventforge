@@ -447,3 +447,10 @@ Reusable pattern: block `challenges.cloudflare.com` to see the bot-check alert, 
 
 - "Workflows & policy" lists every workflow with its trigger and approval mode;
   opening one shows its allowlists. Nothing there can be edited.
+
+## 2026-12-27 — memory search (not yet run)
+
+- In "Project memory", search for words from an earlier event: results show
+  their origin, time and tags; unverified ones are marked.
+- The same search with spaces or a backslash works in the desktop app.
+- The fourth metric now counts enabled workflows.
