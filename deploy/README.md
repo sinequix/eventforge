@@ -26,6 +26,12 @@ and a secret-like name (`*SECRET*`, `*TOKEN*`, `*PASSWORD*`, `*_KEY`, `*DATABASE
 and similar) must use `valueFrom.secretKeyRef`. The keys behind `extraEnvFrom` are not
 visible at render time: a variable set by the chart or by `extraEnv` wins over them.
 
+## Database migrations
+
+Both deployment paths can apply the schema with the control-plane image: the Compose
+`migrate` service, and the opt-in Helm Job `migrations.enabled=true`. See
+[migrations](../workfiles/MIGRATIONS.md#deployment-steps).
+
 ## Production architecture
 
 EventForge is the product name; `eventforge.dev` is its canonical public domain. This deployment deliberately does not rename packages, containers, Helm releases, or runtime variables.

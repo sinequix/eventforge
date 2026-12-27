@@ -47,6 +47,14 @@ networkPolicy:
 postgres:
   existingSecret: eventforge-postgres
   databaseUrlKey: database-url
+# Opt-in pre-install and pre-upgrade Job that applies the schema migrations in the image.
+# The database URL must be a direct connection: the runner holds a session advisory lock.
+migrations:
+  enabled: false
+  activeDeadlineSeconds: 600
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { cpu: 500m, memory: 256Mi }
 secrets:
   existingSecret: eventforge-runtime
   openaiApiKeyKey: openai-api-key

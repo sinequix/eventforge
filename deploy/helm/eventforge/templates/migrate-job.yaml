@@ -1,0 +1,39 @@
+{{- if .Values.migrations.enabled }}
+# Runs before the Deployment changes; Helm stops the install or upgrade if it fails.
+# It runs before the chart's own resources exist, so it uses no ServiceAccount of the chart,
+# and its name label keeps it outside the Service, disruption budget and network policy.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "eventforge.fullname" . }}-migrate
+  labels:
+    app.kubernetes.io/name: {{ include "eventforge.name" . }}-migrate
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  parallelism: 1
+  completions: 1
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ .Values.migrations.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "eventforge.name" . }}-migrate
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: migrate
+          image: "{{ .Values.image.repository }}{{- if .Values.image.digest }}@{{ .Values.image.digest }}{{- else }}:{{ .Values.image.tag }}{{- end }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext: {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          command: ["node", "dist/migrate-cli.js"]
+          env:
+            - name: DATABASE_URL
+              valueFrom: { secretKeyRef: { name: {{ .Values.postgres.existingSecret }}, key: {{ .Values.postgres.databaseUrlKey }} } }
+          resources: {{- toYaml .Values.migrations.resources | nindent 12 }}
+{{- end }}

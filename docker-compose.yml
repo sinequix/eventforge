@@ -9,7 +9,6 @@ services:
       - "127.0.0.1:5432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
-      - ./apps/control-plane/migrations:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U eventforge -d eventforge"]
       interval: 5s
@@ -26,6 +25,23 @@ services:
       - "127.0.0.1:9001:9001"
     volumes:
       - minio-data:/data
+  # Applies the schema migrations shipped in the control-plane image, then exits.
+  migrate:
+    profiles: ["app", "cloudflare-tunnel", "migrate"]
+    build:
+      context: .
+      dockerfile: apps/control-plane/Dockerfile
+    command: ["node", "dist/migrate-cli.js"]
+    environment:
+      DATABASE_URL: postgres://eventforge:eventforge@postgres:5432/eventforge
+    depends_on:
+      postgres:
+        condition: service_healthy
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
   control-plane:
     profiles: ["app", "cloudflare-tunnel"]
     build:
@@ -47,6 +63,8 @@ services:
         condition: service_healthy
       minio:
         condition: service_started
+      migrate:
+        condition: service_completed_successfully
     ports:
       - "127.0.0.1:4310:4310"
     read_only: true

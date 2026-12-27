@@ -19,6 +19,37 @@ pnpm --filter @eventforge/control-plane migrate          # apply pending migrati
 
 Exit code is `0` on success and `1` on failure, so this is safe to gate a deploy on.
 
+## Deployment steps
+
+The control-plane image ships the compiled runner and the SQL files, and runs them with
+`node dist/migrate-cli.js`. The `pnpm ... migrate` scripts above need a checkout: they use
+`tsx`, which the image does not include.
+
+**Docker Compose.** The `migrate` service runs before `control-plane` in the `app` and
+`cloudflare-tunnel` profiles; a failure keeps the control plane from starting. It always
+targets the Compose database and does not read `.env`. To migrate only the database:
+
+```bash
+docker compose run --rm --build migrate
+```
+
+The `postgres` service no longer loads the SQL files itself when it creates a volume, so
+run that command before using a new volume outside those profiles. An existing volume has
+the tables and may have no ledger; the shipped files are safe to apply again.
+
+**Helm.** Opt in with `migrations.enabled=true`. The chart then runs one
+`<release>-eventforge-migrate` Job as a `pre-install,pre-upgrade` hook, with the database
+URL from `postgres.existingSecret`. A failed Job stops the install or upgrade and stays in
+the cluster for `kubectl logs job/<release>-eventforge-migrate`; a successful one is
+removed. `migrations.activeDeadlineSeconds` (600) bounds it, including the wait for the lock.
+
+The session advisory lock needs a direct database connection. A transaction-pooling proxy
+can hand the lock and the statements to different sessions. With a network policy of your
+own in the namespace, the Job's pod needs DNS and database egress; the chart's policy does
+not select it.
+
+`helm rollback` does not reverse a migration: the schema is forward-only.
+
 ## Prerequisite: pgvector
 
 `001_init.sql` runs `create extension if not exists vector`, so the target database must

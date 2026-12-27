@@ -132,7 +132,7 @@ Open `http://localhost:5173`, then select **Run GitHub CI demo**. The control pl
 
 For the shortest walkthrough, run the demo event, inspect the resulting agent run and approval proposal, then compare the flow with the [demo video](https://youtu.be/pht3rrl--pE).
 
-`docker compose up -d` starts the PostgreSQL/pgvector and MinIO development dependencies. The control-plane container remains behind the `app` profile because remote mode deliberately refuses to start until authentication is injected; run the local control plane with `pnpm dev`. Provider OAuth credentials are never included in this repository.
+`docker compose up -d` starts the PostgreSQL/pgvector and MinIO development dependencies; `docker compose run --rm --build migrate` applies the schema ([migrations](workfiles/MIGRATIONS.md#deployment-steps)). The control-plane container remains behind the `app` profile because remote mode deliberately refuses to start until authentication is injected; run the local control plane with `pnpm dev`. Provider OAuth credentials are never included in this repository.
 
 To exercise the Codex SDK instead of the deterministic runner, provide `OPENAI_API_KEY` externally and start the API with `EVENTFORGE_RUNNER=codex pnpm dev`. Analysis remains read-only and any proposed write remains approval-gated.
 
