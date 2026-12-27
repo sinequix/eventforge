@@ -486,9 +486,11 @@ Reusable pattern: block `challenges.cloudflare.com` to see the bot-check alert, 
 ## 2026-12-27 — signature simulation
 
 - The landing page has a **Forged or signed?** section, labelled as a
-  simulation: **Send it signed** is accepted, **Send it forged** is rejected.
-- Not yet run; to check: both buttons, an edited body, the 375 px layout, and
-  that the network panel shows no request.
+  simulation, with four buttons: **Send it signed** is accepted, **Send it
+  forged** and **Change it after signing** are rejected, and **Deliver it again**
+  (disabled until something was sent) is reported as a duplicate.
+- Not yet run; to check: all four buttons, an edited body, the 375 px layout,
+  and that the network panel shows no request.
 
 ## 2026-12-27 — GitHub counts
 
@@ -518,3 +520,45 @@ Reusable pattern: block `challenges.cloudflare.com` to see the bot-check alert, 
 - Pending proposals show risk, repository and expiry, soonest first, and the tab
   title counts them.
 - A proposal whose diff holds `U+202E` or `U+200B` warns and marks the place.
+
+## 2026-12-27 — workflow switch and run cancel (not yet run)
+
+- In "Workflows & policy", open "Investigate Sentry issues": it is disabled.
+  **Enable workflow** says events will start runs and use quota; **Confirm
+  enable** turns it on. Repeat with Linear, in the browser and the desktop app.
+- **Disable workflow** turns it off at once. Against a remote control plane, a
+  non-owner sees the refusal beside the workflow.
+- Open a queued or running run: **Cancel run**, with and without a reason. It
+  reads "cancelled" (not "failed") in the log, the dialog and the event details.
+- Cancel a run that finished meanwhile: the dialog says why and shows its state.
+
+## 2026-12-27 — hosted account: one session and a forgotten password (not yet run)
+
+- With two browsers signed in, **Sign out** the other session and confirm: only
+  that one loses access. **Sign out this session** returns to the signed-out
+  page.
+- **I forgot my current password** hides the field. Saving from a password
+  sign-in is refused with the way out; within 10 minutes of following an emailed
+  link it works.
+
+## 2026-12-27 — open a proposal from a notification (not yet run)
+
+- With the desktop window closed or in the background, click the notification:
+  the proposal opens with focus on **Close**, and nothing is decided.
+- Click it again after deciding elsewhere: a notice says it is already decided.
+- Click it while another dialog is open: that dialog stays and a notice points to
+  the approval queue.
+
+## 2026-12-27 — desktop connection settings (not yet run)
+
+- Cmd/Ctrl+, opens **Connection Settings**. Save a control plane URL and token:
+  the status shows whether it connects and the console reloads against it. The
+  token field stays empty afterwards; **Remove the token** clears it.
+- With `EVENTFORGE_API_URL` or `EVENTFORGE_API_TOKEN` set, the fields are locked.
+
+## 2026-12-27 — prerendered public pages (not yet run)
+
+- With JavaScript off, `/`, `/features`, `/walkthrough` and `/ai-info` show their
+  content; `/console` is empty.
+- With JavaScript on, the landing simulation's four buttons answer and the
+  network panel shows no request.
