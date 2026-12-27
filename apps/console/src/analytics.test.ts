@@ -81,6 +81,22 @@ describe("Google Analytics initialization", () => {
       {},
     ]);
   });
+
+  it("gives Google the page address with the campaign and nothing else", async () => {
+    vi.stubEnv("VITE_GA_MEASUREMENT_ID", "G-TEST123456");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("runtime config unavailable")));
+    window.history.pushState({}, "", "/waitlist?token=secret&utm_source=hn#part");
+    const { initializeAnalytics } = await import("./analytics");
+
+    await initializeAnalytics();
+
+    const config = (window as AnalyticsWindow).dataLayer?.[1] as ArrayLike<unknown>;
+    expect(config[2]).toEqual(
+      expect.objectContaining({
+        page_location: "https://eventforge.dev/waitlist?utm_source=hn",
+      }),
+    );
+  });
 });
 
 async function loadAnalytics() {
@@ -107,7 +123,7 @@ async function capturePayload(
 }
 
 describe("captureEvent attribution", () => {
-  it("sends referrer, user agent and first-touch $set_once, without URL parameters", async () => {
+  it("sends referrer, campaign, user agent and first-touch $set_once", async () => {
     Object.defineProperty(document, "referrer", {
       configurable: true,
       value: "https://news.ycombinator.com/item?id=1",
@@ -134,13 +150,37 @@ describe("captureEvent attribution", () => {
         $referrer: "https://news.ycombinator.com/item",
         $referring_domain: "news.ycombinator.com",
         $useragent: "Mozilla/5.0 EventForgeTest",
+        $utm_source: "hn",
+        $utm_medium: "social",
+        $utm_campaign: "launch",
         $set_once: {
           $initial_referrer: "https://news.ycombinator.com/item",
           $initial_referring_domain: "news.ycombinator.com",
+          $initial_utm_source: "hn",
+          $initial_utm_medium: "social",
+          $initial_utm_campaign: "launch",
         },
       }),
     );
-    expect(JSON.stringify(payload)).not.toMatch(/utm_|\?/);
+    expect(JSON.stringify(payload)).not.toContain("?");
+  });
+
+  it("records only the five campaign names, from the query, with bounded values", async () => {
+    window.history.pushState(
+      {},
+      "",
+      `/features?utm_term=${"a".repeat(500)}&utm_id=7&email=a%40b.test#utm_content=frag`,
+    );
+    memoryStorage.set(
+      "eventforge-first-touch",
+      JSON.stringify({ $initial_utm_source: "b".repeat(500), $initial_utm_id: "7" }),
+    );
+
+    const payload = await capturePayload("page_view");
+
+    expect(payload.properties.$utm_term).toBe("a".repeat(200));
+    expect(payload.properties.$set_once).toEqual({ $initial_utm_source: "b".repeat(200) });
+    expect(JSON.stringify(payload)).not.toMatch(/utm_id|frag|b\.test/);
   });
 
   it("uses $direct when there is no referrer and keeps first-touch across later events", async () => {
@@ -163,6 +203,7 @@ describe("captureEvent attribution", () => {
     const second = await capturePayload("waitlist_submit_started");
     expect(second.properties.$referrer).toBe("https://t.co/later");
     expect(second.properties.$current_url).toBe("https://eventforge.dev/waitlist");
+    expect(second.properties.$utm_source).toBe("twitter");
     expect(second.properties.$set_once).toEqual({
       $initial_referrer: "$direct",
       $initial_referring_domain: "$direct",

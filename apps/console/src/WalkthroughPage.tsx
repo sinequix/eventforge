@@ -12,6 +12,7 @@ const DEMO_COMMANDS = `${INSTALL}\npnpm dev`;
 const GITHUB_COMMANDS = `${INSTALL}\npnpm dev:github`;
 const CONSOLE_COMMAND = "pnpm dev:console";
 const TRIGGER_COMMAND = 'gh workflow run "EventForge CI failure demo" --repo OWNER/REPOSITORY';
+const CLEANUP_COMMAND = "pnpm relay:cleanup";
 
 function Command({ text, label }: { text: string; label: string }) {
   return (
@@ -127,8 +128,11 @@ export default function WalkthroughPage() {
         <section>
           <h2>Clean up</h2>
           <p>
-            Stop both processes, then delete the webhook from your repository settings on GitHub.
+            Stop both processes, then run this in a terminal. It shows the webhook and the local
+            record it found, and asks before it removes them. It leaves a webhook that now points
+            elsewhere, and your <code>.env</code>.
           </p>
+          <Command text={CLEANUP_COMMAND} label="Copy the cleanup command" />
         </section>
       </article>
 

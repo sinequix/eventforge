@@ -29,8 +29,11 @@ it("links to the video without embedding it", () => {
 it("uses the commands, button and workflow that exist", () => {
   const scripts = (JSON.parse(read("../../package.json")) as { scripts: Record<string, string> })
     .scripts;
-  for (const name of ["dev", "dev:github", "dev:console"]) expect(scripts).toHaveProperty([name]);
+  for (const name of ["dev", "dev:github", "dev:console", "relay:cleanup"])
+    expect(scripts).toHaveProperty([name]);
   expect(read("src/App.tsx")).toContain("Run GitHub CI demo");
+  const dialogs = read("src/components/Dialogs.tsx");
+  for (const label of ["Approve action", "Reject"]) expect(dialogs).toContain(label);
   expect(read("../../.github/workflows/eventforge-ci-failure-demo.yml")).toContain(
     "name: EventForge CI failure demo",
   );
