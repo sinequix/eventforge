@@ -14,12 +14,34 @@ export type StoredRecord = { collection: Collection; id: string; seq: number; bo
 
 export const WORKSPACE_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
 export const ID_PATTERN = /^[A-Za-z0-9_.:-]{1,200}$/;
-export const MAX_BODY_BYTES = 4 * 1024 * 1024;
+// The control plane closes a batch at 3,000,000 characters of record JSON. A character is at
+// most 3 bytes of UTF-8, and 200 change envelopes add under 100 kB.
+export const MAX_BODY_BYTES = 10 * 1024 * 1024;
 export const MAX_CHANGES = 500;
-export const MAX_RECORD_BYTES = 1_900_000; // SQLite-backed DO rows are limited to 2 MB.
+export const MAX_RECORD_BYTES = 1_900_000; // Characters: at most 5.7 MB, under the 8 MB row limit.
 export const DEFAULT_PAGE = 500;
 export const MAX_PAGE = 1_000;
 export const MAX_PAGE_BYTES = 1024 * 1024; // Stored bytes per page; one larger record goes alone.
+
+/** The body as text, or null past `limit` bytes. `content-length` only allows refusing early. */
+export async function readBounded(request: Request, limit: number): Promise<string | null> {
+  if (Number(request.headers.get("content-length") ?? 0) > limit) return null;
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return text + decoder.decode();
+    bytes += value.byteLength;
+    if (bytes > limit) {
+      await reader.cancel();
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+}
 
 export function parseChanges(value: unknown): Change[] | string {
   if (
@@ -39,6 +61,9 @@ export function parseChanges(value: unknown): Change[] | string {
     if (!body || typeof body !== "object" || Array.isArray(body))
       return "Record body must be an object.";
     if ((body as { id?: unknown }).id !== id) return "Record body id must match the change id.";
+    const { dedupeKey } = body as { dedupeKey?: unknown };
+    if (collection === "events" && dedupeKey !== undefined && typeof dedupeKey !== "string")
+      return "Event dedupeKey must be a string.";
     parsed.push({ collection: collection as Collection, id, body });
   }
   return parsed;

@@ -15,12 +15,12 @@ it persists its state in the `eventforge-state` Worker (`apps/state`).
   comes from the stored events.
 - **Plane.** The in-memory `EventForgeStore` stays the read path. Each mutation emits a change. The
   `CloudflareStateSync` writes it through in the background. Changes are coalesced per record, sent
-  in batches of up to 200 records or 3 MB, and appended to `EVENTFORGE_STATE_SPOOL` until
+  in batches of up to 200 records or 3,000,000 characters of record JSON, and appended to `EVENTFORGE_STATE_SPOOL` until
   acknowledged. Failures are retried with backoff (1 s to 30 s), logged with `err`, and reported in
   `/health` under `store` (`connected`, `pending`, `lastError`). The request path never waits on
   Cloudflare.
-- **Startup.** The plane hydrates every workspace (paged, 1000 records per call) and replays the
-  spool on top. If the Worker stays unreachable for `EVENTFORGE_STATE_HYDRATE_TIMEOUT_MS`, the
+- **Startup.** The plane hydrates every workspace (paged: at most 1000 records or 1 MiB of stored
+  JSON per call, and always at least one record) and replays the spool on top. If the Worker stays unreachable for `EVENTFORGE_STATE_HYDRATE_TIMEOUT_MS`, the
   process exits non-zero instead of serving an empty plane. On SIGTERM it drains queued writes for up
   to 5 s, and the spool covers anything left.
 - **Built-in workflows** have deterministic ids (`builtinWorkflowId`), so persisted runs and
@@ -32,8 +32,11 @@ it persists its state in the `eventforge-state` Worker (`apps/state`).
 - `GET /health` (no auth)
 - `GET /v1/workspaces`
 - `POST /v1/workspaces/:id/changes` with `{"changes":[{"collection","id","body"}]}`. Up to 500
-  changes and 4 MB per request, 1.9 MB per record. A batch is applied atomically.
-- `GET /v1/workspaces/:id/records?after=<seq>&limit=<n>`
+  changes and 10 MiB per request, and 1,900,000 characters of JSON per record. An event's
+  `dedupeKey` must be a string. A batch is applied atomically.
+- `GET /v1/workspaces/:id/records?after=<seq>&limit=<n>`. `limit` is a whole number, 500 by
+  default and at most 1000. A page also ends before it passes 1 MiB of stored JSON; a larger record
+  is returned alone. `next` is the `after` for the following page, or `null` at the end.
 - `GET /v1/workspaces/:id/counts`
 
 ## Deploy
