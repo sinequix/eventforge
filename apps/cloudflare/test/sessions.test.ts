@@ -51,6 +51,7 @@ async function setup(createdAt = NOW.toISOString()) {
       }),
       env,
       url,
+      { waitUntil: () => {} },
     );
   };
   const rows = () => storage.sqlite.prepare("select id from sessions").all().length;

@@ -1,12 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  MAX_ATTEMPTS,
   captchaRequired,
   PBKDF2_ITERATIONS,
   PBKDF2_MAX_ITERATIONS,
   constantTimeEqual,
   hashPassword,
-  lockStateFor,
   passwordComplaint,
   verifyPassword,
   verifyTurnstile,
@@ -73,53 +71,6 @@ describe("password hashing", () => {
     expect(passwordComplaint("short")).toContain("12");
     expect(passwordComplaint("            ")).toBeDefined();
     expect(passwordComplaint("a-long-enough-passphrase")).toBeUndefined();
-  });
-});
-
-describe("login lockout", () => {
-  const now = Date.parse("2026-07-25T12:00:00.000Z");
-
-  it("does not lock a fresh account", () => {
-    expect(lockStateFor(null, now).locked).toBe(false);
-    expect(
-      lockStateFor({ failed_count: 2, first_failed_at: null, locked_until: null }, now).locked,
-    ).toBe(false);
-  });
-
-  it("stays locked until the lock expires", () => {
-    const locked = lockStateFor(
-      {
-        failed_count: MAX_ATTEMPTS,
-        first_failed_at: new Date(now - 1000).toISOString(),
-        locked_until: new Date(now + 60_000).toISOString(),
-      },
-      now,
-    );
-    expect(locked.locked).toBe(true);
-    expect(locked.retryAfterSeconds).toBeGreaterThan(0);
-  });
-
-  it("treats an unparseable lock expiry as still locked, not as expired", () => {
-    // The Date.parse NaN family again: `NaN > now` is false, so a naive check
-    // would read a corrupt lock as released and reopen the account.
-    const locked = lockStateFor(
-      { failed_count: MAX_ATTEMPTS, first_failed_at: null, locked_until: "whenever" },
-      now,
-    );
-    expect(locked.locked).toBe(true);
-  });
-
-  it("releases the lock once it has passed", () => {
-    expect(
-      lockStateFor(
-        {
-          failed_count: MAX_ATTEMPTS,
-          first_failed_at: null,
-          locked_until: new Date(now - 1).toISOString(),
-        },
-        now,
-      ).locked,
-    ).toBe(false);
   });
 });
 

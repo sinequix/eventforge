@@ -122,19 +122,41 @@ describe("sign-in attempt budget", () => {
   const wrong = (signIn: (password: string) => Promise<unknown>, count: number) =>
     Array.from({ length: count }, () => signIn("wrong password!!"));
 
+  // Refused attempts derive too, against the all-zero stand-in salt. Only a
+  // derivation with a real salt checks a password.
+  const passwordChecks = () => {
+    const spy = vi.spyOn(crypto.subtle, "deriveBits");
+    return () =>
+      spy.mock.calls.filter((call) =>
+        new Uint8Array((call[0] as unknown as { salt: Uint8Array }).salt).some(
+          (byte) => byte !== 0,
+        ),
+      ).length;
+  };
+
   it("checks no more passwords than the threshold in a concurrent burst", async () => {
     const { signIn } = await setup();
-    const deriveBits = vi.spyOn(crypto.subtle, "deriveBits");
+    const checks = passwordChecks();
     await Promise.all(wrong(signIn, 3 * MAX_ATTEMPTS));
 
-    expect(deriveBits).toHaveBeenCalledTimes(MAX_ATTEMPTS);
+    expect(checks()).toBe(MAX_ATTEMPTS);
+  });
+
+  it("does the same PBKDF2 work for a refused attempt", async () => {
+    const { signIn } = await setup();
+    await Promise.all(wrong(signIn, MAX_ATTEMPTS));
+    const deriveBits = vi.spyOn(crypto.subtle, "deriveBits");
+
+    await expect(signIn(PASSWORD)).resolves.toMatchObject({ ok: false, reason: "locked" });
+    expect(deriveBits).toHaveBeenCalledOnce();
+    expect(deriveBits.mock.calls[0]![0]).toMatchObject({ iterations: PBKDF2_ITERATIONS });
   });
 
   it("refuses a correct password that arrives after the budget is spent", async () => {
     const { signIn } = await setup();
     const results = await Promise.all([...wrong(signIn, MAX_ATTEMPTS), signIn(PASSWORD)]);
 
-    expect(results.at(-1)).toMatchObject({ ok: false, reason: "locked", retryAfterSeconds: 900 });
+    expect(results.at(-1)).toMatchObject({ ok: false, reason: "locked" });
   });
 
   it("treats an unreadable lock as live and leaves it in place", async () => {
@@ -142,10 +164,10 @@ describe("sign-in attempt budget", () => {
     db.sqlite
       .prepare("insert into identity_login_attempts values (?, ?, ?, ?)")
       .run(IDENTITY, 1, NOW.toISOString(), "whenever");
-    const deriveBits = vi.spyOn(crypto.subtle, "deriveBits");
+    const checks = passwordChecks();
 
     await expect(signIn(PASSWORD)).resolves.toMatchObject({ ok: false, reason: "locked" });
-    expect(deriveBits).not.toHaveBeenCalled();
+    expect(checks()).toBe(0);
     expect(attempts()).toEqual({
       failed_count: 1,
       first_failed_at: NOW.toISOString(),

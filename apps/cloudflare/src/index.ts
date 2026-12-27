@@ -177,6 +177,15 @@ async function joinWaitlist(request: Request, env: Env): Promise<Response> {
     return problem(400, "INVALID_JSON", "Waitlist submission must be valid JSON.", undefined, cors);
   }
 
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload))
+    return problem(
+      400,
+      "INVALID_BODY",
+      "Waitlist submission must be a JSON object.",
+      undefined,
+      cors,
+    );
+
   // Honeypot: pretend bot submissions succeeded without persisting them.
   if (typeof payload.website === "string" && payload.website.trim())
     return Response.json({ accepted: true }, { status: 202, headers: cors });
@@ -554,14 +563,16 @@ async function ingestCanary(request: Request, env: Env): Promise<Response> {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const surface = surfaceFor(url.hostname, env.ENVIRONMENT);
     try {
-      if (url.pathname === "/mcp" && url.hostname === "api.eventforge.dev") return mcp(request);
+      // Every handler is awaited so that its rejection reaches the catch below.
+      if (url.pathname === "/mcp" && url.hostname === "api.eventforge.dev")
+        return await mcp(request);
       if (surface === "unknown") return problem(404, "NOT_FOUND", "Route not found.");
       if ((surface === "api" || surface === "preview") && url.pathname === "/v1/waitlist")
-        return joinWaitlist(request, env);
+        return await joinWaitlist(request, env);
       if (request.method === "GET" && url.pathname === "/health")
         return Response.json({
           ok: true,
@@ -574,9 +585,9 @@ export default {
         request.method === "POST" &&
         url.pathname === "/webhooks/canary"
       )
-        return ingestCanary(request, env);
+        return await ingestCanary(request, env);
       if ((surface === "api" || surface === "preview") && url.pathname.startsWith("/api/auth/"))
-        return handleAuth(request, env, url);
+        return await handleAuth(request, env, url, ctx);
 
       if ((surface === "api" || surface === "preview") && url.pathname.startsWith("/v1/"))
         return problem(
@@ -586,14 +597,16 @@ export default {
         );
       return problem(404, "NOT_FOUND", "Route not found.");
     } catch (error) {
+      const requestId = crypto.randomUUID();
       console.error(
         JSON.stringify({
           event: "request_failed",
+          requestId,
           path: url.pathname,
           error: error instanceof Error ? error.message : "unknown",
         }),
       );
-      return problem(500, "INTERNAL_ERROR", "The request could not be completed.");
+      return problem(500, "INTERNAL_ERROR", "The request could not be completed.", requestId);
     }
   },
   async queue(batch: MessageBatch<IngestMessage>, env: Env): Promise<void> {
