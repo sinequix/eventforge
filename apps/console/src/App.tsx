@@ -42,6 +42,8 @@ function providerColor(provider: string): string {
 }
 
 const FORGE_PREVIEW = 2;
+// `POST /forge` refuses anything shorter.
+const MIN_PROMPT = 8;
 
 /** The operations console, for a local or desktop control plane. */
 export default function App() {
@@ -73,6 +75,8 @@ export default function App() {
   const [blockedDraft, setBlockedDraft] = useState<ForgeItem>();
   const [inspected, setInspected] = useState<EventItem>();
   const [allForges, setAllForges] = useState(false);
+
+  const promptTooShort = forgePrompt.trim().length < MIN_PROMPT;
 
   // A refresh that was already running when the draft was blocked does not include it.
   const forges =
@@ -383,7 +387,14 @@ export default function App() {
               value={forgePrompt}
               onChange={(event) => setForgePrompt(event.target.value)}
               className="forge-input min-h-24 w-full resize-y rounded-xl p-3.5 text-sm leading-6"
+              aria-describedby={promptTooShort ? "forge-prompt-hint" : undefined}
+              aria-invalid={promptTooShort}
             />
+            {promptTooShort && (
+              <p id="forge-prompt-hint" className="validation-fail mt-2 text-xs">
+                Describe the connector in at least {MIN_PROMPT} characters.
+              </p>
+            )}
             <div className="mt-3 flex items-center justify-between gap-3">
               <p className="muted-text text-xs leading-5">
                 Forge validates code and scopes first. Generated connectors never hot-load
@@ -391,7 +402,7 @@ export default function App() {
               </p>
               <button
                 className="action-button shrink-0"
-                disabled={isBusy("forge") || forgePrompt.trim().length === 0}
+                disabled={isBusy("forge") || promptTooShort}
                 onClick={forge}
               >
                 <Braces size={15} /> {isBusy("forge") ? "Forging…" : "Forge draft"}

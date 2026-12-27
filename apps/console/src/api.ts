@@ -14,14 +14,68 @@ declare global {
   }
 }
 
+/** `message` is a sentence for the reader; `body` keeps what the server sent. */
 export class ApiError extends Error {
   constructor(
     message: string,
     readonly status?: number,
+    readonly body?: string,
   ) {
     super(message);
     this.name = "ApiError";
   }
+}
+
+const MAX_DETAIL = 300;
+
+function sentence(text: string): string {
+  const trimmed = text.trim().slice(0, MAX_DETAIL);
+  if (!trimmed) return "";
+  const capitalized = trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+  return /[.!?…]$/.test(capitalized) ? capitalized : `${capitalized}.`;
+}
+
+/** The control plane answers a rejected body with zod's `{ formErrors, fieldErrors }`. */
+function validationProblems(error: unknown): string[] {
+  const { formErrors, fieldErrors } = Object(error) as {
+    formErrors?: unknown;
+    fieldErrors?: unknown;
+  };
+  const text = (value: unknown) =>
+    Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+  return [
+    ...text(formErrors),
+    ...Object.entries(Object(fieldErrors) as Record<string, unknown>).flatMap(([field, messages]) =>
+      text(messages).map((message) => `${field}: ${message}`),
+    ),
+  ];
+}
+
+/** Words an error response, so that no screen ever shows its raw JSON. */
+export function describeFailure(status: number, body: string): string {
+  const fallback = `The request failed with status ${status}.`;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    // Plain text is shown as it is; an HTML page or a cut-off JSON body is not.
+    return /^\s*[<{[]/.test(body) ? fallback : body.trim().slice(0, MAX_DETAIL) || fallback;
+  }
+  const { error, message, detail, reasons } = Object(parsed) as Record<string, unknown>;
+  const problems = validationProblems(error);
+  if (problems.length > 0)
+    return `The request was not accepted. ${problems.map(sentence).join(" ")}`;
+  // `message` and `detail` are more specific than the `error` beside them.
+  const main = [message, detail, error].find((value) => typeof value === "string");
+  const extra = Array.isArray(reasons)
+    ? reasons.filter((reason): reason is string => typeof reason === "string")
+    : [];
+  const words = [main, ...extra]
+    .map((value) => sentence(String(value ?? "")))
+    .filter(Boolean)
+    .join(" ");
+  if (status === 429) return `${words || "Too many requests."} Wait a moment and try again.`;
+  return words || fallback;
 }
 
 type JsonRecord = Record<string, unknown>;
@@ -58,7 +112,8 @@ export function explainDecisionError(error: unknown): DecisionFailure {
   const status = error instanceof ApiError ? error.status : undefined;
   let body: { error?: unknown; reasons?: unknown; action?: { status?: unknown } } = {};
   try {
-    body = Object(JSON.parse(error instanceof Error ? error.message : ""));
+    const raw = error instanceof ApiError ? (error.body ?? error.message) : "";
+    body = Object(JSON.parse(raw));
   } catch {
     // Not a JSON body; the status alone decides the wording.
   }
@@ -223,7 +278,7 @@ async function send<T>(
         // Not the resource, so report it as an error below.
       }
     }
-    throw new ApiError(detail || `Request failed with status ${response.status}.`, response.status);
+    throw new ApiError(describeFailure(response.status, detail), response.status, detail);
   }
 
   const body = await response.json().catch(() => {
@@ -313,7 +368,7 @@ async function relayStatus(signal?: AbortSignal): Promise<RelayItem> {
     if (!(error instanceof ApiError) || (error.status !== 409 && error.status !== 503)) throw error;
     let detail: unknown;
     try {
-      detail = JSON.parse(error.message).error;
+      detail = JSON.parse(error.body ?? "").error;
     } catch {
       // Not a JSON body; the status alone decides the wording.
     }
