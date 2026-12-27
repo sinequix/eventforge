@@ -1,8 +1,8 @@
 import { X } from "lucide-react";
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import type { ActionItem, EventItem, RunItem } from "../api";
 import { useDialog } from "../use-dialog";
-import { formatDate } from "./format";
+import { formatDate, runStatus } from "./format";
 
 type Props = {
   run: RunItem;
@@ -17,8 +17,12 @@ type Props = {
   /** Another run of this workflow for this event is queued or running. */
   underway?: boolean;
   retryFailure?: string;
-  /** What became of the retry that opened this run. */
+  /** What became of the retry or cancellation that led here. */
   note?: string;
+  /** Offered for a queued or running run. */
+  onCancel?: (reason?: string) => void;
+  cancelling?: boolean;
+  cancelFailure?: string;
 };
 
 export function RunDialog({
@@ -33,10 +37,16 @@ export function RunDialog({
   underway,
   retryFailure,
   note,
+  onCancel,
+  cancelling,
+  cancelFailure,
 }: Props) {
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
+  const [reason, setReason] = useState("");
+  const working = retrying || cancelling;
   const close = useCallback(() => {
-    if (!retrying) onClose();
-  }, [retrying, onClose]);
+    if (!working) onClose();
+  }, [working, onClose]);
   const dialogRef = useDialog(close);
   // While retrying, the queued or running one is this retry.
   const blocked = underway && !retrying;
@@ -55,18 +65,24 @@ export function RunDialog({
         <div className="flex items-start justify-between gap-5">
           <div>
             <h2 id="run-title" className="text-xl font-semibold">
-              Agent run · {run.status.replaceAll("_", " ")}
+              Agent run · {runStatus(run)}
             </h2>
             <p className="muted-text mt-2 text-sm">
               Started {formatDate(run.startedAt)}
               {run.finishedAt && ` · finished ${formatDate(run.finishedAt)}`}
             </p>
+            {run.cancelledAt && (
+              <p className="muted-text mt-1 break-all text-sm">
+                Cancelled {formatDate(run.cancelledAt)}
+                {run.cancelledBy && ` by ${run.cancelledBy}`}
+              </p>
+            )}
           </div>
           <button
             type="button"
             aria-label="Close"
             className="icon-button"
-            disabled={retrying}
+            disabled={working}
             onClick={close}
           >
             <X />
@@ -100,6 +116,46 @@ export function RunDialog({
             {retryFailure}
           </div>
         )}
+        {cancelFailure && (
+          <div role="alert" className="error-notice mt-4 rounded-lg px-4 py-3 text-sm">
+            {cancelFailure}
+          </div>
+        )}
+        {onCancel && confirmingCancel && (
+          <div className="dialog-detail mt-4 rounded-lg p-3">
+            <p className="secondary-text text-sm">
+              Cancel this investigation? It stops without a result and cannot be resumed.
+            </p>
+            <label className="dim-text mt-3 block text-xs">
+              Reason (optional, kept in the audit trail)
+              <textarea
+                autoFocus
+                maxLength={500}
+                value={reason}
+                onChange={(change) => setReason(change.target.value)}
+                className="forge-input mt-1 w-full rounded-lg p-2.5 text-sm"
+              />
+            </label>
+            <div className="mt-3 flex flex-wrap gap-3">
+              <button
+                type="button"
+                className="action-button"
+                disabled={cancelling}
+                onClick={() => onCancel(reason.trim() || undefined)}
+              >
+                {cancelling ? "Cancelling…" : "Confirm cancellation"}
+              </button>
+              <button
+                type="button"
+                className="quiet-button"
+                disabled={cancelling}
+                onClick={() => setConfirmingCancel(false)}
+              >
+                Keep running
+              </button>
+            </div>
+          </div>
+        )}
         {onRetry && (
           <p className="muted-text mt-4 text-sm">
             {blocked
@@ -108,11 +164,20 @@ export function RunDialog({
           </p>
         )}
         <div className="mt-6 flex flex-wrap justify-end gap-3">
+          {onCancel && !confirmingCancel && (
+            <button
+              type="button"
+              className="quiet-button"
+              onClick={() => setConfirmingCancel(true)}
+            >
+              Cancel run
+            </button>
+          )}
           {event && (
             <button
               type="button"
               className="quiet-button"
-              disabled={retrying}
+              disabled={working}
               onClick={() => onOpenEvent(event)}
             >
               Open event
@@ -122,7 +187,7 @@ export function RunDialog({
             <button
               type="button"
               className="quiet-button"
-              disabled={retrying}
+              disabled={working}
               onClick={() => onOpenAction(action)}
             >
               Open proposal

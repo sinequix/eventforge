@@ -6,6 +6,8 @@ declare global {
       localDaemonUrl: string;
       controlPlaneUrl: string;
       platform: string;
+      /** Absent in an older desktop app. Returns the function that removes the listener. */
+      onOpenProposal?: (listener: (proposalId: string) => void) => () => void;
       request: (
         path: string,
         init: { method?: string; body?: string; headers?: Record<string, string> },
@@ -342,6 +344,8 @@ const parseRun: Parser<RunItem> = (value) => {
     workflowId: optionalString(item.workflowId, "run.workflowId"),
     actionProposalId: optionalString(item.actionProposalId, "run.actionProposalId"),
     finishedAt: optionalString(item.finishedAt, "run.finishedAt"),
+    cancelledAt: optionalString(item.cancelledAt, "run.cancelledAt"),
+    cancelledBy: optionalString(item.cancelledBy, "run.cancelledBy"),
     structuredResult:
       item.structuredResult === undefined ? undefined : parseRunResult(item.structuredResult),
   };
@@ -542,6 +546,19 @@ export const api = {
       body: JSON.stringify({ workflowId, eventId }),
       signal,
     }),
+  /** For a queued or running run. Cancelling a cancelled run again is accepted. */
+  cancelRun: (id: string, reason?: string, signal?: AbortSignal) =>
+    request(`/agent-runs/${encodeURIComponent(id)}/cancel`, parseRun, {
+      method: "POST",
+      body: JSON.stringify(reason ? { reason } : {}),
+      signal,
+    }),
+  setWorkflowEnabled: (id: string, enabled: boolean, signal?: AbortSignal) =>
+    request(`/workflows/${encodeURIComponent(id)}/enabled`, parseWorkflow, {
+      method: "PATCH",
+      body: JSON.stringify({ enabled }),
+      signal,
+    }),
   forge: async (prompt: string, signal?: AbortSignal) =>
     request(
       "/forge",
@@ -602,6 +619,9 @@ export type RunItem = {
   workflowId?: string;
   actionProposalId?: string;
   finishedAt?: string;
+  /** A cancelled run has the status "failed" and these two fields. */
+  cancelledAt?: string;
+  cancelledBy?: string;
   structuredResult?: {
     findings: string[];
     risk: string;

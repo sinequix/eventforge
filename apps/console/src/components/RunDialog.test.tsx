@@ -50,4 +50,43 @@ describe("run details", () => {
     expect(onOpenEvent).toHaveBeenCalledWith(event);
     act(() => root.unmount());
   });
+
+  it("asks before cancelling and names a cancelled run as such", () => {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const onCancel = vi.fn();
+    const run = { id: "run-1", status: "running", startedAt: "2026-07-18T00:00:00.000Z" };
+    const props = { onOpenEvent: vi.fn(), onOpenAction: vi.fn(), onClose: vi.fn() };
+    const click = (label: string) =>
+      act(() =>
+        Array.from(container.querySelectorAll("button"))
+          .find((button) => button.textContent === label)!
+          .click(),
+      );
+
+    act(() => root.render(<RunDialog {...props} run={run} onCancel={onCancel} />));
+    click("Cancel run");
+    expect(onCancel).not.toHaveBeenCalled();
+    click("Confirm cancellation");
+    expect(onCancel).toHaveBeenCalledWith(undefined);
+
+    act(() =>
+      root.render(
+        <RunDialog
+          {...props}
+          run={{
+            ...run,
+            status: "failed",
+            cancelledAt: "2026-07-18T00:01:00.000Z",
+            cancelledBy: "operator-1",
+          }}
+        />,
+      ),
+    );
+    expect(container.textContent).toContain("Agent run · cancelled");
+    expect(container.textContent).toContain("by operator-1");
+    expect(container.textContent).not.toContain("failed");
+    act(() => root.unmount());
+  });
 });

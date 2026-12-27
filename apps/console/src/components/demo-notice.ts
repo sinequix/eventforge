@@ -7,6 +7,8 @@ export function demoNotice(provider: string, { duplicate, runs }: IngestResult):
   if (!runs) return `${event} received.`;
   if (runs.some((run) => run.status === "waiting_for_approval"))
     return `${event} processed. Review the pending proposal.`;
+  if (runs.some((run) => run.cancelledAt))
+    return `${event} received. Its investigation was cancelled.`;
   const failed = runs.find((run) => run.status === "failed");
   if (failed) {
     // The control plane starts the reason with "Not started:" when a limit refused the run.

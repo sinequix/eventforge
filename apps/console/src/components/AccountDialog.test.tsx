@@ -13,12 +13,14 @@ const fetchMock = vi.fn<(path: string, init: RequestInit) => Promise<Response>>(
 
 const sessions = [
   {
+    handle: "a".repeat(32),
     current: true,
     createdAt: "2026-07-19T12:00:00.000Z",
     lastUsedAt: "2026-07-20T12:00:00.000Z",
     device: "desktop",
   },
   {
+    handle: "b".repeat(32),
     current: false,
     createdAt: "2026-07-18T12:00:00.000Z",
     lastUsedAt: "2026-07-18T13:00:00.000Z",
@@ -38,8 +40,11 @@ function serve(post: () => Promise<Response>) {
 
 const flush = () => act(() => new Promise<void>((resolve) => window.setTimeout(resolve, 0)));
 
+const onSignedOut = vi.fn();
+
 async function open() {
-  act(() => root.render(<AccountDialog onClose={vi.fn()} />));
+  onSignedOut.mockReset();
+  act(() => root.render(<AccountDialog onClose={vi.fn()} onSignedOut={onSignedOut} />));
   await flush();
 }
 
@@ -113,6 +118,34 @@ describe("account security", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it("signs out one other session after confirmation", async () => {
+    serve(() => reply({ ok: true, revoked: 1, current: false }));
+    await open();
+    act(() =>
+      Array.from(container.querySelectorAll("button"))
+        .find((item) => item.textContent === "Sign out")!
+        .click(),
+    );
+    expect(posts()).toHaveLength(0);
+    act(() => button("Confirm").click());
+    await flush();
+    const [path, init] = posts()[0]!;
+    expect(path).toBe("/api/auth/sessions/revoke");
+    expect(JSON.parse(String(init.body))).toEqual({ handle: "b".repeat(32) });
+    expect(container.textContent).toContain("Signed out that session.");
+    expect(onSignedOut).not.toHaveBeenCalled();
+  });
+
+  it("reports the signed-out state after closing its own session", async () => {
+    serve(() => reply({ ok: true, revoked: 1, current: true }));
+    await open();
+    act(() => button("Sign out this session").click());
+    act(() => button("Confirm").click());
+    await flush();
+    expect(onSignedOut).toHaveBeenCalledOnce();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("saves a first password without a current one and clears the fields", async () => {
     await open();
     await save("correct horse battery");
@@ -133,6 +166,18 @@ describe("account security", () => {
     });
     expect(field("current-password").value).toBe("");
     expect(container.textContent).toContain("other sessions could not be signed out");
+  });
+
+  it("replaces a forgotten password without sending a current one", async () => {
+    await open();
+    type(field("current-password"), "a half-remembered one");
+    act(() => button("I forgot my current password").click());
+    expect(container.textContent).toContain("sign in again by email");
+    expect(field("current-password")).toBeNull();
+    await save("correct horse battery");
+    expect(JSON.parse(String(posts()[0]![1].body))).toEqual({
+      newPassword: "correct horse battery",
+    });
   });
 
   it.each([

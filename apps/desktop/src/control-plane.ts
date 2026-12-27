@@ -62,7 +62,13 @@ export function createControlPlaneRequest(options: ControlPlaneOptions): Control
         ? (init as { method?: unknown; body?: unknown; headers?: unknown })
         : {};
     const method = options.method === undefined ? "GET" : String(options.method).toUpperCase();
-    if (method !== "GET" && method !== "POST")
+    // PATCH only switches a workflow on or off. The path is matched as sent, so nothing that
+    // URL parsing would rewrite into it is accepted.
+    const patch =
+      method === "PATCH" &&
+      typeof path === "string" &&
+      /^\/workflows\/[A-Za-z0-9_-]+\/enabled$/.test(path);
+    if (method !== "GET" && method !== "POST" && !patch)
       throw new Error("Unsupported EventForge API method.");
     if (options.body !== undefined && typeof options.body !== "string")
       throw new Error("Invalid EventForge API body.");

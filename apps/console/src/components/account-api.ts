@@ -5,6 +5,8 @@ import { getRequestToken } from "../SignInPage";
 // control-plane routes in api.ts.
 
 export type AccountSession = {
+  /** Names the session to `revokeSession`. It is not the session's secret. */
+  handle: string;
   current: boolean;
   createdAt: string;
   lastUsedAt: string;
@@ -14,7 +16,8 @@ export type AccountSession = {
 const SIGN_IN_AGAIN = "Reload this page and sign in again.";
 
 const MESSAGES: Record<string, string> = {
-  CURRENT_PASSWORD_REQUIRED: "This account already has a password. Enter your current password.",
+  CURRENT_PASSWORD_REQUIRED:
+    "This account already has a password. Enter it, or sign in again with an emailed link and save within 10 minutes.",
   INVALID_CURRENT_PASSWORD:
     "The current password was not accepted. Repeated attempts are blocked for a while.",
   RECENT_SIGN_IN_REQUIRED:
@@ -69,6 +72,13 @@ export const accountApi = {
   async signOutOthers(): Promise<number> {
     const result = (await call("/api/auth/sessions/revoke-all", {})) as { revoked: number };
     return result.revoked;
+  },
+  /** `current` means the session closed was this one. */
+  async revokeSession(handle: string): Promise<{ revoked: number; current: boolean }> {
+    return (await call("/api/auth/sessions/revoke", { handle })) as {
+      revoked: number;
+      current: boolean;
+    };
   },
   async setPassword(newPassword: string, currentPassword: string): Promise<boolean> {
     const result = (await call("/api/auth/password", {

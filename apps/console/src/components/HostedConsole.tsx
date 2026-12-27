@@ -80,7 +80,9 @@ export function HostedConsole({ onSignedOut }: { onSignedOut: () => void }) {
           </pre>
         </Panel>
       </section>
-      {accountOpen && <AccountDialog onClose={() => setAccountOpen(false)} />}
+      {accountOpen && (
+        <AccountDialog onClose={() => setAccountOpen(false)} onSignedOut={onSignedOut} />
+      )}
     </main>
   );
 }

@@ -6,11 +6,20 @@ import { formatDate } from "./format";
 
 const DEVICES: Record<string, string> = { desktop: "Desktop", mobile: "Mobile" };
 
-export function AccountDialog({ onClose }: { onClose: () => void }) {
+export function AccountDialog({
+  onClose,
+  onSignedOut,
+}: {
+  onClose: () => void;
+  /** The user closed the session in use. */
+  onSignedOut: () => void;
+}) {
   const [sessions, setSessions] = useState<AccountSession[]>();
+  const [closing, setClosing] = useState<string>();
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirming, setConfirming] = useState(false);
+  const [forgot, setForgot] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string>();
   const [error, setError] = useState<string>();
@@ -31,12 +40,15 @@ export function AccountDialog({ onClose }: { onClose: () => void }) {
     void load();
   }, [load]);
 
-  const perform = async (operation: () => Promise<string>) => {
+  /** An operation that returns no notice has ended this session, so nothing is reloaded. */
+  const perform = async (operation: () => Promise<string | undefined>) => {
     setBusy(true);
     setError(undefined);
     setNotice(undefined);
     try {
-      setNotice(await operation());
+      const message = await operation();
+      if (message === undefined) return;
+      setNotice(message);
       await load();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Operation failed.");
@@ -53,10 +65,23 @@ export function AccountDialog({ onClose }: { onClose: () => void }) {
     });
   };
 
+  const signOutSession = (handle: string) => {
+    setClosing(undefined);
+    void perform(async () => {
+      const { revoked, current } = await accountApi.revokeSession(handle);
+      if (current) {
+        onSignedOut();
+        return undefined;
+      }
+      return revoked ? "Signed out that session." : "That session had already ended.";
+    });
+  };
+
   const savePassword = (event: FormEvent) => {
     event.preventDefault();
     void perform(async () => {
-      const closed = await accountApi.setPassword(newPassword, currentPassword);
+      const closed = await accountApi.setPassword(newPassword, forgot ? "" : currentPassword);
+      setForgot(false);
       setCurrentPassword("");
       setNewPassword("");
       return closed
@@ -103,8 +128,8 @@ export function AccountDialog({ onClose }: { onClose: () => void }) {
         <h3 className="mt-5 text-sm font-medium">Sessions</h3>
         {!sessions && !error && <p className="muted-text mt-2 text-sm">Loading sessions…</p>}
         <ul className="mt-2 space-y-2">
-          {sessions?.map((session, index) => (
-            <li key={index} className="dialog-detail rounded-lg p-3 text-sm">
+          {sessions?.map((session) => (
+            <li key={session.handle} className="dialog-detail rounded-lg p-3 text-sm">
               <p>
                 {DEVICES[session.device] ?? "Unknown device"}
                 {session.current && <span className="warning-label ml-2">This session</span>}
@@ -113,6 +138,39 @@ export function AccountDialog({ onClose }: { onClose: () => void }) {
                 Signed in {formatDate(session.createdAt)} · Last used{" "}
                 {formatDate(session.lastUsedAt)}
               </p>
+              {closing === session.handle ? (
+                <div className="mt-2 flex flex-wrap items-center gap-3">
+                  <p className="secondary-text">
+                    {session.current
+                      ? "Sign out here? You will need to sign in again."
+                      : "Sign out that session?"}
+                  </p>
+                  <button
+                    type="button"
+                    className="action-button"
+                    disabled={busy}
+                    onClick={() => signOutSession(session.handle)}
+                  >
+                    Confirm
+                  </button>
+                  <button
+                    type="button"
+                    className="quiet-button"
+                    onClick={() => setClosing(undefined)}
+                  >
+                    Keep it
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="quiet-button mt-2 text-xs"
+                  disabled={busy}
+                  onClick={() => setClosing(session.handle)}
+                >
+                  {session.current ? "Sign out this session" : "Sign out"}
+                </button>
+              )}
             </li>
           ))}
         </ul>
@@ -152,16 +210,36 @@ export function AccountDialog({ onClose }: { onClose: () => void }) {
             If you have a password, enter it to replace it. If you have never set one, leave the
             current password empty; this works for 10 minutes after signing in by email.
           </p>
-          <label className="dim-text mt-3 block text-xs">
-            Current password
-            <input
-              type="password"
-              autoComplete="current-password"
-              value={currentPassword}
-              onChange={(event) => setCurrentPassword(event.target.value)}
-              className="forge-input mt-1 w-full rounded-lg p-2.5 text-sm"
-            />
-          </label>
+          {forgot ? (
+            <p className="notice mt-3 rounded-lg px-4 py-3 text-sm leading-6">
+              First sign in again by email: sign out, choose “Email me a link” on the sign-in page
+              and follow the link. Then open this panel within 10 minutes, choose this option again
+              and save the new password.
+            </p>
+          ) : (
+            <label className="dim-text mt-3 block text-xs">
+              Current password
+              <input
+                type="password"
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(event) => setCurrentPassword(event.target.value)}
+                className="forge-input mt-1 w-full rounded-lg p-2.5 text-sm"
+              />
+            </label>
+          )}
+          <button
+            type="button"
+            className="quiet-button mt-2 text-xs"
+            disabled={busy}
+            onClick={() => {
+              setForgot(!forgot);
+              setCurrentPassword("");
+              setError(undefined);
+            }}
+          >
+            {forgot ? "I remember my current password" : "I forgot my current password"}
+          </button>
           <label className="dim-text mt-3 block text-xs">
             New password (12 to 256 characters)
             {/* No maxLength: it would silently shorten a pasted password. */}
