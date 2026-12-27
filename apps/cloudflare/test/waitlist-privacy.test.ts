@@ -12,7 +12,12 @@ function setup() {
   const env = { ENVIRONMENT: "production", CONTROL_DB: db } as unknown as Env;
   const ctx = { waitUntil: () => {} } as unknown as ExecutionContext;
 
-  async function join({ source = "landing", ip = "203.0.113.1", origin = SITE } = {}) {
+  async function join({
+    source = "landing",
+    ip = "203.0.113.1",
+    origin = SITE,
+    email = EMAIL,
+  } = {}) {
     const headers: Record<string, string> = {
       "content-type": "application/json",
       "cf-connecting-ip": ip,
@@ -22,7 +27,7 @@ function setup() {
       new Request("https://api.eventforge.dev/v1/waitlist", {
         method: "POST",
         headers,
-        body: JSON.stringify({ email: EMAIL, consent: true, source }),
+        body: JSON.stringify({ email, consent: true, source }),
       }),
       env,
       ctx,
@@ -69,6 +74,19 @@ describe("waitlist privacy", () => {
     await join({ source: "someone-else", ip: "198.51.100.9" });
 
     expect(rows()).toEqual(original);
+  });
+});
+
+describe("the hourly limit", () => {
+  it("holds when the requests arrive together", async () => {
+    const { join, rows } = setup();
+
+    const results = await Promise.all(
+      Array.from({ length: 8 }, (_, n) => join({ email: `p${n}@example.com` })),
+    );
+
+    expect(rows()).toHaveLength(5);
+    expect(results.filter(({ response }) => response.status === 429)).toHaveLength(3);
   });
 });
 

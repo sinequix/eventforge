@@ -141,6 +141,8 @@ function waitlistCors(origin: string | null): HeadersInit {
   return headers;
 }
 
+const WAITLIST_HOURLY_LIMIT = 5;
+
 export function normalizeWaitlistEmail(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const email = value.trim().toLowerCase();
@@ -212,27 +214,40 @@ async function joinWaitlist(request: Request, env: Env): Promise<Response> {
   const rateLimitSecret = env.WAITLIST_RATE_LIMIT_SECRET || `local-${env.ENVIRONMENT}`;
   const ipHash = await sha256(`${rateLimitSecret}:${ip}`);
   const threshold = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-  const recent = await env.CONTROL_DB.prepare(
-    "select count(*) as count from waitlist_signups where ip_hash = ? and created_at > ?",
-  )
-    .bind(ipHash, threshold)
-    .first<{ count: number }>();
-  if (Number(recent?.count ?? 0) >= 5)
-    return problem(429, "RATE_LIMITED", "Please try again later.", undefined, {
-      ...cors,
-      "retry-after": "3600",
-    });
-
   const now = new Date().toISOString();
   const source =
     typeof payload.source === "string" ? payload.source.trim().slice(0, 64) || "direct" : "direct";
   // Awaited so a lost signup reaches the caller as an error it can retry. A repeat
   // leaves the first record as is and gets the same answer as a new one.
-  await env.CONTROL_DB.prepare(
-    "insert into waitlist_signups (id,email,source,consent_at,ip_hash,created_at) values (?,?,?,?,?,?) on conflict(email) do nothing",
+  // The limit is part of the insert, so concurrent requests cannot all pass it.
+  const stored = await env.CONTROL_DB.prepare(
+    "insert into waitlist_signups (id,email,source,consent_at,ip_hash,created_at) select ?,?,?,?,?,? where (select count(*) from waitlist_signups where ip_hash = ? and created_at > ?) < ? on conflict(email) do nothing",
   )
-    .bind(crypto.randomUUID(), email, source, now, ipHash, now)
+    .bind(
+      crypto.randomUUID(),
+      email,
+      source,
+      now,
+      ipHash,
+      now,
+      ipHash,
+      threshold,
+      WAITLIST_HOURLY_LIMIT,
+    )
     .run();
+  // Nothing was written for one of two reasons: the limit, or a known address.
+  if (Number(stored.meta.changes ?? 0) === 0) {
+    const recent = await env.CONTROL_DB.prepare(
+      "select count(*) as count from waitlist_signups where ip_hash = ? and created_at > ?",
+    )
+      .bind(ipHash, threshold)
+      .first<{ count: number }>();
+    if (Number(recent?.count ?? 0) >= WAITLIST_HOURLY_LIMIT)
+      return problem(429, "RATE_LIMITED", "Please try again later.", undefined, {
+        ...cors,
+        "retry-after": "3600",
+      });
+  }
   return Response.json({ accepted: true }, { status: 202, headers: cors });
 }
 
