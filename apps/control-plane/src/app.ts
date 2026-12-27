@@ -73,6 +73,8 @@ type RunSource = "webhook" | "manual";
 const RELAY_WAIT_MS = 8_000;
 
 const EXPIRY_SWEEP_MS = 60_000;
+/** Newest matching events a policy preview reports on. */
+const PREVIEW_EVENT_LIMIT = 50;
 
 /**
  * Repositories the built-in GitHub workflows may propose writes for. Explicit
@@ -799,6 +801,18 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
     });
   }
 
+  /** What a run asks the policy for before it may create a proposal. */
+  function proposalRequest(event: EventEnvelope) {
+    return {
+      actor: createAutomationAuthContext(event.workspaceId),
+      provider: event.provider,
+      repository: event.repository,
+      paths: [] as string[],
+      domains: event.provider === "github" ? ["api.github.com"] : [],
+      capabilities: ["write_files", "git_commit", "provider_write"],
+    };
+  }
+
   async function executeRun(
     run: AgentRun,
     workflow: WorkflowDefinition,
@@ -907,16 +921,9 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
         );
         return;
       }
-      const capabilities = ["write_files", "git_commit", "provider_write"];
-      const repository = event.repository;
-      const decision = evaluatePolicy(workflow.policy, {
-        actor: createAutomationAuthContext(event.workspaceId),
-        provider: event.provider,
-        repository,
-        paths: [],
-        domains: event.provider === "github" ? ["api.github.com"] : [],
-        capabilities,
-      });
+      const request = proposalRequest(event);
+      const { capabilities, repository } = request;
+      const decision = evaluatePolicy(workflow.policy, request);
       if (!decision.allowed) {
         store.updateRun(run.id, {
           threadId: result.threadId,
@@ -1274,6 +1281,83 @@ export async function createApp(options: AppOptions = {}): Promise<FastifyInstan
       `${authFor(request, workflow.workspaceId).actorId} changed the policy to version ${version + 1}.`,
     );
     return updated;
+  });
+
+  // Read-only: nothing is stored or audited. Hosted policy operations stay closed.
+  app.post("/workflows/:id/policy/preview", async (request, reply) => {
+    if (runtime.mode === "remote")
+      return reply.status(409).send({ error: "Policy preview is available in local mode only." });
+    const workflow = store.workflowById((request.params as { id: string }).id);
+    if (!workflow) return reply.status(404).send({ error: "Workflow not found" });
+    const parsed = parsePolicyChange(request.body);
+    if (!("policy" in parsed)) return reply.status(400).send(parsed);
+    const current = workflow.policy;
+    const changed = !isDeepStrictEqual(current, { ...parsed.policy, version: current.version });
+    const proposed = { ...parsed.policy, version: current.version + (changed ? 1 : 0) };
+    const outcome = (policy: WorkflowDefinition["policy"], event: EventEnvelope) => {
+      if (
+        isGitHubIssueEvent(event) ||
+        isGitHubPullRequestReviewEvent(event) ||
+        readOnlyWorkflowIds.has(workflow.id)
+      )
+        return { outcome: "read_only" as const, reasons: [] as string[] };
+      const decision = evaluatePolicy(policy, proposalRequest(event));
+      return {
+        outcome: decision.allowed ? ("proposal" as const) : ("denied" as const),
+        reasons: decision.reasons,
+      };
+    };
+    const events = store
+      .events(workflow.workspaceId)
+      .filter((event) => matchesWorkflow({ ...workflow, enabled: true }, event))
+      .slice(0, PREVIEW_EVENT_LIMIT)
+      .map((event) => ({
+        eventId: event.id,
+        provider: event.provider,
+        topic: event.topic,
+        repository: event.repository,
+        signatureStatus: event.signatureStatus,
+        receivedAt: event.receivedAt,
+        current: outcome(current, event),
+        proposed: outcome(proposed, event),
+      }));
+    const pendingProposals = store
+      .actions(workflow.workspaceId)
+      .filter(
+        (action) =>
+          action.workflowId === workflow.id &&
+          action.status === "pending" &&
+          !(action.expiresAt && Date.parse(action.expiresAt) <= Date.now()),
+      )
+      .map((action) => {
+        const check = (policy: WorkflowDefinition["policy"]) =>
+          evaluatePolicy(policy, {
+            actor: authFor(request, workflow.workspaceId),
+            provider: action.resources.provider,
+            repository: action.resources.repository,
+            paths: action.resources.paths,
+            domains: action.resources.domains,
+            capabilities: action.requiredCapabilities,
+          });
+        const after = check(proposed);
+        return {
+          id: action.id,
+          version: action.version,
+          expiresAt: action.expiresAt,
+          // Any policy change invalidates an approvable proposal: its digest covers the version.
+          invalidated: changed && check(current).policyDigest === action.policySnapshotHash,
+          allowedByProposedPolicy: after.allowed,
+          reasons: after.reasons,
+        };
+      });
+    return {
+      workflowId: workflow.id,
+      changed,
+      currentVersion: current.version,
+      proposedVersion: proposed.version,
+      events,
+      pendingProposals,
+    };
   });
 
   app.patch("/workflows/:id/enabled", async (request, reply) => {
