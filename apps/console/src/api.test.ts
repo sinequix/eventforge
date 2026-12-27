@@ -178,15 +178,12 @@ describe("console API", () => {
   });
 
   it.each([
-    [400, { error: "invalid prompt" }],
-    [403, { error: "Cannot forge in another workspace." }],
-    [422, { error: "unprocessable" }],
-  ])("rejects a Forge response with status %i and no job", async (status, body) => {
+    [400, { error: "invalid prompt" }, "Invalid prompt."],
+    [403, { error: "Cannot forge in another workspace." }, "Cannot forge in another workspace."],
+    [422, { error: "unprocessable" }, "Unprocessable."],
+  ])("rejects a Forge response with status %i and no job", async (status, body, message) => {
     answer(status, body);
-    await expect(api.forge("Build a connector")).rejects.toMatchObject({
-      status,
-      message: JSON.stringify(body),
-    });
+    await expect(api.forge("Build a connector")).rejects.toMatchObject({ status, message });
   });
 
   it("submits multiline and emoji prompts under a key that is stable for a retry", async () => {

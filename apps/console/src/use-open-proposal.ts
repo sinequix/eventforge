@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /**
  * Passes on the proposal a desktop notification asked for, once the dashboard has
@@ -27,9 +27,11 @@ export function useOpenProposal(
     );
   }, [requested, refresh]);
 
+  // `onReady` changes on every render, so each request is remembered once passed on.
+  const passedOn = useRef<object>(undefined);
   useEffect(() => {
-    if (!requested?.fresh) return;
-    setRequested(undefined);
+    if (!requested?.fresh || passedOn.current === requested) return;
+    passedOn.current = requested;
     onReady(requested.id);
   }, [requested, onReady]);
 }

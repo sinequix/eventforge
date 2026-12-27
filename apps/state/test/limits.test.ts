@@ -150,8 +150,10 @@ describe("eventforge-state limits (local workerd)", () => {
       `{"changes":[{"collection":"runs","id":"deep","body":{"id":"deep","n":${"[".repeat(depth)}${"]".repeat(depth)}}}]}`,
     );
     expect(response.status).toBe(422);
+    // Either the Worker's own check or the write runs out of stack first, and
+    // only the first one can name the record.
     expect(response.body).toEqual({
-      error: "Record deep cannot be serialized.",
+      error: expect.stringMatching(/^(Record deep|A record) cannot be serialized\.$/),
       code: "RECORD_UNSERIALIZABLE",
     });
   });

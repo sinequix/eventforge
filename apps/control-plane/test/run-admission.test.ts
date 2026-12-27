@@ -227,7 +227,8 @@ describe("automatic agent-run admission", () => {
     const workflow = store.workflowById(store.runs()[0]!.workflowId)!;
     store.addWorkflow({ ...workflow, enabled: false });
     release[0]!();
-    await vi.waitFor(() => expect(statuses()).toEqual(["completed", "failed"]));
+    // The run that had already started still ends in a proposal for review.
+    await vi.waitFor(() => expect(statuses()).toEqual(["waiting_for_approval", "failed"]));
     expect(release).toHaveLength(1);
     await app.close();
   });

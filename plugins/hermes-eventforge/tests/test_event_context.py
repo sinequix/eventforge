@@ -132,7 +132,9 @@ class ForgeConflictTest(unittest.TestCase):
         real = client.ControlPlaneClient("http://127.0.0.1:4310")
         with mock.patch.object(client, "_opener", lambda *_: _Opener()):
             out = json.loads(
-                tools.approve_forge(make_plane(real), {"forgeId": FORGE_ID, "approved": True})
+                tools.approve_forge(
+                    make_plane(real), {"forgeId": FORGE_ID, "approved": True}, shown="a" * 64
+                )
             )
         self.assertFalse(out["ok"])
         self.assertEqual(out["status"], 409)

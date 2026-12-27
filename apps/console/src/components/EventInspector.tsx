@@ -89,6 +89,8 @@ export function EventInspector({ event, runs, actions, audit, onClose }: Props) 
         </dl>
         <h3 className="mt-5 text-sm font-medium">Redacted payload</h3>
         <pre
+          // Scrolls, so the keyboard has to reach it.
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
           tabIndex={0}
           className="dialog-diff secondary-text mt-2 max-h-64 overflow-auto rounded-lg p-4 text-xs leading-5"
         >

@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActionItem, EventItem, RunItem } from "../api";
 import { useDialog } from "../use-dialog";
 import { formatDate, runStatus } from "./format";
@@ -43,6 +43,11 @@ export function RunDialog({
 }: Props) {
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [reason, setReason] = useState("");
+  const reasonField = useRef<HTMLTextAreaElement>(null);
+  // The button that was pressed is gone, so focus moves to what replaced it.
+  useEffect(() => {
+    if (confirmingCancel) reasonField.current?.focus();
+  }, [confirmingCancel]);
   const working = retrying || cancelling;
   const close = useCallback(() => {
     if (!working) onClose();
@@ -129,7 +134,7 @@ export function RunDialog({
             <label className="dim-text mt-3 block text-xs">
               Reason (optional, kept in the audit trail)
               <textarea
-                autoFocus
+                ref={reasonField}
                 maxLength={500}
                 value={reason}
                 onChange={(change) => setReason(change.target.value)}

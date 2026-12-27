@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { ArrowLeft, ArrowUpRight, Check, Mail, ShieldCheck } from "lucide-react";
 import { captureEvent } from "./analytics";
 
@@ -18,8 +18,11 @@ export function WaitlistForm({ source, idPrefix }: { source: string; idPrefix: s
   const emailId = `${idPrefix}-email`;
   // The prerendered form must not submit natively before this code runs: that
   // would put the address in the URL.
-  const [ready, setReady] = useState(false);
-  useEffect(() => setReady(true), []);
+  const ready = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

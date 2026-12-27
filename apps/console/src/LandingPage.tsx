@@ -68,16 +68,30 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
 export function SiteHeader({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
+  const links = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const nav = links.current;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      toggle.current?.focus();
+    };
+    // An in-page anchor does not reload, so close the menu here.
+    const onClick = (event: MouseEvent) => {
+      if ((event.target as Element).closest("a")) setOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+    nav?.addEventListener("click", onClick);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      nav?.removeEventListener("click", onClick);
+    };
+  }, [open]);
 
   return (
-    <header
-      className="ef-site-header"
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || !open) return;
-        setOpen(false);
-        toggle.current?.focus();
-      }}
-    >
+    <header className="ef-site-header">
       <a className="ef-brand" href="/" aria-label="EventForge home">
         <Mark />
         <span>EventForge</span>
@@ -92,15 +106,7 @@ export function SiteHeader({ children }: { children: ReactNode }) {
       >
         Menu
       </button>
-      <nav
-        id="ef-site-nav"
-        aria-label="Primary navigation"
-        data-open={open}
-        onClick={(event) => {
-          // An in-page anchor does not reload, so close the menu here.
-          if ((event.target as Element).closest("a")) setOpen(false);
-        }}
-      >
+      <nav id="ef-site-nav" aria-label="Primary navigation" data-open={open} ref={links}>
         {children}
       </nav>
     </header>
