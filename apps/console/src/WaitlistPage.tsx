@@ -139,7 +139,8 @@ export default function WaitlistPage() {
         </p>
         <WaitlistForm idPrefix="waitlist" source="direct" />
         <div className="ef-waitlist-trust">
-          <ShieldCheck size={17} /> No passwords. No payloads. Unsubscribe any time.
+          <ShieldCheck size={17} /> No password. No payloads. We store your email address, when you
+          consented, which page you used and a hash of your IP address.
         </div>
         <a
           className="ef-waitlist-local"
