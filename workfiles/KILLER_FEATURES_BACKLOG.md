@@ -39,6 +39,60 @@ Security items are listed by title only while they are open.
 | API8 | Feature     | List sessions and sign out everywhere                                                      |
 | API9 | Improvement | State Worker: cheaper writes, byte-bounded pages, clean input errors, authenticated delete |
 
+## Lane: core, control plane and MCP
+
+Files: `packages/core/**`, `apps/control-plane/**`, `packages/mcp-server/**`. Do not commit `plugins/eventforge/server/**`: the coordinating session regenerates those bundles at merge time.
+
+| ID     | Type        | Item                                                                                                                           |
+| ------ | ----------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| CORE1  | Fix         | Decision gate: approvals bind to the exact policy content, and a proposal can always be rejected                               |
+| CORE2  | Fix         | Memory provenance in investigation prompts                                                                                     |
+| CORE3  | Fix         | Forge static validation, and 409 on a second decision                                                                          |
+| CORE4  | Feature     | MCP triage tools: list runs, pending actions and audit entries; event listings withhold unverified payloads by default         |
+| CORE5  | Fix         | Agent-run quota and concurrency cap for webhook and manual events, with a visible queued state                                 |
+| CORE6  | Fix         | `/agent-runs` answers 202 at once and returns the in-flight run on a repeat; relay startup does not hit the client timeout     |
+| CORE7  | Fix         | Orphaned runs are closed after a restart, runs time out, and a failed thread resume starts a new thread                        |
+| CORE8  | Feature     | Proposals built from the investigation: findings, requested actions, validation steps and real risk                            |
+| CORE9  | Feature     | One pending proposal per CI failure, correlated by repository and head SHA                                                     |
+| CORE10 | Improvement | Policy and workflow changes are audited, the server owns the policy version, and `POST /workflows` with a known id returns 409 |
+| CORE11 | Fix         | Expired proposals are marked and audited without waiting for a decision                                                        |
+| CORE12 | Fix         | Replayed deliveries under a new delivery id are duplicates                                                                     |
+| CORE13 | Fix         | Relay status follows the tunnel process, and provisioning uses only its own token                                              |
+| CORE14 | Fix         | Durable state: one permanently rejected record does not block the others                                                       |
+| CORE15 | Fix         | The embedded plane honours the durable store setting or refuses to start, and exits on SIGTERM                                 |
+| CORE16 | Improvement | Bounded memory query, and optional `limit` and `cursor` on list endpoints without changing the default response                |
+
+## Lane: agent plugins
+
+Files: `plugins/hermes-eventforge/**` and `plugins/eventforge/**`, except `plugins/eventforge/server/**`.
+
+| ID    | Type    | Item                                                                                                  |
+| ----- | ------- | ----------------------------------------------------------------------------------------------------- |
+| PLUG1 | Fix     | Approval gate covers every tool with side effects, and malformed arguments still ask for approval     |
+| PLUG2 | Fix     | Events already seen are not injected again after more than 200                                        |
+| PLUG3 | Fix     | `ef_list_events` returns a bounded digest and marks provider content as untrusted even when signed    |
+| PLUG4 | Fix     | Reads honour the configured workspace                                                                 |
+| PLUG5 | Fix     | Loopback requests never go through a proxy                                                            |
+| PLUG6 | Feature | Informed approval prompt: title, risk, repository and capabilities, with version and optional reason  |
+| PLUG7 | Feature | Triage inbox: `/eventforge pending`, `runs` and `show <id>`, plus read-only run and audit tools       |
+| PLUG8 | Feature | Codex session hook prints one line with plane status and pending approvals, or how to start the plane |
+
+## Lane: desktop, CI, deployment and docs
+
+Files: `apps/desktop/**`, `scripts/**`, `.github/workflows/**`, `deploy/**`, `docker-compose.yml`, `README.md`, `.env.example`, `workfiles/CONFIGURATION.md`, and the root `package.json` scripts.
+
+| ID   | Type        | Item                                                                                                                                        |
+| ---- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| OPS1 | Fix         | Desktop IPC accepts only the control-plane origin, and the main process attaches `EVENTFORGE_API_TOKEN` without exposing it to the renderer |
+| OPS2 | Fix         | Desktop still opens, with a warning, when the local daemon port is taken                                                                    |
+| OPS3 | Fix         | Helm Deployment has a single `securityContext` key, and CI parses rendered YAML strictly                                                    |
+| OPS4 | Fix         | NetworkPolicy selects only release pods and allows DNS and configured egress                                                                |
+| OPS5 | Fix         | README matches the issue-review path and the webhook subscriptions                                                                          |
+| OPS6 | Improvement | Complete configuration reference, with a check that fails on undocumented `EVENTFORGE_*` names                                              |
+| OPS7 | Feature     | `pnpm doctor`: read-only check of Node, gh, cloudflared, plane health, runner, token and webhook state, without printing secrets            |
+| OPS8 | Feature     | End-to-end smoke of the local plane in CI (demo event, proposal, reject, audit), and Hermes tests on macOS                                  |
+| OPS9 | Feature     | Desktop notification and dock badge for new pending approvals; a click only opens the console                                               |
+
 ## Lane: operator console
 
 Files in `apps/console`: `src/App.tsx`, `src/api.ts`, `src/use-dashboard.ts`, `src/use-dialog.ts`, `src/components/**`, `src/ConsoleGate.tsx`, `src/theme.ts`, their tests, and the non-`.ef-*` rules in `src/styles.css`.
