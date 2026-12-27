@@ -49,7 +49,8 @@ class ForgeDigestTest(unittest.TestCase):
         read = json.loads(tools.read_connector(plane, {"forgeId": FORGE_ID}))
         self.assertEqual(read["digest"], SERVER[:16])
         self.assertIn(SERVER[:16], message)
-        self.assertIn(SERVER[:16], commands.handle_command(plane, f"show {FORGE_ID} files"))
+        for command in (f"show {FORGE_ID}", f"show {FORGE_ID} files"):
+            self.assertIn(SERVER[:16], commands.handle_command(plane, command))
         _out, posts = self.decide(fake)
         self.assertEqual(posts, [{"approved": True, "filesDigest": SERVER}])
 
