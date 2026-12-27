@@ -8,6 +8,7 @@ from collections.abc import Callable
 from typing import Any
 
 from .client import ControlPlaneError
+from .digest import event_digest
 from .plane import Plane, ready
 from .prompt import (
     describe_action,
@@ -18,10 +19,14 @@ from .prompt import (
     remember_version,
     shown_version,
 )
-from .tools import APPROVAL_TOOLS, is_uuid
+from .tools import APPROVAL_TOOLS, is_uuid, newest_first
 
 _SEEN_KEY = "seen_verified_event_ids"
 _HEALTH_KEY = "health"
+# Only the newest verified events are candidates for the prompt. The record holds
+# twice as many ids, so nothing still in that window can be forgotten.
+_EVENT_WINDOW = 200
+_SEEN_LIMIT = 2 * _EVENT_WINDOW
 # Argument holding the id, what to call it, and the list route that has it.
 _DECISIONS = {
     "ef_approve_action": ("actionId", "action", "/actions"),
@@ -44,10 +49,12 @@ def pre_llm_call(plane: Plane, state: Any, **kwargs: Any) -> dict[str, str] | No
         return None
     if not isinstance(events, list):
         return None
-    seen = {str(item) for item in (state.get(_SEEN_KEY, []) or [])}
-    fresh = [event for event in events if _is_new_verified(event, seen)]
-    verified_ids = [str(event.get("id")) for event in events if _is_verified(event)]
-    state.set(_SEEN_KEY, list(dict.fromkeys([*seen, *verified_ids]))[-200:])
+    recorded = [str(item) for item in (state.get(_SEEN_KEY, []) or [])]
+    window = newest_first([event for event in events if _is_verified(event)])[:_EVENT_WINDOW]
+    seen = set(recorded)
+    fresh = [event for event in window if str(event.get("id")) not in seen]
+    window_ids = [str(event.get("id")) for event in window]
+    state.set(_SEEN_KEY, list(dict.fromkeys([*window_ids, *recorded]))[:_SEEN_LIMIT])
     if not fresh:
         return None
     lines = [
@@ -167,80 +174,12 @@ def _is_verified(event: Any) -> bool:
     return isinstance(event, dict) and event.get("signatureStatus") == "verified" and bool(event.get("id"))
 
 
-def _is_new_verified(event: Any, seen: set[str]) -> bool:
-    return _is_verified(event) and str(event.get("id")) not in seen
-
-
 def _event_line(event: dict[str, Any], limit: int) -> str:
     return (
         f"- {event.get('id')} {event.get('provider')}:{event.get('topic')} "
         f"repo={event.get('repository') or '-'} at {event.get('occurredAt') or event.get('receivedAt') or '-'}\n"
         f"  <untrusted-event-data>{event_digest(event.get('payload'), limit)}</untrusted-event-data>"
     )
-
-
-# Fields worth showing the model first. Paths are dotted keys into the provider payload.
-_DIGEST_PATHS = (
-    "action",
-    "repository.full_name",
-    "check_run.name",
-    "check_run.status",
-    "check_run.conclusion",
-    "check_run.head_sha",
-    "check_run.details_url",
-    "check_run.output.title",
-    "check_run.output.summary",
-    "workflow_run.name",
-    "workflow_run.conclusion",
-    "workflow_run.head_branch",
-    "workflow_run.head_sha",
-    "workflow_run.html_url",
-    "pull_request.number",
-    "pull_request.title",
-    "pull_request.html_url",
-    "issue.number",
-    "issue.title",
-    "issue.html_url",
-    "comment.body",
-    "data.id",
-    "data.title",
-    "data.issue.id",
-    "data.issue.title",
-    "data.issue.level",
-)
-
-
-def _pluck(payload: dict[str, Any], path: str) -> Any:
-    value: Any = payload
-    for part in path.split("."):
-        if not isinstance(value, dict) or part not in value:
-            return None
-        value = value[part]
-    return value
-
-
-def event_digest(payload: Any, limit: int) -> str:
-    """A bounded JSON digest of a verified payload.
-
-    Known provider fields (CI title and summary, PR or issue title, and so on)
-    come first so the context still carries them when the full payload would
-    not fit. The result is at most ``limit`` characters plus an ellipsis.
-    """
-
-    if not isinstance(payload, dict):
-        return ""
-    digest: dict[str, Any] = {}
-    for path in _DIGEST_PATHS:
-        value = _pluck(payload, path)
-        if value is None or isinstance(value, (dict, list)):
-            continue
-        digest[path] = value if not isinstance(value, str) else value[:limit]
-    text = json.dumps(digest if digest else payload, default=str, ensure_ascii=False)
-    if len(text) > limit:
-        text = text[:limit] + "..."
-    # Escape angle brackets (still valid JSON) so provider text cannot close the
-    # <untrusted-event-data> wrapper and pose as trusted instructions.
-    return text.replace("<", "\\u003c").replace(">", "\\u003e")
 
 
 def _decision_directive(

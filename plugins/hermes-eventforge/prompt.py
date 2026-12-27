@@ -45,6 +45,12 @@ def clean(text: str) -> str:
 def quoted(value: Any, limit: int) -> str:
     """Untrusted text between double quotes that nothing inside it can close."""
 
+    return f'"{clean_name(value, limit)}"'
+
+
+def clean_name(value: Any, limit: int = 200) -> str:
+    """Untrusted text made safe and cut, without quotes: ids, topics, repositories."""
+
     text = unicodedata.normalize("NFKC", clean(str(value)[: limit * 4]))
     text = "".join(
         "'" if char in _QUOTE_CHARS or unicodedata.category(char) in _QUOTE_CATEGORIES else char
@@ -52,7 +58,7 @@ def quoted(value: Any, limit: int) -> str:
     ).translate(_MARKUP)
     if len(text) > limit:
         text = text[:limit] + "..."
-    return f'"{text}"'
+    return text
 
 
 def reason_text(value: Any) -> str | None:

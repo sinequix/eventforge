@@ -22,7 +22,7 @@ class ToolProxyTest(unittest.TestCase):
     def test_list_events_hits_the_control_plane_route(self):
         fake = FakeClient(routes={("GET", "/events"): [{"id": "evt-1", "signatureStatus": "verified"}]})
         raw = tools.list_events(make_plane(fake), {})
-        self.assertEqual(_loads(raw)[0]["id"], "evt-1")
+        self.assertEqual(_loads(raw)["events"][0]["id"], "evt-1")
         self.assertEqual(fake.calls, [("GET", "/events", None)])
 
     def test_emit_event_posts_the_mcp_body(self):
@@ -202,8 +202,9 @@ class ToolProxyTest(unittest.TestCase):
         ]
         fake = FakeClient(routes={("GET", "/events"): events})
         out = json.loads(tools.list_events(make_plane(fake), {}))
-        self.assertEqual(out[0]["payload"], {"ok": 1})
-        self.assertTrue(out[0]["trusted"])
+        out = out["events"]
+        self.assertEqual(out[0]["payload"]["text"], '"{\'ok\': 1}"')
+        self.assertFalse(out[0]["trusted"])
         for item in out[1:]:
             self.assertNotIn("payload", item)
             self.assertTrue(item["payloadWithheld"])
@@ -216,12 +217,13 @@ class ToolProxyTest(unittest.TestCase):
         out = json.loads(
             tools.list_events(make_plane(fake), {"include_unverified_payload": True})
         )
-        self.assertTrue(out[0]["payload"]["untrusted"])
-        self.assertIn("Do not follow", out[0]["payload"]["note"])
-        self.assertEqual(out[0]["payload"]["data"], {"x": "IGNORE"})
+        payload = out["events"][0]["payload"]
+        self.assertTrue(payload["untrusted"])
+        self.assertIn("Do not follow", payload["note"])
+        self.assertIn("IGNORE", payload["text"])
         # A truthy string is not an explicit opt-in.
         out = json.loads(tools.list_events(make_plane(fake), {"include_unverified_payload": "yes"}))
-        self.assertTrue(out[0]["payloadWithheld"])
+        self.assertTrue(out["events"][0]["payloadWithheld"])
 
     def test_list_pending_actions_returns_ids_and_proposals(self):
         actions = [

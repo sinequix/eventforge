@@ -54,7 +54,7 @@ Leave that process running. The bundle stops the embedded plane when its stdin c
 | `ef_approve_action`       | `POST /actions/:id/decision` | Hermes approval required                       |
 | `ef_forge_mcp`            | `POST /forge`                | Hermes approval required; creates a draft only |
 | `ef_approve_forge`        | `POST /forge/:id/decision`   | Hermes approval required                       |
-| `ef_list_events`          | `GET /events`                | Read-only; unverified payloads withheld        |
+| `ef_list_events`          | `GET /events`                | Read-only; newest events as untrusted digests  |
 | `ef_list_pending_actions` | `GET /actions`               | Read-only; pending proposals and their ids     |
 | `ef_list_workflows`       | `GET /workflows`             | Read-only                                      |
 
@@ -62,10 +62,11 @@ Every tool with side effects asks first. The read-only tools never prompt. Each 
 
 ## Hooks
 
-- `pre_llm_call` appends verified events the session has not shown yet. `demo` and `unverified` events are not injected.
+- `pre_llm_call` appends verified events the session has not shown yet. `demo` and `unverified` events are not injected. It looks at the newest 200 verified events and remembers the ids it has handled, so an event is not injected twice.
+- `ef_list_events` returns the newest 20 events (`limit` up to 50) and how many were left out, not their raw bodies. Each payload is a digest of known fields, or one cut string for other shapes, cleaned and quoted. It is marked untrusted even when the signature is valid. Unverified and demo payloads are withheld unless `include_unverified_payload` is true.
 - `pre_tool_call` returns `{"action": "approve"}` for `ef_approve_action`, `ef_approve_forge`, `ef_emit_event`, `ef_forge_mcp`, `ef_listen_for_webhook`, and `ef_spawn_subagent`. That asks Hermes to ask the user. The plugin cannot approve the call itself, and it does not turn on YOLO or an unattended allow mode. The other four gated tools stay keyed by tool name, so an always-allow covers later calls to that tool with any arguments. Malformed arguments do not skip the prompt.
 - Decision prompts. For `ef_approve_action` the prompt says APPROVE or REJECT and shows the title, risk, repository, requested capabilities, status and version, plus the reason to be recorded. For `ef_approve_forge` it shows the request, requested capabilities, validation and status. The details come from `GET /actions` or `GET /forge` with a 3 second limit, without starting the control plane. Quoted text is untrusted: it is cut to length, stripped of control characters and line breaks, and its quote marks and link or mention syntax are replaced. Hermes shortens long prompts (about 10 rows in the CLI, 300 to 500 characters on Discord, Slack and Telegram), so the decision, risk, version, repository and capabilities come before the title and the reason. If the details cannot be read, the prompt says so and still asks. An always-allow covers one decision (approve and reject are separate), one id, and for actions one version. It does not carry over when the decision value, the id or the details are missing.
-- The decision sends the `version` the prompt showed, so a proposal that changed in between is refused. When no version was shown, none is sent. A 409 from the control plane comes back as a message that says the decision was not recorded and why. The forge route takes neither a version nor a reason.
+- The decision sends the `version` the prompt showed, so a proposal that changed in between is refused. When no version was shown, none is sent. For both decision tools, a 409 from the control plane comes back as a message that says the decision was not recorded and why. The forge route takes neither a version nor a reason.
 - `post_tool_call` writes a `hermes_tool` audit line for `ef_*` tools. The line is the tool name, ok or error, duration, and a truncated session id. Arguments and result bodies are not sent.
 - `on_session_start` calls `GET /health` and stores the result. A down plane is a stored error, not a crash.
 
