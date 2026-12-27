@@ -1,6 +1,7 @@
 # Changelog
 
-Item codes (CORE2, SITE3…) refer to `workfiles/KILLER_FEATURES_BACKLOG.md`.
+Item codes (CORE2, SITE3…) refer to `workfiles/KILLER_FEATURES_BACKLOG.md` and, for the second round,
+`workfiles/KILLER_FEATURES_BACKLOG_2.md`.
 
 ## Unreleased: built, pending the final test pass
 
@@ -20,9 +21,36 @@ These changes are on `integration/killer-features`. They are not on `master` and
   `ef_list_events` returns an object instead of a list (PLUG3).
 - The Hermes plugin only reads its configured workspace (PLUG4).
 - Desktop builds read `.env.desktop`, no longer `.env.production`.
+- Stored edits to built-in workflows now win over configuration, which can only narrow them. With
+  durable state, add a new repository through the policy route: changing `EVENTFORGE_ALLOWED_REPOS`
+  alone can leave a workflow with no repositories (CORE17).
+- `PATCH /workflows/:id/policy` needs every field (CORE22), and the MCP tool `approve_action` needs
+  the proposal's `version` to approve (CORE26).
+- `/health` gives state details only to direct local callers or authenticated ones (CORE21), and the
+  control plane answers 503 until it has finished starting (CORE20).
+- The notification webhook can send two new `status` values, `expiring` and `expired` (CORE27).
+- Saved always-allow rules in Hermes stop matching, so it asks again (PLUG9).
+- With `EVENTFORGE_API_TOKEN` set, the control plane that Codex starts requires it from every client
+  (PLUG13).
+- Compose no longer loads the database schema when it creates the volume: run the `migrate` service
+  (OPS15). Helm refuses unknown names under `env` instead of ignoring them (OPS14).
 
 ### Agents and control plane
 
+- CORE17: policy edits to built-in workflows survive a restart, and their version never goes back.
+- CORE18, API10: a state-service outage no longer sets valid records aside.
+- CORE19: issue reviews, which use no model, do not count against the agent quota.
+- CORE20: a control plane that finds its port taken leaves the stored state alone, and the embedded
+  one reuses a healthy instance.
+- CORE21: public health answers carry no internal details.
+- CORE22: an incomplete policy change is refused and names what is missing.
+- CORE23: workflows can be enabled and disabled.
+- CORE24: read-only investigations for Sentry and Linear issues, disabled until someone enables them.
+- CORE25: a queued or running investigation can be cancelled.
+- CORE26: the MCP tool `get_action` reads one proposal, and an approval covers exactly that version.
+- CORE27: a notice before a proposal expires and one when it has. New setting:
+  `EVENTFORGE_EXPIRY_WARNING_MINUTES` (default 60, 0 turns the first notice off).
+- CORE28: preview of a policy change against recent events, in local mode.
 - CORE2: stored memory reaches the agent as untrusted data, and a run started by a verified event
   only receives verified memory. Records without an origin count as unverified.
 - CORE5: every automatic run counts against the hourly quota, and runs over the concurrency limit
@@ -53,9 +81,27 @@ These changes are on `integration/killer-features`. They are not on `master` and
 - API5: scheduled cleanup of expired sign-in links, expired sessions and failed deliveries older
   than 30 days. Off by default; `RETENTION_CLEANUP` accepts `report` and `delete`. Waitlist data is
   not covered, because no retention period is defined for it.
+- API11: a forgotten password can be replaced within 10 minutes of signing in with an emailed link.
+  **Owner review before deploying:** whoever controls the mailbox can then change the password, not
+  only sign in.
+- API12, API13: duplicate queue messages respect the retry wait, and overlapping publishers do not
+  send twice. The queue remains off.
+- API14: the waitlist limit holds under concurrent requests.
+- API15: a repeated delivery that arrives at the same moment is answered as a duplicate.
+- API16: one session can be signed out.
+- API17: an optional email after a password change, off unless `SECURITY_NOTIFICATION_EMAILS` is
+  `true`. Sign-ins from new devices are not covered: the stored data cannot tell them apart.
 
 ### Console
 
+- CON13, CON14: a decision is never silently ignored, and dialogs show failures and the current
+  status of the item.
+- CON15, CON19: every draft, run and event can be opened; events have search and filters.
+- CON16, CON17: errors read as sentences, and a control plane that needs a token is explained.
+- CON18: background refreshes leave the refresh button alone.
+- CON20, CON21: run details with findings and risk, and retry of a failed run.
+- CON22, CON23: decision history, and a queue ordered by urgency with its count in the tab title.
+- CON24: a warning for hidden characters in what is about to be approved.
 - CON4: the approval queue empties when everything is decided, and errors, empty lists and demo
   results are described as they are.
 - CON6: an event inspector with the redacted payload and its runs, actions and audit entries.
@@ -87,6 +133,14 @@ These changes are on `integration/killer-features`. They are not on `master` and
 - SITE9: scripts and styles are cached, and public pages no longer download the console.
 - SITE10: a "Forged or signed?" simulation that runs in the browser.
 - SITE11: one GitHub request per tab.
+- SITE12, SITE14, SITE21: no claims about custom webhooks, hosted events or unsubscribing that are
+  not true.
+- SITE13, SITE19: an MCP tool reference built from the server's code, and evidence for each status.
+- SITE15: page views are no longer lost while analytics loads.
+- SITE16: `/ai-info` and `llms.txt` match the current commands.
+- SITE17, SITE22: a walkthrough from the first event to an approval, linked from the footer.
+- SITE18: the public pages can be read without JavaScript.
+- SITE20: the simulation also shows a changed body and a repeated delivery.
 
 ### Hermes plugin
 
@@ -98,6 +152,14 @@ These changes are on `integration/killer-features`. They are not on `master` and
 - PLUG7: `/eventforge pending`, `runs` and `show <id>`, and the tools `ef_list_runs` and
   `ef_list_audit`.
 - PLUG8 (Codex plugin): the session hook prints the control plane's state and pending approvals.
+- PLUG9: prompts show the target, and always-allow covers only that target.
+- PLUG10: an approval without a version that was shown is refused; rejecting still works.
+- PLUG11, PLUG12: proposals, memory and `replay` clean provider text and mark it as untrusted.
+- PLUG13 (Codex plugin): the MCP server receives the API token by name.
+- PLUG14: a drafted connector's source can be read before deciding, with a digest.
+- PLUG15, PLUG17: `ef_get_event` traces one event, and `/eventforge match` lists fitting workflows.
+- PLUG16: a notice when a run started from the session finishes or waits for approval.
+- PLUG18: `/eventforge doctor`.
 
 ### Desktop and deployment
 
@@ -110,6 +172,16 @@ These changes are on `integration/killer-features`. They are not on `master` and
 - OPS7: `pnpm run doctor` checks a local installation without changing it.
 - OPS8: CI runs an end-to-end smoke test, and the Hermes tests on macOS.
 - OPS9: the desktop app notifies about new pending approvals and shows a dock badge.
+- The desktop window now receives its bridge. Before this, its preload script could not load inside
+  the sandbox, so requests never went through the desktop app.
+- OPS10, OPS11, OPS19: `doctor` reports a broken relay, follows `PORT`, checks more and has `--json`.
+- OPS12: `pnpm dev:desktop` builds the console first.
+- OPS14, OPS15, OPS20: Helm accepts extra settings, runs migrations on request, and refuses a network
+  policy that would cut the tunnel. New values: `extraEnv`, `extraEnvFrom`, `migrations.enabled`
+  (off) and `networkPolicy.ingressFrom` (any source).
+- OPS16: desktop connection settings (Cmd/Ctrl+,), with the token encrypted by the system.
+- OPS17: clicking a notification sends the proposal to the console.
+- OPS18: `pnpm relay:cleanup` removes the webhook that local development created, after asking.
 
 ### To test at the end
 
@@ -119,6 +191,20 @@ These changes are on `integration/killer-features`. They are not on `master` and
 - [ ] New commands: `pnpm docs:env`, `pnpm doctor:test`, `pnpm run doctor`, `pnpm smoke`,
       `python3 -m unittest discover -s scripts -p 'test_*.py'` and
       `node --test plugins/eventforge/hooks/session-start.test.mjs`.
+- [ ] First on the desktop: `window.eventforgeDesktop` exists; then connection settings with a wrong
+      token, a stopped server and a remote HTTP address.
+- [ ] Built-in workflows: tighten a policy, restart, and confirm that the edit and its version stay
+      and that a proposal it blocked is still blocked. Repeat after changing the allowed repositories.
+- [ ] Two control planes on one port, and two MCP clients starting together.
+- [ ] State-service outage longer than a minute: nothing is lost once it returns.
+- [ ] Hosted password replacement: allowed after an emailed link, refused for a password session and
+      after 10 minutes, and the other sessions closed. Owner review first.
+- [ ] Hermes: the version travels from the prompt to the decision, always-allow asks again for another
+      target, and hostile text in every chat platform in use.
+- [ ] Console: decide while another operation runs, 60 or more events, retry with the quota used up.
+- [ ] Site: no hydration warnings, `/console` starts empty, nothing sent by the simulation.
+- [ ] `docker compose run --rm --build migrate` on a new and an existing volume; Helm migration Job,
+      including a failure; `pnpm relay:test`, and `relay:cleanup` only on a scratch repository.
 - [ ] First on the site, with real Cloudflare assets: `/console` and its deep links, `/features`,
       `/waitlist` and `/ai-info` answer 200 without redirect loops, unknown paths answer 404, and
       the email sign-in link still works.
@@ -142,11 +228,11 @@ These changes are on `integration/killer-features`. They are not on `master` and
 
 ### Known gaps
 
-- Policy edits to built-in workflows are lost on restart, because the built-in versions replace the
-  stored ones. This predates these changes.
-- The event feed shows only the seven latest events, so older ones cannot be opened.
-- The waitlist page logo still uses an absolute path.
-- There is no per-client rate limit on the hosted API, and a forgotten password cannot be replaced.
+- There is no per-client rate limit on the hosted API.
+- The Compose `app` profile and the Helm chart do not serve yet: the control plane refuses to start in
+  remote mode without an authenticator.
+- Nothing writes to the desktop app's local memory service.
+- Items waiting for an owner decision are listed in `workfiles/KILLER_FEATURES_BACKLOG_2.md`.
 
 ## 2026-12-27: merged to `master`, hosted parts live
 

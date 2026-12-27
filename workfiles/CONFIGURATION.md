@@ -306,6 +306,7 @@ open that proposal; it approves nothing.
 | `EVENTFORGE_AGENT_QUEUE_LIMIT`         | `50`                             | Agent runs that may wait, per workspace. An empty or non-positive value stops startup                                                                                |
 | `EVENTFORGE_WEBHOOK_RUNS_PER_HOUR`     | `EVENTFORGE_AGENT_RUNS_PER_HOUR` | Runs that webhooks and events may start per hour and workspace, counted apart from the runs an operator starts                                                       |
 | `EVENTFORGE_AGENT_RUN_TIMEOUT_SECONDS` | `900`                            | Time after which an agent run is stopped and its slot released                                                                                                       |
+| `EVENTFORGE_EXPIRY_WARNING_MINUTES`    | `60`                             | Minutes before a proposal expires when a warning notification is sent. `0` turns the warning off; the notice after expiry is still sent                              |
 | `EVENTFORGE_EXIT_WITH_PARENT`          | `true`                           | Self-started MCP servers exit when their parent process does. Only `false` turns this off                                                                            |
 | `EVENTFORGE_GITHUB_LOCAL_WEBHOOK`      | `false`                          | `true` starts the GitHub relay with the control plane, as `pnpm dev:github` does                                                                                     |
 | `EVENTFORGE_LOCAL_TUNNEL_ORIGIN`       | `http://127.0.0.1:<PORT>`        | Local address the relay tunnel forwards to                                                                                                                           |
@@ -315,6 +316,14 @@ open that proposal; it approves nothing.
 
 `pnpm docs:env` lists every `EVENTFORGE_*` name the code reads that this guide
 does not mention, and fails if there is one.
+
+### Hosted API switches
+
+Two variables of the hosted API Worker are unset, and therefore off:
+
+- `SECURITY_NOTIFICATION_EMAILS`: only the exact value `true` sends an email after a password change.
+- `RETENTION_CLEANUP`: `report` counts expired rows and `delete` removes them. See
+  [the delivery runbook](DURABLE_DELIVERY_RUNBOOK.md).
 
 ### Concealed waitlist and analytics
 
