@@ -45,6 +45,24 @@ export type Session = {
 };
 
 let requestToken: string | undefined;
+let signInToken: string | undefined;
+
+// Called by main.tsx before anything else runs: moves a one-time link token from
+// the address bar into memory, so no script, referrer or history entry sees it.
+export function captureSignInToken(): void {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has("token")) return;
+  signInToken = url.searchParams.get("token") || undefined;
+  url.searchParams.delete("token");
+  window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+}
+
+// Hands the token out once, so StrictMode's repeated effect cannot submit it twice.
+function takeSignInToken(): string | undefined {
+  const token = signInToken;
+  signInToken = undefined;
+  return token;
+}
 
 export function getRequestToken(): string | undefined {
   return requestToken;
@@ -121,6 +139,8 @@ export default function SignInPage({ onSignedIn }: { onSignedIn: (session: Sessi
   const [error, setError] = useState<string | undefined>();
   const [linkSent, setLinkSent] = useState(false);
   const [verifying, setVerifying] = useState(false);
+  // A link token whose verification never reached the server, held in memory.
+  const [retryToken, setRetryToken] = useState<string | undefined>();
 
   // undefined until the server answers, so the form never guesses.
   const [captchaNeeded, setCaptchaNeeded] = useState<boolean | undefined>();
@@ -140,17 +160,25 @@ export default function SignInPage({ onSignedIn }: { onSignedIn: (session: Sessi
     })();
   }, []);
 
-  // A token in the URL means the operator followed a one-time link.
-  useEffect(() => {
-    const token = new URLSearchParams(window.location.search).get("token");
-    if (!token) return;
-    void (async () => {
+  const verifyLink = useCallback(
+    async (token: string) => {
+      setRetryToken(undefined);
+      setError(undefined);
       setVerifying(true);
-      const response = await fetch("/api/auth/verify", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ token }),
-      });
+      let response: Response;
+      try {
+        response = await fetch("/api/auth/verify", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ token }),
+        });
+      } catch {
+        // The address no longer holds the token, so keep it for a retry.
+        setRetryToken(token);
+        setVerifying(false);
+        setError("The sign-in service could not be reached. Check your connection and try again.");
+        return;
+      }
       if (!response.ok) {
         const problem = (await response.json().catch(() => ({}))) as { detail?: string };
         setVerifying(false);
@@ -159,14 +187,19 @@ export default function SignInPage({ onSignedIn }: { onSignedIn: (session: Sessi
       }
       const body = (await response.json()) as { requestToken: string };
       requestToken = body.requestToken;
-      // Strip the token so it is not left in browser history.
-      window.history.replaceState({}, "", "/console");
       const session = await fetchSession();
       setVerifying(false);
       if (session) onSignedIn(session);
       else setError("Signed in, but the session could not be read.");
-    })();
-  }, [onSignedIn]);
+    },
+    [onSignedIn],
+  );
+
+  // A captured token means the operator followed a one-time link.
+  useEffect(() => {
+    const token = takeSignInToken();
+    if (token) void Promise.resolve(token).then(verifyLink);
+  }, [verifyLink]);
 
   async function submitPassword(event: FormEvent) {
     event.preventDefault();
@@ -271,6 +304,16 @@ export default function SignInPage({ onSignedIn }: { onSignedIn: (session: Sessi
               <p className="ef-signin-error" role="alert">
                 {error}
               </p>
+            )}
+
+            {retryToken && (
+              <button
+                className="ef-signin-secondary"
+                onClick={() => void verifyLink(retryToken)}
+                type="button"
+              >
+                Try the sign-in link again
+              </button>
             )}
 
             <form onSubmit={mode === "password" ? submitPassword : submitLink}>

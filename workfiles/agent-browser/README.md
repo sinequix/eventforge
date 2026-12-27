@@ -353,3 +353,11 @@ Reusable pattern: after enabling production auth, curl
 `/api/auth/config` on the console origin (not the API host) so you are testing
 the same-origin proxy and the cookie domain together. Confirm `captchaRequired`
 is true before calling the login form done.
+
+## 2026-12-27 — sign-in link retry and analytics routes
+
+- If the sign-in link cannot be verified because the request never reaches the server, the sign-in page shows an alert and a **Try the sign-in link again** button. The token is already gone from the address bar, so reloading does not retry.
+- `/console` and loopback hosts serve the document without the Ahrefs tag; public pages keep it in the static head.
+- Covered by unit tests only; not yet checked in a browser.
+
+Reusable pattern: on `/console`, expect no Ahrefs, PostHog or GA requests; on `https://eventforge.dev/`, expect the Ahrefs tag in the page source.
