@@ -2,6 +2,7 @@ import { Check, FileCode2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import type { ActionItem, DecisionFailure, ForgeItem } from "../api";
 import { useDialog } from "../use-dialog";
+import { decisionSummary } from "./DecisionHistory";
 import { formatDate } from "./format";
 
 type DecisionProps = {
@@ -157,6 +158,17 @@ export function ApprovalDialog({
                   <li key={item}>{item}</li>
                 ))}
               </ul>
+            )}
+          </div>
+        )}
+        {action.status !== "pending" && (
+          <div className="dialog-detail mt-4 rounded-lg p-4">
+            <p className="dim-text text-xs uppercase tracking-wider">Decision</p>
+            <p className="secondary-text mt-2 break-words text-sm">{decisionSummary(action)}</p>
+            {action.decisionReason && (
+              <p className="secondary-text mt-1 break-words text-sm">
+                Reason: {action.decisionReason}
+              </p>
             )}
           </div>
         )}

@@ -21,6 +21,7 @@ import {
 } from "./api";
 import { AuditPanel } from "./components/AuditPanel";
 import { Brand } from "./components/Brand";
+import { DecisionHistory } from "./components/DecisionHistory";
 import { ApprovalDialog, ForgeReviewDialog } from "./components/Dialogs";
 import { demoNotice } from "./components/demo-notice";
 import { EventFeed } from "./components/EventFeed";
@@ -450,6 +451,7 @@ export default function App() {
           <AuditPanel resource={resources.audit} />
         </section>
         <section className="mt-5 grid items-start gap-5 xl:grid-cols-2">
+          <DecisionHistory resource={resources.actions} onOpen={openAction} />
           <WorkflowsPanel resource={resources.workflows} />
           <MemoryPanel />
           <RuntimePanel health={resources.health} relay={resources.relay} />

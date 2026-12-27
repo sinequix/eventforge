@@ -318,6 +318,9 @@ const parseAction: Parser<ActionItem> = (value) => {
     expiresAt: optionalString(item.expiresAt, "action.expiresAt"),
     resources: item.resources === undefined ? undefined : parseResources(item.resources),
     eventId: optionalString(item.eventId, "action.eventId"),
+    reviewer: optionalString(item.reviewer, "action.reviewer"),
+    decisionReason: optionalString(item.decisionReason, "action.decisionReason"),
+    decidedAt: optionalString(item.decidedAt, "action.decidedAt"),
   };
 };
 const parseResources: Parser<NonNullable<ActionItem["resources"]>> = (value) => {
@@ -585,6 +588,9 @@ export type ActionItem = {
   expiresAt?: string;
   eventId?: string;
   resources?: { provider?: string; repository?: string };
+  reviewer?: string;
+  decisionReason?: string;
+  decidedAt?: string;
 };
 export type RunItem = {
   id: string;
