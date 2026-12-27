@@ -83,6 +83,10 @@ def is_uuid(value: str) -> bool:
     return bool(_UUID.match(value))
 
 
+def _workspace(plane: Plane, args: dict[str, Any]) -> str:
+    return str(args.get("workspaceId") or "").strip() or plane.settings.workspace_id
+
+
 def _query(path: str, params: dict[str, str]) -> str:
     clean = {key: value for key, value in params.items() if value}
     if not clean:
@@ -247,7 +251,7 @@ def list_events(plane: Plane, args: dict[str, Any]) -> str:
     if type(limit) is not int or limit < 1:
         limit = _LIST_DEFAULT
     limit = min(limit, _LIST_MAX)
-    workspace = str(args.get("workspaceId") or "").strip()
+    workspace = _workspace(plane, args)
     include = args.get("include_unverified_payload") is True
     try:
         events = _fetch(plane, "GET", _query("/events", {"workspaceId": workspace}))
@@ -313,7 +317,7 @@ _PROPOSAL_LIMIT = 2000
 def list_pending_actions(plane: Plane, args: dict[str, Any]) -> str:
     """Return action proposals that are waiting for a decision."""
 
-    workspace = str(args.get("workspaceId") or "").strip()
+    workspace = _workspace(plane, args)
     event_id = str(args.get("eventId") or "").strip()
     try:
         actions = _fetch(plane, "GET", _query("/actions", {"workspaceId": workspace}))
@@ -352,8 +356,7 @@ def list_pending_actions(plane: Plane, args: dict[str, Any]) -> str:
 
 
 def list_workflows(plane: Plane, args: dict[str, Any]) -> str:
-    workspace = str(args.get("workspaceId") or "").strip()
-    return _call(plane, "GET", _query("/workflows", {"workspaceId": workspace}))
+    return _call(plane, "GET", _query("/workflows", {"workspaceId": _workspace(plane, args)}))
 
 
 _PROVIDER = {"type": "string", "enum": ["github", "linear", "sentry"]}
@@ -503,7 +506,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "include_unverified_payload is true.",
             _object(
                 {
-                    "workspaceId": {**_WORKSPACE, "description": "Optional workspace filter."},
+                    "workspaceId": _WORKSPACE,
                     "include_unverified_payload": {
                         "type": "boolean",
                         "description": "Include digests of unverified and demo payloads. "
@@ -529,8 +532,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "Use the actionId with ef_approve_action.",
             _object(
                 {
-                    "workspaceId": {**_WORKSPACE, "description": "Optional workspace filter."},
-                    "eventId": {"type": "string", "description": "Optional event UUID filter."},
+                    "workspaceId": _WORKSPACE,
+                    "eventId":{"type": "string", "description": "Optional event UUID filter."},
                 },
                 [],
             ),
@@ -543,7 +546,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         _schema(
             "ef_list_workflows",
             "List configured workflows and their execution policy. Read-only.",
-            _object({"workspaceId": {**_WORKSPACE, "description": "Optional workspace filter."}}, []),
+            _object({"workspaceId": _WORKSPACE}, []),
         ),
         list_workflows,
         side_effect=False,

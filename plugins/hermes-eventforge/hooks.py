@@ -9,7 +9,7 @@ from typing import Any
 
 from .client import ControlPlaneError
 from .digest import event_digest
-from .plane import Plane, ready
+from .plane import Plane, ready, scoped
 from .prompt import (
     describe_action,
     describe_forge,
@@ -44,7 +44,7 @@ def pre_llm_call(plane: Plane, state: Any, **kwargs: Any) -> dict[str, str] | No
     del kwargs
     try:
         ready(plane)
-        events = plane.client.request("GET", "/events")
+        events = plane.client.request("GET", scoped(plane, "/events"))
     except Exception:
         return None
     if not isinstance(events, list):

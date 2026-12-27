@@ -275,7 +275,7 @@ class DecisionTest(PromptCase):
                 )
 
         real = client.ControlPlaneClient("http://127.0.0.1:4310")
-        with mock.patch.object(client, "_opener", _Opener):
+        with mock.patch.object(client, "_opener", lambda *_: _Opener()):
             with mock.patch.object(plugin, "open_plane", lambda ctx: make_plane(real)):
                 ctx = _Ctx()
                 plugin.register(ctx)

@@ -6,7 +6,7 @@ import json
 from typing import Any
 
 from .client import ControlPlaneError
-from .plane import Plane, ready
+from .plane import Plane, ready, scoped
 
 
 def handle_command(plane: Plane, raw_args: str) -> str:
@@ -49,7 +49,7 @@ def _status(plane: Plane) -> str:
 def _events(plane: Plane) -> str:
     try:
         ready(plane)
-        events = plane.client.request("GET", "/events")
+        events = plane.client.request("GET", scoped(plane, "/events"))
     except ControlPlaneError as exc:
         return f"EventForge events: unavailable. {exc}"
     if not isinstance(events, list):
@@ -72,7 +72,7 @@ def _events(plane: Plane) -> str:
 def _replay(plane: Plane, event_id: str) -> str:
     try:
         ready(plane)
-        events = plane.client.request("GET", "/events")
+        events = plane.client.request("GET", scoped(plane, "/events"))
     except ControlPlaneError as exc:
         return f"EventForge replay: unavailable. {exc}"
     runs = _optional(plane, "/runs")
@@ -148,7 +148,7 @@ def _optional(plane: Plane, path: str) -> Any:
     """Read a correlation source. A refused or failed read leaves that part out."""
 
     try:
-        return plane.client.request("GET", path)
+        return plane.client.request("GET", scoped(plane, path))
     except Exception:
         return []
 

@@ -13,7 +13,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from typing import Any
 
-from .plane import Plane
+from .plane import Plane, scoped
 
 # The whole lookup, not one socket read. A person is waiting for the prompt, and
 # Hermes blocks the tool if the hook outlives its own timeout.
@@ -85,8 +85,10 @@ def lookup(open_plane: Callable[[], Plane] | None, path: str, item_id: str) -> d
         return None
     try:
         # Opened here, on the hook's thread, where Hermes scopes the secret.
-        client = open_plane().client
+        plane = open_plane()
+        client = plane.client
         client.timeout = min(client.timeout, LOOKUP_SECONDS)
+        path = scoped(plane, path)
         found: list[Any] = []
 
         def _read() -> None:

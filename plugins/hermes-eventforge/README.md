@@ -29,7 +29,7 @@ A catalog or `--ref` install copies only `plugins/hermes-eventforge`. It does no
 
 ## Control plane
 
-The tools talk to `http://127.0.0.1:4310` unless `api_url` says otherwise. Plain HTTP is accepted only for loopback. A remote plane must be `https`, and its bearer token is the Hermes secret `EVENTFORGE_API_TOKEN`.
+The tools talk to `http://127.0.0.1:4310` unless `api_url` says otherwise. Requests to a loopback host (`127.0.0.1`, `localhost`, `::1`) never go through a proxy, whatever `HTTP_PROXY` or the system settings say, so the token stays on your machine. Other hosts use the proxy settings as usual. Reads (tools, injected events, and `/eventforge`) are limited to the `workspace_id` setting; a tool's `workspaceId` argument overrides it for that call. Plain HTTP is accepted only for loopback. A remote plane must be `https`, and its bearer token is the Hermes secret `EVENTFORGE_API_TOKEN`.
 
 Build the bundle from this repo. The plugin does not download it:
 
