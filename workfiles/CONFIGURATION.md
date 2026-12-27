@@ -275,7 +275,8 @@ taken, the app opens with a warning and without that service.
 
 While it runs, the app asks the control plane for pending approvals every 15
 seconds, shows their number on the dock badge, and notifies you of new ones with
-their title. Clicking the notification opens the console; it approves nothing.
+their title. Clicking the notification shows the window and asks the console to
+open that proposal; it approves nothing.
 
 ### Local control plane and console
 

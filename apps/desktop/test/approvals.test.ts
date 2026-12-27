@@ -29,6 +29,7 @@ describe("approval watcher", () => {
     for (let index = 0; index < 4; index += 1) await poll();
     expect(notify).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith({
+      proposalId: "a",
       title: "Title a",
       body: "3 new actions are waiting for your approval in EventForge.",
     });

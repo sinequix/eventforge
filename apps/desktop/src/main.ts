@@ -29,6 +29,8 @@ let daemonUnavailable: string | undefined;
 let approvalTimer: NodeJS.Timeout | undefined;
 let notification: Notification | undefined;
 const APPROVAL_POLL_MS = 15_000;
+// Proposal ids are UUIDs. Anything else from the control plane is not passed on.
+const PROPOSAL_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 // Only the main process needs the token, so it is removed from the environment to avoid
 // passing it on to renderer and helper processes.
 const apiToken = process.env.EVENTFORGE_API_TOKEN;
@@ -74,12 +76,12 @@ function watchApprovals(request: ControlPlaneRequest): void {
   const poll = createApprovalWatcher({
     request,
     setBadge: (pending) => app.setBadgeCount(pending),
-    notify: (content) => {
+    notify: ({ title, body, proposalId }) => {
       if (!Notification.isSupported()) return;
       // Held so that the click handler is not collected with the notification.
-      notification = new Notification(content);
-      // A click opens the console and nothing else: it decides no approval.
-      notification.on("click", () => void createWindow());
+      notification = new Notification({ title, body });
+      // A click shows the proposal and nothing else: it decides no approval.
+      notification.on("click", () => void openProposal(proposalId));
       notification.show();
     },
   });
@@ -143,6 +145,19 @@ async function createWindow(): Promise<void> {
 
   if (devUrl) await window.loadURL(new URL("/console", devUrl).toString());
   else await window.loadFile(rendererPath());
+}
+
+/** Shows the console and asks it to open one proposal. */
+async function openProposal(proposalId: string): Promise<void> {
+  await createWindow();
+  const window = mainWindow;
+  if (!window) return;
+  window.show();
+  if (!PROPOSAL_ID.test(proposalId)) return;
+  const send = () => window.webContents.send("eventforge:open-proposal", proposalId);
+  // The preload keeps the id until the console subscribes, but it must be loaded first.
+  if (window.webContents.isLoading()) window.webContents.once("did-finish-load", send);
+  else send();
 }
 
 /** A new window, because the preload reads the control plane address when it is created. */

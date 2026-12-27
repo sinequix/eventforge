@@ -6,7 +6,8 @@ const FALLBACK_TITLE = "Approval pending";
 export interface ApprovalWatcherOptions {
   request: ControlPlaneRequest;
   setBadge: (pending: number) => void;
-  notify: (notification: { title: string; body: string }) => void;
+  /** `proposalId` is the proposal the title names: a click opens it. */
+  notify: (notification: { title: string; body: string; proposalId: string }) => void;
 }
 
 /** The title is provider-influenced text: one line, no control or direction marks, bounded. */
@@ -54,9 +55,11 @@ export function createApprovalWatcher(options: ApprovalWatcherOptions): () => Pr
       const known = seen;
       const fresh = known ? pending.filter((action) => !known.has(action.id)) : [];
       seen = new Set([...(known ?? []), ...pending.map((action) => action.id)]);
-      if (fresh.length === 0) return;
+      const [first] = fresh;
+      if (!first) return;
       options.notify({
-        title: cleanTitle(fresh[0]?.title),
+        proposalId: first.id,
+        title: cleanTitle(first.title),
         body:
           fresh.length === 1
             ? "An action is waiting for your approval in EventForge."

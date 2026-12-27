@@ -50,7 +50,14 @@ vi.mock("electron", () => ({
     show = vi.fn();
   },
   BrowserWindow: class {
-    webContents = { setWindowOpenHandler: vi.fn(), on: vi.fn() };
+    webContents = {
+      setWindowOpenHandler: vi.fn(),
+      on: vi.fn(),
+      once: vi.fn(),
+      send: vi.fn(),
+      isLoading: () => false,
+    };
+    show = vi.fn();
     once = vi.fn();
     on = vi.fn();
     loadFile = vi.fn(async () => {});
@@ -171,7 +178,8 @@ describe("desktop startup", () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     await import("../src/main.js");
     await vi.waitFor(() => expect(state.setBadgeCount).toHaveBeenCalledWith(0));
-    state.actions = [{ id: "a", status: "pending", title: "Open a PR" }];
+    const id = "00000000-0000-4000-8000-000000000001";
+    state.actions = [{ id, status: "pending", title: "Open a PR" }];
     await vi.advanceTimersByTimeAsync(15_000);
     await vi.waitFor(() => expect(state.notifications).toHaveLength(1));
     expect(state.setBadgeCount).toHaveBeenLastCalledWith(1);
@@ -181,6 +189,10 @@ describe("desktop startup", () => {
     Object.assign(state.instance ?? {}, { focus, isMinimized: () => false });
     state.notifications[0]?.click?.();
     expect(focus).toHaveBeenCalled();
+    const { webContents } = state.instance as { webContents: { send: ReturnType<typeof vi.fn> } };
+    await vi.waitFor(() =>
+      expect(webContents.send.mock.calls).toEqual([["eventforge:open-proposal", id]]),
+    );
     expect(vi.mocked(fetch).mock.calls).toHaveLength(requests);
   });
 
