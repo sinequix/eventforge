@@ -1,5 +1,6 @@
 import { handleAuth } from "./auth-routes.js";
 import { encryptPayload, sha256, verifyHmac } from "./crypto.js";
+import { handleHostedApi, receiveWebhook, webhookTarget, webhooksEnabled } from "./hosted-plane.js";
 import { retentionMode, runRetention } from "./retention.js";
 import {
   DELIVERY_LEASE_MS,
@@ -8,6 +9,7 @@ import {
   retryState,
 } from "@eventforge/core";
 export { SessionAuthority, authorityObjectName, sessionAuthorityFor } from "./session-authority.js";
+export { WorkspacePlane } from "./workspace-plane.js";
 
 type IngestMessage = {
   deliveryId: string;
@@ -731,7 +733,7 @@ export default {
           ok: true,
           service: "eventforge-cloud",
           environment: env.ENVIRONMENT,
-          ingress: String(env.PUBLIC_INGRESS_ENABLED) === "true" ? "enabled" : "gated",
+          ingress: webhooksEnabled(env) ? "enabled" : "gated",
         });
       if (
         (surface === "hooks" || surface === "preview") &&
@@ -741,6 +743,11 @@ export default {
         return await ingestCanary(request, env);
       if ((surface === "api" || surface === "preview") && url.pathname.startsWith("/api/auth/"))
         return await handleAuth(request, env, url, ctx);
+      if ((surface === "api" || surface === "preview") && url.pathname.startsWith("/api/v1/"))
+        return await handleHostedApi(request, env, url);
+      const webhook =
+        surface === "hooks" || surface === "preview" ? webhookTarget(url.pathname) : undefined;
+      if (webhook) return await receiveWebhook(request, env, webhook);
 
       if ((surface === "api" || surface === "preview") && url.pathname.startsWith("/v1/"))
         return problem(
@@ -958,9 +965,11 @@ export default {
     }
   },
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    const tasks: Promise<unknown>[] = [publishOutbox(env), reconcileDeliveries(env)];
-    const retention = retentionMode(env);
-    if (retention) tasks.push(runRetention(env, retention, controller.scheduledTime));
+    const tasks: Promise<unknown>[] = [
+      publishOutbox(env),
+      reconcileDeliveries(env),
+      runRetention(env, retentionMode(env), controller.scheduledTime),
+    ];
     // All are waited for, so one failure cannot cut the others short.
     ctx.waitUntil(
       Promise.allSettled(tasks).then((results) => {

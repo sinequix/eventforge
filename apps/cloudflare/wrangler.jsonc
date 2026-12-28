@@ -25,6 +25,15 @@
     // no effect if it leaks into env.production.
     "AUTH_CAPTCHA_DISABLED": "true",
     "AUTH_CONSOLE_ORIGIN": "https://eventforge.dev",
+    // Limits of the hosted service. See workfiles/HOSTED_SERVICE.md. A missing or
+    // unreadable limit counts as zero.
+    "HOSTED_WEBHOOKS_ENABLED": "true",
+    "SIGNUP_ENABLED": "true",
+    "SIGNUP_DAILY_LIMIT": "200",
+    "AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    "AI_DAILY_RUN_LIMIT": "500",
+    "AI_WORKSPACE_RUN_LIMIT": "20",
+    "WORKSPACE_EVENT_LIMIT": "1000",
   },
   "secrets": {
     "required": ["CANARY_WEBHOOK_SECRET", "PAYLOAD_MASTER_KEY", "WAITLIST_RATE_LIMIT_SECRET"],
@@ -47,10 +56,17 @@
   // Hosted sign-in sends verification links through Cloudflare Email Sending.
   // mail.eventforge.dev is onboarded for sending on this account.
   "send_email": [{ "name": "EMAIL" }],
+  "ai": { "binding": "AI" },
   "durable_objects": {
-    "bindings": [{ "name": "IDENTITY_AUTHORITY", "class_name": "SessionAuthority" }],
+    "bindings": [
+      { "name": "IDENTITY_AUTHORITY", "class_name": "SessionAuthority" },
+      { "name": "WORKSPACE_PLANE", "class_name": "WorkspacePlane" },
+    ],
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SessionAuthority"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["SessionAuthority"] },
+    { "tag": "v2", "new_sqlite_classes": ["WorkspacePlane"] },
+  ],
   "queues": {
     "producers": [{ "binding": "INGEST_QUEUE", "queue": "eventforge-ingest-preview" }],
     "consumers": [
@@ -81,8 +97,18 @@
         "CANARY_ENVIRONMENT_ID": "00000000-0000-4000-8000-000000000001",
         "AUTH_MAIL_FROM": "no-reply@mail.eventforge.dev",
         "AUTH_CONSOLE_ORIGIN": "https://eventforge.dev",
+        // Limits of the hosted service. See workfiles/HOSTED_SERVICE.md. A missing or
+        // unreadable limit counts as zero.
+        "HOSTED_WEBHOOKS_ENABLED": "true",
+        "SIGNUP_ENABLED": "true",
+        "SIGNUP_DAILY_LIMIT": "200",
+        "AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        "AI_DAILY_RUN_LIMIT": "500",
+        "AI_WORKSPACE_RUN_LIMIT": "20",
+        "WORKSPACE_EVENT_LIMIT": "1000",
       },
       "send_email": [{ "name": "EMAIL" }],
+      "ai": { "binding": "AI" },
       "secrets": {
         "required": [
           "CANARY_WEBHOOK_SECRET",
@@ -107,7 +133,10 @@
       ],
       "r2_buckets": [{ "binding": "PAYLOADS", "bucket_name": "eventforge-payloads-production" }],
       "durable_objects": {
-        "bindings": [{ "name": "IDENTITY_AUTHORITY", "class_name": "SessionAuthority" }],
+        "bindings": [
+          { "name": "IDENTITY_AUTHORITY", "class_name": "SessionAuthority" },
+          { "name": "WORKSPACE_PLANE", "class_name": "WorkspacePlane" },
+        ],
       },
       "queues": {
         "producers": [{ "binding": "INGEST_QUEUE", "queue": "eventforge-ingest-production" }],

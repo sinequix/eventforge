@@ -184,6 +184,10 @@ describe("retention cleanup", () => {
       ["email_challenges", 2],
       ["sessions", 1],
       ["deliveries", 1],
+      ["session_mfa", 0],
+      ["signup_attempts", 0],
+      ["daily_usage", 0],
+      ["identity_signups", 0],
     ]);
   });
 
@@ -261,7 +265,14 @@ describe("retention cleanup", () => {
     expect(console.error).toHaveBeenCalledWith(
       expect.stringContaining('"table":"email_challenges"'),
     );
-    expect(lines().map(({ table }) => table)).toEqual(["sessions", "deliveries"]);
+    expect(lines().map(({ table }) => table)).toEqual([
+      "sessions",
+      "deliveries",
+      "session_mfa",
+      "signup_attempts",
+      "daily_usage",
+      "identity_signups",
+    ]);
     expect(snapshot().sessions).toEqual(["active"]);
     expect(send).toHaveBeenCalledOnce();
   });
