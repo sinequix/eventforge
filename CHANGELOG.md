@@ -3,10 +3,27 @@
 Item codes (CORE2, SITE3…) refer to `workfiles/KILLER_FEATURES_BACKLOG.md` and, for the second round,
 `workfiles/KILLER_FEATURES_BACKLOG_2.md`.
 
-## Unreleased: tested together, not deployed
+## Unreleased: hosted data, sign-up and approvals
 
-These changes are on `integration/killer-features`. All automated suites pass on the combined branch.
-What still needs a person, a real account, a browser or a cluster is under "Still to test".
+The hosted console works with real data. The contract is in `workfiles/HOSTED_SERVICE.md`.
+
+- Each workspace keeps its events, investigations, proposals, connector drafts and audit trail in its
+  own Durable Object, behind `/api/v1/*`.
+- Signed GitHub, Linear and Sentry webhooks arrive at a connection the owner creates in the console.
+- Investigations run on Workers AI, with a daily limit per workspace and one for the whole service.
+  Investigations of real deliveries are read-only. Only the bundled demo produces a proposal, and
+  approving it executes nothing.
+- Anyone can create an account with an email address, and delete it with its data.
+- Decisions, workflow changes and policy changes need a recent code from an authenticator app.
+- Sign-in links have a daily limit per address and for the whole service. New accounts together can
+  use at most half of the day's links and investigations.
+- Unconfirmed sign-ups are removed after seven days.
+- Before deploying: apply control migration `0008_hosted_service.sql`.
+
+## 2026-12-27: second round of features
+
+Merged to `master`; the state service, API and site are deployed. What still needs a person, a real
+account, a browser or a cluster is under "Still to test".
 
 ### Changes that need action when upgrading
 

@@ -23,9 +23,10 @@ The repository's local demo mode is the currently supported evaluation surface. 
 - Hosted sessions and tokens are opaque identifiers. Every hosted request checks
   the strongly consistent session authority; no offline JWT can outlive a role,
   membership, factor, recovery, or session revocation.
-- Owner and Admin access requires an enrolled passkey or TOTP factor. Privileged
-  operations require a factor proof no older than 15 minutes; normal activity
-  never extends that window.
+- On the hosted service today, reading and managing connections need only the session. Decisions,
+  workflow changes and policy changes need a TOTP code no older than 15 minutes, whatever the role;
+  normal activity never extends that window. Passkeys are not available yet, so the WebAuthn rules
+  below and a factor for every Owner and Admin sign-in are requirements for later.
 - WebAuthn registration and authentication are bound to the production origin,
   RP ID, current account, server challenge, and signature counter. User
   verification is required and credential backup state is retained for review.
