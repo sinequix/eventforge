@@ -26,12 +26,14 @@
     "AUTH_CAPTCHA_DISABLED": "true",
     "AUTH_CONSOLE_ORIGIN": "https://eventforge.dev",
     // Limits of the hosted service. See workfiles/HOSTED_SERVICE.md. A missing or
-    // unreadable limit counts as zero.
+    // unreadable limit counts as zero. Preview is public and has no captcha, so
+    // sign-up stays closed there and its limits are low.
     "HOSTED_WEBHOOKS_ENABLED": "true",
-    "SIGNUP_ENABLED": "true",
-    "SIGNUP_DAILY_LIMIT": "200",
+    "SIGNUP_ENABLED": "false",
+    "SIGNUP_DAILY_LIMIT": "10",
+    "MAIL_DAILY_LIMIT": "20",
     "AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-    "AI_DAILY_RUN_LIMIT": "500",
+    "AI_DAILY_RUN_LIMIT": "20",
     "AI_WORKSPACE_RUN_LIMIT": "20",
     "WORKSPACE_EVENT_LIMIT": "1000",
   },
@@ -102,6 +104,7 @@
         "HOSTED_WEBHOOKS_ENABLED": "true",
         "SIGNUP_ENABLED": "true",
         "SIGNUP_DAILY_LIMIT": "200",
+        "MAIL_DAILY_LIMIT": "1000",
         "AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
         "AI_DAILY_RUN_LIMIT": "500",
         "AI_WORKSPACE_RUN_LIMIT": "20",
