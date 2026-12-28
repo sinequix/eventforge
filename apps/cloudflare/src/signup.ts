@@ -14,7 +14,7 @@ export function signupEnabled(env: AuthEnv): boolean {
 }
 
 /** Unset means the default. A value that is not a whole number allows none. */
-function dailyLimit(env: AuthEnv): number {
+export function signupLimit(env: Pick<AuthEnv, "SIGNUP_DAILY_LIMIT">): number {
   const value = env.SIGNUP_DAILY_LIMIT?.trim();
   if (!value) return DEFAULT_DAILY_LIMIT;
   return /^\d+$/.test(value) ? Number(value) : 0;
@@ -48,7 +48,7 @@ export async function reserveSignup(
       ago(HOUR_MS),
       SIGNUP_HOURLY_LIMIT,
       ago(24 * HOUR_MS),
-      dailyLimit(env),
+      signupLimit(env),
     )
     .run();
   return Number(stored.meta.changes ?? 0) > 0;

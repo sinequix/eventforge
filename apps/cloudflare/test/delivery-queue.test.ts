@@ -39,6 +39,7 @@ function setup() {
         workspace_id: "workspace-1",
         status: installation.status,
       }),
+      all: async () => ({ results: [] }),
     }),
   };
   const send = vi.fn(async (_body: { deliveryId: string }) => undefined);

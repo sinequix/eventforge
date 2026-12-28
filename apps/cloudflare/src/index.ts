@@ -1,6 +1,7 @@
 import { handleAuth } from "./auth-routes.js";
 import { encryptPayload, sha256, verifyHmac } from "./crypto.js";
 import { handleHostedApi, receiveWebhook, webhookTarget, webhooksEnabled } from "./hosted-plane.js";
+import { alertOnLimits, type AlertEnv } from "./limit-alerts.js";
 import { retentionMode, runRetention } from "./retention.js";
 import {
   DELIVERY_LEASE_MS,
@@ -969,6 +970,7 @@ export default {
       publishOutbox(env),
       reconcileDeliveries(env),
       runRetention(env, retentionMode(env), controller.scheduledTime),
+      alertOnLimits(env as unknown as AlertEnv),
     ];
     // All are waited for, so one failure cannot cut the others short.
     ctx.waitUntil(

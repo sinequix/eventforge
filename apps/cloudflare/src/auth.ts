@@ -45,7 +45,7 @@ export const DAILY_LINKS = 20;
 const DEFAULT_MAIL_LIMIT = 1_000;
 
 /** Unset means the default. A value that is not a whole number allows none. */
-function mailLimit(env: AuthEnv): number {
+export function mailLimit(env: Pick<AuthEnv, "MAIL_DAILY_LIMIT">): number {
   const value = env.MAIL_DAILY_LIMIT?.trim();
   if (!value) return DEFAULT_MAIL_LIMIT;
   return /^\d+$/.test(value) ? Number(value) : 0;
