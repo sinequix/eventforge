@@ -276,6 +276,30 @@ describe("investigations", () => {
     expect(await list(plane, "/audit")).toHaveLength(audit);
   });
 
+  it("judges a real delivery without notes from earlier runs, however they are marked", async () => {
+    const { open, state, sqlite } = planeHarness({
+      ai: async () => ({ response: { ...MODEL_ANSWER.response, summary: "PLANTED test failure" } }),
+    });
+    const first = await open();
+    await first.deliver(WORKSPACE, failedCheck("a".repeat(40)));
+    await first.alarm();
+    const { body } = await call(first, "GET /memory", undefined, { query: { q: "planted" } });
+    expect(body).toMatchObject([{ text: "PLANTED test failure", origin: "unverified" }]);
+    // As records written before this rule are.
+    const marked = sqlite
+      .prepare(
+        "update records set body = json_set(body, '$.origin', 'verified') where collection like 'memor%'",
+      )
+      .run();
+    expect(marked.changes).toBe(1);
+
+    const second = await open();
+    await second.deliver(WORKSPACE, failedCheck("b".repeat(40)));
+    await second.alarm();
+    expect(state.calls).toHaveLength(2);
+    expect(JSON.stringify(state.calls[1])).not.toContain("PLANTED");
+  });
+
   it("records a failure without the model's error text", async () => {
     const { open } = planeHarness({ ai: async () => Promise.reject(new Error("internal detail")) });
     const plane = await open();

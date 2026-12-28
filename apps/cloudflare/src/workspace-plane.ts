@@ -486,13 +486,17 @@ export class WorkspacePlane extends DurableObject<Env> {
         );
         return;
       }
-      // A verified event is never judged with notes that anything else could have written.
-      const memories = this.#store.memory
-        .query(event.workspaceId, event.projectId, JSON.stringify(event.payload), {
-          limit: 5,
-          verifiedOnly: event.signatureStatus === "verified",
-        })
-        .map((memory) => memory.text);
+      // Every note here is a model's summary of text that third parties wrote. A signature
+      // proves who sent that text, not that it is true, so a real delivery is judged
+      // without notes. Older records marked "verified" are covered by this too.
+      const memories =
+        event.signatureStatus === "verified"
+          ? []
+          : this.#store.memory
+              .query(event.workspaceId, event.projectId, JSON.stringify(event.payload), {
+                limit: 5,
+              })
+              .map((memory) => memory.text);
       const findings = await this.#limited(
         runId,
         investigate(ai, model, { event, workflow, memories }),
@@ -545,7 +549,8 @@ export class WorkspacePlane extends DurableObject<Env> {
       projectId: event.projectId,
       text: findings.summary,
       tags: [event.provider, event.topic, "agent-summary"],
-      origin: event.signatureStatus === "verified" ? "verified" : "unverified",
+      // Written by the model, whatever the signature of the event.
+      origin: "unverified",
     });
     const proposal = this.#proposalFor(event, workflow, findings);
     if (proposal) this.#store.addAction(proposal);

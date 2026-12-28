@@ -17,6 +17,8 @@ open.
   answer is sent.
 - An alarm of the object runs investigations on Workers AI, within a daily limit per workspace and one
   for the whole service. An investigation calls no tool and writes nowhere but its own record.
+  Provider deliveries are investigated without the summaries of earlier runs: those repeat text that
+  third parties wrote, so they are kept as unverified.
 - Investigations of provider deliveries are read-only and never lead to a proposal. The bundled demo
   does, so a team can see how a decision works.
 - Approving a proposal records the decision. Nothing executes it.
@@ -88,6 +90,11 @@ Errors keep that surface's `application/problem+json` shape, with `code` and `de
 In its first seven days a workspace gets 5 investigations a day, and all new accounts together can use
 at most half of the investigations and half of the links, so opening many accounts cannot leave the
 others without. One address gets at most 20 links a day.
+
+The scheduled job checks the limits of the whole service every five minutes: sign-ups, investigations,
+links, and the half that new accounts may use. At 80% and again at 100% it logs `daily_limit_alert`,
+once a day per limit, and emails `OPERATOR_ALERT_EMAIL` if that is set. On an alert, look at who is
+using the service before raising a limit. `SIGNUP_ENABLED` closes sign-up.
 
 A webhook body is at most 512 KB. Records are kept 30 days, and older ones go earlier when a workspace
 holds more than 16 MB. A workspace has at most 10 webhook connections. `HOSTED_WEBHOOKS_ENABLED`

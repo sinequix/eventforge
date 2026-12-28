@@ -327,8 +327,11 @@ Set in `apps/cloudflare/wrangler.jsonc`. A missing or unreadable limit counts as
 - `SIGNUP_DAILY_LIMIT`, `MAIL_DAILY_LIMIT` (unset means 200 and 1000), `AI_DAILY_RUN_LIMIT`, `AI_WORKSPACE_RUN_LIMIT`, `WORKSPACE_EVENT_LIMIT`: see
   [the hosted service](HOSTED_SERVICE.md).
 
-Two variables of the hosted API Worker are unset, and therefore off:
+Three settings of the hosted API Worker are unset, and therefore off:
 
+- `OPERATOR_ALERT_EMAIL`: where alerts about daily limits are sent. Unset, they are only logged. This
+  repository is public, so set it as a secret:
+  `npx wrangler secret put OPERATOR_ALERT_EMAIL --env production`.
 - `SECURITY_NOTIFICATION_EMAILS`: only the exact value `true` sends an email after a password change.
 - `RETENTION_CLEANUP`: `report` counts expired rows and `delete` removes them. See
   [the delivery runbook](DURABLE_DELIVERY_RUNBOOK.md). Unset, only unconfirmed sign-ups (7 days),

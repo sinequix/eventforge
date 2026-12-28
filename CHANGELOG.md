@@ -3,7 +3,14 @@
 Item codes (CORE2, SITE3…) refer to `workfiles/KILLER_FEATURES_BACKLOG.md` and, for the second round,
 `workfiles/KILLER_FEATURES_BACKLOG_2.md`.
 
-## Unreleased: reloading keeps the session
+## Unreleased: memory and limit alerts
+
+- Hosted investigations of real deliveries no longer read the summaries of earlier runs, and those
+  summaries are kept as unverified. They repeat text that third parties wrote.
+- An alert is logged, and emailed if `OPERATOR_ALERT_EMAIL` is set, when a daily limit of the whole
+  service reaches 80% and 100%.
+
+## Reloading keeps the session
 
 - Reloading the console no longer signs the user out. The request token is kept in the session storage
   of that tab, and the server still needs it together with the session cookie. Public pages drop it
