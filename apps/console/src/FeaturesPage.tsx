@@ -43,13 +43,13 @@ const MATURITY: Record<Maturity, { label: string; blurb: string; icon: typeof Ci
   available: {
     label: "Available",
     blurb:
-      "Exposed by the self-hosted control plane or the local MCP server today. The hosted cloud keeps public ingress fail-closed, so this means self-host, not managed service.",
+      "Usable today in the self-hosted control plane, the local MCP server or the hosted console. The hosted console offers a smaller set than self-host, and its investigations of real events are read-only.",
     icon: CircleCheck,
   },
   foundation: {
     label: "Foundation",
     blurb:
-      "Contracts, schemas and fail-closed gates are implemented and tested. Hosted operation is not wired yet, so the capability stays closed until it is.",
+      "Contracts, schemas and fail-closed gates are implemented and tested. The capability is not offered yet, so it stays closed until it is.",
     icon: BadgeCheck,
   },
   planned: {
@@ -115,7 +115,7 @@ const stages: Stage[] = [
       },
       {
         title: "Additional demand sources",
-        text: "GitLab Cloud, Jira Cloud and Datadog event matrices with closed readiness records. No provider is enabled; hosted ingress stays fail-closed until each one has its own evidence.",
+        text: "GitLab Cloud, Jira Cloud and Datadog event matrices with closed readiness records. None of these providers is enabled, self-hosted or hosted, until each one has its own evidence.",
         icon: Globe2,
         maturity: "foundation",
       },
@@ -136,9 +136,9 @@ const stages: Stage[] = [
       },
       {
         title: "Workspace and account identity",
-        text: "Hosted identity with a session authority and workspace lifecycle, scoped so one tenant's evidence is never readable by another. Gated with hosted ingress.",
+        text: "Hosted identity with a session authority and workspace lifecycle, scoped so one tenant's evidence is never readable by another. Anyone can create an account in the hosted console.",
         icon: Users,
-        maturity: "foundation",
+        maturity: "available",
       },
       {
         title: "Incident correlation",
@@ -314,7 +314,7 @@ export default function FeaturesPage() {
       <SiteHeader>
         <a href="/#problem">Why</a>
         <a href="/#pricing">Pricing</a>
-        <a href="/#waitlist">Waitlist</a>
+        <a href="/#waitlist">Updates</a>
         <a href="/#install">Install</a>
         <a href={GITHUB_REPOSITORY} rel="noreferrer noopener" target="_blank">
           GitHub
@@ -459,6 +459,8 @@ export default function FeaturesPage() {
           <a href="/#pricing">Pricing</a>
           <a href="/walkthrough">Walkthrough</a>
           <a href="/ai-info">AI Info</a>
+          <a href="/privacy">Privacy</a>
+          <a href="/terms">Terms</a>
           <a href={GITHUB_REPOSITORY} rel="noreferrer noopener" target="_blank">
             GitHub
           </a>

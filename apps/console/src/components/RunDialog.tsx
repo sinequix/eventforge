@@ -1,6 +1,7 @@
 import { X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ActionItem, EventItem, RunItem } from "../api";
+import { useApi } from "../api-context";
 import { useDialog } from "../use-dialog";
 import { formatDate, runStatus } from "./format";
 
@@ -41,6 +42,7 @@ export function RunDialog({
   cancelling,
   cancelFailure,
 }: Props) {
+  const { hosted } = useApi();
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [reason, setReason] = useState("");
   const reasonField = useRef<HTMLTextAreaElement>(null);
@@ -117,7 +119,7 @@ export function RunDialog({
         )}
         {run.threadId && (
           <p className="thread-id mt-4 break-all font-mono text-[11px]">
-            Codex thread · {run.threadId}
+            {hosted ? "Thread" : "Codex thread"} · {run.threadId}
           </p>
         )}
         {retryFailure && (
@@ -169,7 +171,7 @@ export function RunDialog({
           <p className="muted-text mt-4 text-sm">
             {blocked
               ? "Another investigation of this event is already queued or running."
-              : "Retrying starts a new investigation and uses one run from the hourly agent-run quota."}
+              : `Retrying starts a new investigation and uses one run from the ${hosted ? "daily investigation limit" : "hourly agent-run quota"}.`}
           </p>
         )}
         <div className="mt-6 flex flex-wrap justify-end gap-3">

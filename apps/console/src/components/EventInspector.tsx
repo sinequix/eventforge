@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import type { ActionItem, AuditItem, EventItem, RunItem } from "../api";
+import { useApi } from "../api-context";
 import { useDialog } from "../use-dialog";
 import { formatDate, runStatus } from "./format";
 
@@ -45,7 +46,11 @@ function idOf(item: string | { id: string }): string {
 export function EventInspector({ event, runs, actions, audit, onClose }: Props) {
   const dialogRef = useDialog(onClose);
   const linked = linkedToEvent(event, runs, actions, audit);
-  const trusted = TRUST[event.signatureStatus];
+  const { hosted } = useApi();
+  const trusted =
+    hosted && event.signatureStatus === "demo"
+      ? "Demo event with made-up sample data. It did not come from a provider."
+      : TRUST[event.signatureStatus];
   const facts: Array<[string, string | undefined]> = [
     ["Repository", event.repository],
     ["Occurred", event.occurredAt && formatDate(event.occurredAt)],

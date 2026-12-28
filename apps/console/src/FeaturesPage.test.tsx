@@ -49,8 +49,7 @@ it("states a status on every capability so none reads as implicitly shipped", ()
 // The page's value depends on the labels being conservative. A capability with no
 // exposed route must not read as usable, so guard the specific ones that were
 // corrected after checking the routing table: replay has no route, durable
-// delivery ships behind a disabled flag, and hosted identity is gated with
-// hosted ingress.
+// delivery ships behind a disabled flag.
 it("does not advertise capabilities that nothing exposes yet as available", () => {
   const { container, cleanup } = render();
   const statusOf = (heading: string) => {
@@ -62,17 +61,20 @@ it("does not advertise capabilities that nothing exposes yet as available", () =
   };
   expect(statusOf("Replay with audit")).toContain("Foundation");
   expect(statusOf("Durable delivery queue")).toContain("Foundation");
-  expect(statusOf("Workspace and account identity")).toContain("Foundation");
   cleanup();
 });
 
-// workfiles/STATUS.md lists what is supported now. These are not in it.
-it("keeps Available to what STATUS.md supports", () => {
+// workfiles/STATUS.md lists what is supported now, and hosted accounts are open.
+it("keeps Available to what can be used today", () => {
   const { container, cleanup } = render();
   const available = [...container.querySelectorAll(".ef-feature")]
     .filter((card) => card.querySelector(".ef-maturity--available"))
     .map((card) => card.querySelector("h3")?.textContent);
-  expect(available).toEqual(["Signed webhook ingress", "Event inbox and issue review"]);
+  expect(available).toEqual([
+    "Signed webhook ingress",
+    "Event inbox and issue review",
+    "Workspace and account identity",
+  ]);
   cleanup();
 });
 
@@ -80,12 +82,12 @@ it("scopes the Available claim to self-host rather than the managed service", ()
   const { container, cleanup } = render();
   const legend = container.querySelector(".ef-maturity-key");
   expect(legend).not.toBeNull();
-  // The hosted cloud runs with PUBLIC_INGRESS_ENABLED=false in production, so an
-  // unqualified "Available" would read as a managed-service promise the product
-  // does not keep. This asserts the qualifier survives future copy edits.
+  // The hosted console does less than a self-hosted install, so an unqualified
+  // "Available" would promise more than it does.
   const available = legend?.querySelector(".ef-maturity--available")?.textContent ?? "";
   expect(available).toContain("self-host");
-  expect(available).toContain("fail-closed");
+  expect(available).toContain("smaller set");
+  expect(available).toContain("read-only");
   cleanup();
 });
 

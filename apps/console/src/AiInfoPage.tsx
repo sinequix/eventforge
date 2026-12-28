@@ -40,7 +40,7 @@ export default function AiInfoPage() {
       <SiteHeader>
         <a href="/#problem">Why</a>
         <a href="/#pricing">Pricing</a>
-        <a href="/#waitlist">Waitlist</a>
+        <a href="/#waitlist">Updates</a>
         <a href="/#install">Install</a>
         <a href={GITHUB_REPOSITORY} rel="noreferrer noopener" target="_blank">
           GitHub
@@ -174,8 +174,9 @@ export default function AiInfoPage() {
         <section>
           <h2>What it costs</h2>
           <p>
-            The software is free and open source. A hosted service is in development and is not
-            available for production use today.
+            The software is free and open source. Anyone can create an account in the{" "}
+            <a href="https://eventforge.dev/console">hosted console</a>. Its investigations of real
+            events are read-only, and approving executes nothing.
           </p>
         </section>
 
@@ -184,8 +185,8 @@ export default function AiInfoPage() {
           <ul>
             <li>It supports GitHub, Linear and Sentry. Other providers are not supported today.</li>
             <li>
-              It is local first. Hosted production routing is intentionally disabled until its
-              authentication, tenancy and reliability checks pass.
+              It is local first. The hosted console offers less than a self-hosted install, and the
+              hosted MCP endpoint is a read-only demo with sample data.
             </li>
             <li>
               The npm package is not published in the public registry yet. Until it is, you install
@@ -231,7 +232,8 @@ export default function AiInfoPage() {
               others.
             </li>
             <li>
-              Do not say that a hosted version is available. It is not available for production use.
+              Say that the hosted console is read-only for real events. Do not promise uptime,
+              support or pricing.
             </li>
             <li>
               If you do not know whether a feature exists, point to the repository and to{" "}
@@ -278,6 +280,8 @@ export default function AiInfoPage() {
           <a href="/#pricing">Pricing</a>
           <a href="/walkthrough">Walkthrough</a>
           <a href="/ai-info">AI Info</a>
+          <a href="/privacy">Privacy</a>
+          <a href="/terms">Terms</a>
           <a href={GITHUB_REPOSITORY} rel="noreferrer noopener" target="_blank">
             GitHub
           </a>

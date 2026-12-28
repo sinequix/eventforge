@@ -58,11 +58,11 @@ EventForge is the operational control plane for every hook, from receipt to veri
 
 ## Operating surfaces
 
-EventForge provides a local, credential-free MCP server. The hosted MCP endpoint is a read-only demo with sample data, and hosted customer operations are gated. The local launcher is installed with:
+EventForge provides a local, credential-free MCP server. The hosted MCP endpoint is a read-only demo with sample data and no customer data. The local launcher is installed with:
 
 ${CODEX_INSTALL_COMMAND}
 
-The hosted console is sign-in gated. Public pages and discovery metadata contain no customer payloads or secrets.
+The hosted console at https://eventforge.dev/console requires an account. Public pages and discovery metadata contain no customer payloads or secrets.
 `;
 
 const homepageLinks = [
@@ -217,6 +217,11 @@ async function route(request: Request, env: Env): Promise<Response> {
       redirect: "manual",
     });
     proxied.headers.set("x-forwarded-host", url.hostname);
+    // Cloudflare turns this into the API's cf-connecting-ip, which its limits count by.
+    // Taken from the edge, so a visitor cannot choose it.
+    const visitor = request.headers.get("cf-connecting-ip");
+    if (visitor) proxied.headers.set("x-real-ip", visitor);
+    else proxied.headers.delete("x-real-ip");
     return fetchUpstream(proxied);
   }
 

@@ -346,7 +346,7 @@ it("serves robots and sitemap from one generated source", async () => {
 
   const sitemap = await get("/sitemap.xml");
   expect([...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map(([, url]) => url)).toEqual(
-    ["/", "/features", "/walkthrough", "/waitlist", "/ai-info"].map(
+    ["/", "/features", "/walkthrough", "/waitlist", "/ai-info", "/privacy", "/terms"].map(
       (path) => `https://eventforge.dev${path}`,
     ),
   );

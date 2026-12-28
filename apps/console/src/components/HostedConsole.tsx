@@ -1,28 +1,45 @@
-import { useState } from "react";
-import { Lock, Terminal } from "lucide-react";
+import { useCallback, useState } from "react";
+import App from "../App";
+import { ApiContext } from "../api-context";
+import { createHostedApi } from "../hosted-api";
+import { getRequestToken, type Session } from "../SignInPage";
 import { accountApi } from "./account-api";
 import { AccountDialog } from "./AccountDialog";
-import { Brand } from "./Brand";
-import { ThemeControl } from "./ThemeControl";
-import { Panel } from "./ui";
+import { useMfaGate } from "./use-mfa-gate";
 
-const RUN_LOCALLY = `git clone https://github.com/sinequix/eventforge.git
-cd eventforge
-cp .env.example .env
-pnpm install --frozen-lockfile
-pnpm dev            # control plane, http://localhost:4310
-pnpm dev:console    # second terminal, http://localhost:5173`;
+export const SESSION_ENDED = "Your session ended. Sign in again.";
 
-/**
- * What a hosted sign-in sees. The hosted API serves no control-plane data to
- * this console, so nothing here requests or polls any.
- */
-export function HostedConsole({ onSignedOut }: { onSignedOut: () => void }) {
+/** The console after a hosted sign-in, talking to `/api/v1` on this origin. */
+export function HostedConsole({
+  session,
+  signedInByLink,
+  onSessionChange,
+  onSignedOut,
+}: {
+  session: Session;
+  signedInByLink?: boolean;
+  /** Something about the session changed, such as its authenticator. */
+  onSessionChange: () => void;
+  /** The reason, when the user did not ask to leave. */
+  onSignedOut: (reason?: string) => void;
+}) {
   const [accountOpen, setAccountOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<string>();
+  const [offerPassword, setOfferPassword] = useState(Boolean(signedInByLink));
+  const { require: requireSecondFactor, dialog } = useMfaGate(onSessionChange);
 
-  const signOut = async () => {
+  // One client for the life of this sign-in: the dashboard restarts if it changes.
+  // `onSignedOut` is therefore taken from the first render, and must be stable.
+  const [client] = useState(() =>
+    createHostedApi({
+      getToken: getRequestToken,
+      onUnauthenticated: () => onSignedOut(SESSION_ENDED),
+      requireSecondFactor,
+    }),
+  );
+
+  const signOut = useCallback(async () => {
     setSigningOut(true);
     setError(undefined);
     try {
@@ -32,57 +49,74 @@ export function HostedConsole({ onSignedOut }: { onSignedOut: () => void }) {
       setError(caught instanceof Error ? caught.message : "Sign-out failed.");
       setSigningOut(false);
     }
-  };
+  }, [onSignedOut]);
 
-  return (
-    <main className="console-shell min-h-screen">
-      <div className="console-ambient fixed inset-0 -z-10" />
-      <header className="mx-auto flex max-w-[1540px] flex-wrap items-center justify-between gap-3 px-6 py-5 lg:px-10">
-        <Brand />
-        <div className="flex shrink-0 items-center gap-2 text-sm sm:gap-3">
-          <ThemeControl />
+  const headerActions = (
+    <>
+      <button
+        type="button"
+        className="quiet-button refresh-button"
+        onClick={() => setAccountOpen(true)}
+      >
+        Account
+      </button>
+      <button
+        type="button"
+        className="quiet-button refresh-button"
+        disabled={signingOut}
+        onClick={() => void signOut()}
+      >
+        {signingOut ? "Signing out…" : "Sign out"}
+      </button>
+    </>
+  );
+
+  const banner = (
+    <>
+      {error && (
+        <div role="alert" className="error-notice mb-5 rounded-lg px-4 py-3 text-sm">
+          {error}
+        </div>
+      )}
+      {offerPassword && (
+        <div className="notice mb-5 flex flex-wrap items-center gap-3 rounded-lg px-4 py-3 text-sm">
+          <p className="min-w-60 flex-1">
+            You signed in with an email link. To sign in with a password next time, set one in the
+            next 10 minutes.
+          </p>
           <button
             type="button"
-            className="quiet-button refresh-button"
+            className="quiet-button text-xs"
             onClick={() => setAccountOpen(true)}
           >
-            Account
+            Set a password
           </button>
           <button
             type="button"
-            className="quiet-button refresh-button"
-            disabled={signingOut}
-            onClick={() => void signOut()}
+            className="quiet-button text-xs"
+            onClick={() => setOfferPassword(false)}
           >
-            {signingOut ? "Signing out…" : "Sign out"}
+            Dismiss
           </button>
         </div>
-      </header>
-      <section className="mx-auto max-w-3xl space-y-5 px-6 pb-10">
-        {error && (
-          <div role="alert" className="error-notice rounded-lg px-4 py-3 text-sm">
-            {error}
-          </div>
-        )}
-        <Panel title="Hosted data is not available yet" icon={<Lock size={17} />}>
-          <p className="secondary-text text-sm leading-6">
-            You are signed in, but the hosted service does not serve events, runs, approvals or
-            memory to this console yet. Your account settings work here.
-          </p>
-        </Panel>
-        <Panel title="Run the console locally" icon={<Terminal size={17} />}>
-          <p className="secondary-text mb-3 text-sm leading-6">
-            The full console runs against a control plane on your own machine. It needs Node.js
-            22.17 or newer and pnpm.
-          </p>
-          <pre className="soft-card overflow-x-auto rounded-lg p-3.5 font-mono text-xs leading-6">
-            {RUN_LOCALLY}
-          </pre>
-        </Panel>
-      </section>
-      {accountOpen && (
-        <AccountDialog onClose={() => setAccountOpen(false)} onSignedOut={onSignedOut} />
       )}
-    </main>
+    </>
+  );
+
+  return (
+    <ApiContext.Provider value={client}>
+      <App chrome={{ role: session.memberships?.[0]?.role, headerActions, banner }} />
+      {accountOpen && (
+        <AccountDialog
+          session={session}
+          requireSecondFactor={requireSecondFactor}
+          onSessionChange={onSessionChange}
+          onClose={() => setAccountOpen(false)}
+          onSignedOut={() => onSignedOut()}
+          onDeleted={() => onSignedOut("Your account was deleted.")}
+        />
+      )}
+      {dialog}
+    </ApiContext.Provider>
   );
 }

@@ -246,6 +246,61 @@ describe("bot check", () => {
   });
 });
 
+describe("sign-up", () => {
+  const openSignup = async () => {
+    stubTurnstile();
+    routes["/api/auth/config"] = () =>
+      Response.json({ captchaRequired: true, signupEnabled: true });
+    await open();
+  };
+
+  it("keeps the waitlist while sign-up is closed", async () => {
+    stubTurnstile();
+    await open();
+    expect(button("Create an account")).toBeUndefined();
+    expect(container.querySelector('a[href="/waitlist"]')).not.toBeNull();
+  });
+
+  it("sends the email, challenge and consent, then says to check email", async () => {
+    routes["/api/auth/signup"] = () => Response.json({ accepted: true }, { status: 202 });
+    await openSignup();
+    await click("Create an account");
+    expect(container.querySelector('a[href="/waitlist"]')).toBeNull();
+    expect(container.querySelector('a[href="/terms"]')).not.toBeNull();
+    expect(container.querySelector('a[href="/privacy"]')).not.toBeNull();
+    await fill("email", "new@company.com");
+
+    await submit();
+    expect(alerts()).toContain("Accept the terms");
+
+    await act(async () =>
+      container.querySelector<HTMLInputElement>('input[name="acceptTerms"]')!.click(),
+    );
+    await submit();
+
+    expect(container.textContent).toContain("Check your email");
+    const [, init] = vi.mocked(fetch).mock.calls.find(([url]) => url === "/api/auth/signup")!;
+    expect(JSON.parse(String(init?.body))).toEqual({
+      email: "new@company.com",
+      turnstileToken: "solved",
+      acceptTerms: true,
+    });
+  });
+
+  it("shows why sign-up was refused and asks for a new challenge", async () => {
+    routes["/api/auth/signup"] = problem(429, "Too many attempts. Try again later.");
+    await openSignup();
+    await click("Create an account");
+    await fill("email", "new@company.com");
+    await act(async () =>
+      container.querySelector<HTMLInputElement>('input[name="acceptTerms"]')!.click(),
+    );
+    await submit();
+    expect(alerts()).toContain("Too many attempts");
+    expect(window.turnstile!.reset).toHaveBeenCalled();
+  });
+});
+
 describe("sign-in link errors", () => {
   async function openLink() {
     stubTurnstile();

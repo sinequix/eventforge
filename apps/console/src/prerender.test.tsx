@@ -8,6 +8,7 @@ import { applyPrerenderedBody } from "../scripts/route-heads.mjs";
 import AiInfoPage from "./AiInfoPage";
 import FeaturesPage from "./FeaturesPage";
 import LandingPage from "./LandingPage";
+import { PrivacyPage, TermsPage } from "./LegalPages";
 import WalkthroughPage from "./WalkthroughPage";
 import worker from "./worker.js";
 
@@ -28,6 +29,8 @@ it.each<[string, () => ReactElement]>([
   ["/features", () => <FeaturesPage />],
   ["/walkthrough", () => <WalkthroughPage />],
   ["/ai-info", () => <AiInfoPage />],
+  ["/privacy", () => <PrivacyPage />],
+  ["/terms", () => <TermsPage />],
 ])("hydrates %s without a mismatch", async (_route, page) => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");

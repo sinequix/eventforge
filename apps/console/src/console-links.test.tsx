@@ -5,8 +5,7 @@ import LandingPage from "./LandingPage";
 
 vi.mock("./analytics", () => ({ captureEvent: vi.fn() }));
 
-// The hosted console has no event data yet, so no link may promise an inbox there.
-it("says who the hosted console is for and points the inbox at a local run", () => {
+it("says the hosted console takes new accounts and keeps the local run first", () => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
   document.body.append(container);
@@ -16,10 +15,10 @@ it("says who the hosted console is for and points the inbox at a local run", () 
   const links = [...container.querySelectorAll('a[href="/console"]')].map((link) =>
     link.textContent?.trim(),
   );
-  expect(links).toEqual(["Invited sign-in", "hosted sign-in"]);
+  expect(links).toEqual(["Sign in", "create a hosted account", "hosted console"]);
   expect(container.querySelector(".ef-close-link")?.getAttribute("href")).toBe("#install");
-  expect(container.textContent).toContain("is for invited users");
-  expect(container.textContent).not.toMatch(/Open console|Open your event inbox/);
+  expect(container.textContent).toContain("approving executes nothing");
+  expect(container.textContent).not.toMatch(/invited|accounts stay closed/i);
   act(() => root.unmount());
   container.remove();
 });

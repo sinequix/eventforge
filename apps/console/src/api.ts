@@ -103,6 +103,21 @@ function optionalNumber(value: unknown, field: string): number | undefined {
   throw new ApiError(`Invalid response field: ${field}.`);
 }
 
+/** The `code` of a hosted error body, when there is one. */
+export function errorCode(error: unknown): string | undefined {
+  if (!(error instanceof ApiError)) return undefined;
+  try {
+    const { code } = Object(JSON.parse(error.body ?? "")) as { code?: unknown };
+    return typeof code === "string" ? code : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function isSecondFactorCode(code: string | undefined): boolean {
+  return code === "MFA_REQUIRED" || code === "MFA_ENROLLMENT_REQUIRED";
+}
+
 /** What a refused decision means, and which decisions it rules out. */
 export type DecisionFailure = {
   message: string;
@@ -128,6 +143,14 @@ export function explainDecisionError(error: unknown): DecisionFailure {
     reasons,
     blocks,
   });
+
+  // A missing authenticator code is not a matter of role, so it comes first.
+  if (isSecondFactorCode(errorCode(error)))
+    return refused(
+      status === 403
+        ? "Not recorded: this still needs a recent authenticator code. Try again."
+        : (error as Error).message,
+    );
 
   if (status === 403)
     return Array.isArray(body.reasons)
@@ -221,24 +244,31 @@ export async function withDeadline<T>(
   }
 }
 
-function request<T>(
-  path: string,
-  parser: Parser<T>,
-  init: RequestInit = {},
-  resultStatus?: number,
-): Promise<T> {
-  return withDeadline(
-    init.method,
-    (signal) => send(path, parser, { ...init, signal }, resultStatus),
-    init.signal,
-  );
-}
+/** Carries one request to a control plane. */
+export type Transport = (path: string, init: RequestInit, headers: Headers) => Promise<Response>;
+
+/** The local control plane, or the desktop shell's bridge to it. */
+const localTransport: Transport = async (path, init, headers) => {
+  const desktop = window.eventforgeDesktop;
+  if (desktop) {
+    const result = await desktop.request(path, {
+      method: init.method,
+      body: typeof init.body === "string" ? init.body : undefined,
+      headers: Object.fromEntries(headers.entries()),
+    });
+    return new Response([204, 205, 304].includes(result.status) ? null : result.body, {
+      status: result.status,
+    });
+  }
+  return fetch(new URL(path, baseUrl()), { ...init, credentials: "include", headers });
+};
 
 /**
  * `resultStatus` names an error status whose body can still be the resource, as
  * when Forge answers 422 with the job it blocked.
  */
 async function send<T>(
+  transport: Transport,
   path: string,
   parser: Parser<T>,
   init: RequestInit = {},
@@ -249,24 +279,9 @@ async function send<T>(
     const headers = new Headers(init.headers);
     if (init.body !== undefined && !headers.has("content-type"))
       headers.set("content-type", "application/json");
-    const desktop = window.eventforgeDesktop;
-    if (desktop) {
-      const result = await desktop.request(path, {
-        method: init.method,
-        body: typeof init.body === "string" ? init.body : undefined,
-        headers: Object.fromEntries(headers.entries()),
-      });
-      response = new Response([204, 205, 304].includes(result.status) ? null : result.body, {
-        status: result.status,
-      });
-    } else {
-      response = await fetch(new URL(path, baseUrl()), {
-        ...init,
-        credentials: "include",
-        headers,
-      });
-    }
+    response = await transport(path, init, headers);
   } catch (error) {
+    if (error instanceof ApiError) throw error;
     if (error instanceof DOMException && error.name === "AbortError") throw error;
     throw new ApiError("Unable to reach the EventForge control plane.");
   }
@@ -381,24 +396,36 @@ const parseRelay: Parser<RelayItem> = (value) => {
   };
 };
 
-/** 409 and 503 mean this control plane has no relay to report, which is not a failure. */
-async function relayStatus(signal?: AbortSignal): Promise<RelayItem> {
-  try {
-    return await request("/relay", parseRelay, { signal });
-  } catch (error) {
-    if (!(error instanceof ApiError) || (error.status !== 409 && error.status !== 503)) throw error;
-    let detail: unknown;
-    try {
-      detail = JSON.parse(error.body ?? "").error;
-    } catch {
-      // Not a JSON body; the status alone decides the wording.
-    }
-    return {
-      state: "unavailable",
-      error: typeof detail === "string" ? detail : "This control plane has no relay.",
-    };
-  }
+function number(value: unknown, field: string): number {
+  if (typeof value !== "number") throw new ApiError(`Invalid response field: ${field}.`);
+  return value;
 }
+
+const parseConnection: Parser<ConnectionItem> = (value) => {
+  const item = record(value, "connection");
+  return {
+    id: string(item.id, "connection.id"),
+    provider: string(item.provider, "connection.provider"),
+    url: string(item.url, "connection.url"),
+    enabled: item.enabled !== false,
+    createdAt: string(item.createdAt, "connection.createdAt"),
+    lastReceivedAt: optionalString(item.lastReceivedAt ?? undefined, "connection.lastReceivedAt"),
+  };
+};
+const parseCreatedConnection: Parser<CreatedConnection> = (value) => ({
+  ...parseConnection(value),
+  secret: optionalString(record(value, "connection").secret ?? undefined, "connection.secret"),
+});
+const parseUsage: Parser<UsageItem> = (value) => {
+  const item = record(value, "usage");
+  return {
+    runsToday: number(item.runsToday, "usage.runsToday"),
+    runsPerDay: number(item.runsPerDay, "usage.runsPerDay"),
+    eventsToday: number(item.eventsToday, "usage.eventsToday"),
+    eventsPerDay: number(item.eventsPerDay, "usage.eventsPerDay"),
+    retentionDays: number(item.retentionDays, "usage.retentionDays"),
+  };
+};
 const parseWorkflow: Parser<WorkflowItem> = (value) => {
   const item = record(value, "workflow");
   const trigger = record(item.trigger, "workflow.trigger");
@@ -505,13 +532,57 @@ async function forgeIdempotencyKey(prompt: string): Promise<string> {
 
 const passThrough = <T>(value: unknown) => value as T;
 
-export const api = {
+type Requester = <T>(
+  path: string,
+  parser: Parser<T>,
+  init?: RequestInit,
+  resultStatus?: number,
+) => Promise<T>;
+
+/** 409 and 503 mean this control plane has no relay to report, which is not a failure. */
+async function relayStatus(request: Requester, signal?: AbortSignal): Promise<RelayItem> {
+  try {
+    return await request("/relay", parseRelay, { signal });
+  } catch (error) {
+    if (!(error instanceof ApiError) || (error.status !== 409 && error.status !== 503)) throw error;
+    let detail: unknown;
+    try {
+      detail = JSON.parse(error.body ?? "").error;
+    } catch {
+      // Not a JSON body; the status alone decides the wording.
+    }
+    return {
+      state: "unavailable",
+      error: typeof detail === "string" ? detail : "This control plane has no relay.",
+    };
+  }
+}
+
+const createMethods = (request: Requester) => ({
   events: (signal?: AbortSignal) => request("/events", array(parseEvent, "events"), { signal }),
   actions: (signal?: AbortSignal) => request("/actions", array(parseAction, "actions"), { signal }),
   runs: (signal?: AbortSignal) => request("/runs", array(parseRun, "runs"), { signal }),
   audit: (signal?: AbortSignal) => request("/audit", array(parseAudit, "audit"), { signal }),
   health: (signal?: AbortSignal) => request("/health", parseHealth, { signal }),
-  relay: relayStatus,
+  relay: (signal?: AbortSignal) => relayStatus(request, signal),
+  // Hosted only: the local control plane serves neither of these.
+  connections: (signal?: AbortSignal) =>
+    request("/connections", array(parseConnection, "connections"), { signal }),
+  usage: (signal?: AbortSignal) => request("/usage", parseUsage, { signal }),
+  createConnection: (provider: ConnectionProvider, signal?: AbortSignal) =>
+    request("/connections", parseCreatedConnection, {
+      method: "POST",
+      body: JSON.stringify({ provider }),
+      signal,
+    }),
+  setConnectionSecret: (id: string, secret: string, signal?: AbortSignal) =>
+    request(`/connections/${encodeURIComponent(id)}/secret`, parseConnection, {
+      method: "POST",
+      body: JSON.stringify({ secret }),
+      signal,
+    }),
+  deleteConnection: (id: string, signal?: AbortSignal) =>
+    request(`/connections/${encodeURIComponent(id)}`, passThrough, { method: "DELETE", signal }),
   workflows: (signal?: AbortSignal) =>
     request("/workflows", array(parseWorkflow, "workflows"), { signal }),
   // Encoded, because the desktop bridge refuses spaces, control characters and backslashes.
@@ -578,6 +649,42 @@ export const api = {
       signal,
       headers: { "Idempotency-Key": idempotencyKey("forge-decision", id) },
     }),
+});
+
+export type ApiClient = ReturnType<typeof createMethods> & {
+  /** True for the hosted service, which the console words and offers differently. */
+  hosted?: boolean;
+};
+
+export function createApi(transport: Transport): ApiClient {
+  return createMethods((path, parser, init = {}, resultStatus) =>
+    withDeadline(
+      init.method,
+      (signal) => send(transport, path, parser, { ...init, signal }, resultStatus),
+      init.signal,
+    ),
+  );
+}
+
+export const api: ApiClient = createApi(localTransport);
+
+export type ConnectionProvider = "github" | "linear" | "sentry";
+export type ConnectionItem = {
+  id: string;
+  provider: string;
+  url: string;
+  enabled: boolean;
+  createdAt: string;
+  lastReceivedAt?: string;
+};
+/** `secret` is present only when the service generated one. */
+export type CreatedConnection = ConnectionItem & { secret?: string };
+export type UsageItem = {
+  runsToday: number;
+  runsPerDay: number;
+  eventsToday: number;
+  eventsPerDay: number;
+  retentionDays: number;
 };
 
 export type EventItem = {

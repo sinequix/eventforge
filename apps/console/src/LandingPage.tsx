@@ -607,13 +607,13 @@ export default function LandingPage() {
         <a href="#product">Product</a>
         <a href="/features">Features</a>
         <a href="#pricing">Pricing</a>
-        <a href="#waitlist">Waitlist</a>
+        <a href="#waitlist">Updates</a>
         <a href={CONFIGURATION_GUIDE} target="_blank" rel="noreferrer">
           Docs
         </a>
         <GitHubLink compact />
         <a className="ef-nav-console" href="/console">
-          Invited sign-in <ArrowUpRight size={15} />
+          Sign in <ArrowUpRight size={15} />
         </a>
       </SiteHeader>
 
@@ -805,7 +805,7 @@ export default function LandingPage() {
         </div>
         <p className="ef-capabilities-note">
           &ldquo;Foundation shipped&rdquo; means the contracts and fail-closed gates are implemented
-          and tested, but no hosted path calls them yet.{" "}
+          and tested, but the capability is not offered yet.{" "}
           <a href="/features">See all 24 capabilities and their status →</a>
         </p>
         <div className="ef-surface-row">
@@ -893,7 +893,7 @@ export default function LandingPage() {
                   ? "Talk to EventForge"
                   : name === "Free"
                     ? "Run it locally"
-                    : "Join the waitlist"}
+                    : "Get updates"}
                 <ArrowUpRight size={15} />
               </a>
             </article>
@@ -910,16 +910,17 @@ export default function LandingPage() {
       <section className="ef-landing-waitlist" id="waitlist">
         <div className="ef-landing-waitlist-copy">
           <span className="ef-eyebrow">
-            <Mail size={14} /> Hosted access
+            <Mail size={14} /> Hosted console
           </span>
           <h2>
-            Sign-in is live.
+            Accounts are open.
             <br />
-            <em>Signups are not.</em>
+            <em>Updates are optional.</em>
           </h2>
           <p>
-            Invited workspaces can sign in today. New accounts stay closed. Leave a work email and
-            we will tell you when there is a seat — not a drip campaign.
+            Anyone can <a href="/console">create a hosted account</a>. There, investigations of real
+            events are read-only and approving executes nothing. The hosted MCP endpoint is still a
+            demo. Leave a work email if you want product updates.
           </p>
         </div>
         <div className="ef-landing-waitlist-card">
@@ -1009,8 +1010,7 @@ export default function LandingPage() {
           Run your event inbox locally <ArrowUpRight size={23} />
         </a>
         <p className="ef-close-note">
-          The <a href="/console">hosted sign-in</a> is for invited users. Hosted event data is not
-          available there yet.
+          The <a href="/console">hosted console</a> is open to new accounts.
         </p>
         <ChevronDown className="ef-close-arrow" size={23} aria-hidden="true" />
       </section>
@@ -1022,9 +1022,11 @@ export default function LandingPage() {
         </a>
         <span>Open source. Made by Sinequix in Tandil, Argentina.</span>
         <div className="ef-footer-links">
-          <a href="#waitlist">Waitlist</a>
+          <a href="#waitlist">Updates</a>
           <a href="/walkthrough">Walkthrough</a>
           <a href="/ai-info">AI Info</a>
+          <a href="/privacy">Privacy</a>
+          <a href="/terms">Terms</a>
           <a href={CONFIGURATION_GUIDE} target="_blank" rel="noreferrer">
             Docs
           </a>

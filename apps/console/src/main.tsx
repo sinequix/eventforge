@@ -3,6 +3,7 @@ import { createRoot, hydrateRoot } from "react-dom/client";
 import AiInfoPage from "./AiInfoPage";
 import FeaturesPage from "./FeaturesPage";
 import LandingPage from "./LandingPage";
+import { PrivacyPage, TermsPage } from "./LegalPages";
 import { captureSignInToken } from "./SignInPage";
 import WaitlistPage from "./WaitlistPage";
 import WalkthroughPage from "./WalkthroughPage";
@@ -74,6 +75,10 @@ const app = (
       <WalkthroughPage />
     ) : isAiInfoRoute ? (
       <AiInfoPage />
+    ) : window.location.pathname === "/privacy" ? (
+      <PrivacyPage />
+    ) : window.location.pathname === "/terms" ? (
+      <TermsPage />
     ) : (
       <LandingPage />
     )}

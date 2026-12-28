@@ -39,7 +39,7 @@ it("publishes the approved public copy and omits internal draft notes", () => {
   expect(text).toContain(`Last reviewed: ${AI_INFO_REVIEWED_ON}.`);
   expect(text).toContain("GitHub, Linear and Sentry");
   expect(text).toContain("The software is free and open source");
-  expect(text).toContain("is not available for production use today");
+  expect(text).toContain("approving executes nothing");
   expect(text).toContain("The npm package is not published in the public registry yet");
   expect(text).toContain("not in the catalog yet");
   expect(container.querySelector("pre")?.textContent).toContain(

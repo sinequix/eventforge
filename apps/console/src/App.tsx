@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react";
 import { Activity, Bot, Braces, FileCode2, Play, ShieldCheck, Workflow } from "lucide-react";
 import {
-  api,
   explainDecisionError,
   type ActionItem,
   type DecisionFailure,
@@ -9,7 +8,9 @@ import {
   type ForgeItem,
   type RunItem,
 } from "./api";
+import { useApi } from "./api-context";
 import { ApprovalQueue } from "./components/ApprovalQueue";
+import { ConnectionsPanel } from "./components/ConnectionsPanel";
 import { AuditPanel } from "./components/AuditPanel";
 import { Brand } from "./components/Brand";
 import { DecisionHistory } from "./components/DecisionHistory";
@@ -34,8 +35,22 @@ const FORGE_PREVIEW = 2;
 // `POST /forge` refuses anything shorter.
 const MIN_PROMPT = 8;
 
-/** The operations console, for a local or desktop control plane. */
-export default function App() {
+/** What the hosted service adds around the console. */
+export type HostedChrome = {
+  /** The signed-in user's role in the workspace. */
+  role?: string;
+  headerActions: React.ReactNode;
+  banner?: React.ReactNode;
+};
+
+/** The operations console. Which control plane it talks to comes from ApiContext. */
+export default function App({ chrome }: { chrome?: HostedChrome }) {
+  const api = useApi();
+  const hosted = api.hosted === true;
+  const canManageConnections = chrome?.role === "owner" || chrome?.role === "admin";
+  // What the hosted API accepts from this role. A local console has no roles.
+  const canOperate = !hosted || canManageConnections || chrome?.role === "operator";
+  const isOwner = !hosted || chrome?.role === "owner";
   const { resources, status, refreshing, refresh, refreshOnRequest } = useDashboard();
   const state = useMemo(
     () => ({
@@ -69,7 +84,15 @@ export default function App() {
   const [retryNote, setRetryNote] = useState<string>();
   const [cancelFailure, setCancelFailure] = useState<string>();
 
-  const locked = needsApiToken(Object.values(resources));
+  // A hosted 401 goes back to the sign-in page instead.
+  const locked = !hosted && needsApiToken(Object.values(resources));
+  // Nothing has arrived and nothing can: a new workspace.
+  const firstRun =
+    hosted &&
+    resources.events.updatedAt !== undefined &&
+    resources.connections.updatedAt !== undefined &&
+    state.events.length === 0 &&
+    resources.connections.data.length === 0;
   const promptTooShort = forgePrompt.trim().length < MIN_PROMPT;
 
   // A refresh that was already running when the draft was blocked does not include it.
@@ -175,7 +198,7 @@ export default function App() {
       setNotice(`Receiving ${provider} event…`);
       const result = await api.demo(provider);
       await refresh();
-      setNotice(demoNotice(provider, result));
+      setNotice(`${hosted ? "Demo data. " : ""}${demoNotice(provider, result)}`);
     });
   const decideAction = (approved: boolean, reason?: string) => {
     if (!openedAction) return;
@@ -230,17 +253,23 @@ export default function App() {
       await refresh();
       setNotice(
         approved
-          ? "Connector artifact approved. Installation remains a separate local action."
+          ? hosted
+            ? "Connector artifact approved. Approval installs and runs nothing."
+            : "Connector artifact approved. Installation remains a separate local action."
           : "Connector draft rejected.",
       );
     });
   return (
     <main className="console-shell min-h-screen">
       <div className="console-ambient fixed inset-0 -z-10" />
-      <header className="mx-auto flex max-w-[1540px] items-center justify-between px-6 py-5 lg:px-10">
+      <header
+        className={`mx-auto flex max-w-[1540px] items-center justify-between px-6 py-5 lg:px-10 ${chrome ? "flex-wrap gap-3" : ""}`}
+      >
         <Brand />
-        <div className="flex shrink-0 items-center gap-2 text-sm sm:gap-3">
-          {!locked && <ConnectionBadge status={status} />}
+        <div
+          className={`flex items-center gap-2 text-sm sm:gap-3 ${chrome ? "flex-wrap" : "shrink-0"}`}
+        >
+          {!locked && <ConnectionBadge status={status} label={hosted ? "Service" : undefined} />}
           <ThemeControl />
           <button
             className="quiet-button refresh-button hidden sm:inline-flex"
@@ -249,6 +278,7 @@ export default function App() {
           >
             {refreshing ? "Refreshing…" : "Refresh"}
           </button>
+          {chrome?.headerActions}
         </div>
       </header>
       {locked && (
@@ -267,30 +297,73 @@ export default function App() {
               Every autonomous action remains visible, scoped, and reviewable.
             </h2>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              className="action-button"
-              disabled={isBusy("demo:github")}
-              onClick={() => runDemo("github")}
-            >
-              <Play size={15} /> {isBusy("demo:github") ? "Running…" : "Run GitHub CI demo"}
-            </button>
-            <button
-              className="quiet-button"
-              disabled={isBusy("demo:linear")}
-              onClick={() => runDemo("linear")}
-            >
-              Linear event
-            </button>
-            <button
-              className="quiet-button"
-              disabled={isBusy("demo:sentry")}
-              onClick={() => runDemo("sentry")}
-            >
-              Sentry alert
-            </button>
-          </div>
+          {canOperate && (
+            <div className="flex flex-wrap gap-2">
+              <button
+                className="action-button"
+                disabled={isBusy("demo:github")}
+                onClick={() => runDemo("github")}
+              >
+                <Play size={15} /> {isBusy("demo:github") ? "Running…" : "Run GitHub CI demo"}
+              </button>
+              <button
+                className="quiet-button"
+                disabled={isBusy("demo:linear")}
+                onClick={() => runDemo("linear")}
+              >
+                {hosted ? "Linear demo" : "Linear event"}
+              </button>
+              <button
+                className="quiet-button"
+                disabled={isBusy("demo:sentry")}
+                onClick={() => runDemo("sentry")}
+              >
+                {hosted ? "Sentry demo" : "Sentry alert"}
+              </button>
+            </div>
+          )}
         </div>
+        {chrome?.banner}
+        {firstRun && (
+          <div className="hero-panel mb-6 rounded-2xl p-5">
+            <h2 className="text-lg font-semibold">Get your first event</h2>
+            <p className="secondary-text mt-2 text-sm leading-6">
+              Connect a source, or run a demo to see how an investigation and an approval look. Demo
+              events are made-up sample data and are marked “demo”.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {canManageConnections && (
+                <a className="action-button" href="#connections">
+                  Connect a source
+                </a>
+              )}
+              {canOperate && (
+                <button
+                  type="button"
+                  className="quiet-button"
+                  disabled={isBusy("demo:github")}
+                  onClick={() => runDemo("github")}
+                >
+                  Try a demo event
+                </button>
+              )}
+            </div>
+            {!canManageConnections && (
+              <p className="muted-text mt-2 text-xs">
+                An owner or admin of this workspace can connect a source.
+              </p>
+            )}
+          </div>
+        )}
+        {hosted && (
+          <div className="mb-5">
+            <ConnectionsPanel
+              resource={resources.connections}
+              canManage={canManageConnections}
+              onChanged={refresh}
+            />
+          </div>
+        )}
         {notice && (
           <div
             role="status"
@@ -398,13 +471,15 @@ export default function App() {
                 Forge validates code and scopes first. Generated connectors never hot-load
                 automatically.
               </p>
-              <button
-                className="action-button shrink-0"
-                disabled={isBusy("forge") || promptTooShort}
-                onClick={forge}
-              >
-                <Braces size={15} /> {isBusy("forge") ? "Forging…" : "Forge draft"}
-              </button>
+              {canOperate && (
+                <button
+                  className="action-button shrink-0"
+                  disabled={isBusy("forge") || promptTooShort}
+                  onClick={forge}
+                >
+                  <Braces size={15} /> {isBusy("forge") ? "Forging…" : "Forge draft"}
+                </button>
+              )}
             </div>
             <div className={`mt-4 space-y-2 ${allForges ? "max-h-[32rem] overflow-y-auto" : ""}`}>
               {(allForges ? forges : forges.slice(0, FORGE_PREVIEW)).map((forge) => (
@@ -458,13 +533,14 @@ export default function App() {
           <DecisionHistory resource={resources.actions} onOpen={openAction} />
           <WorkflowsPanel
             resource={resources.workflows}
+            canChange={isOwner}
             onSetEnabled={async (workflow, enabled) => {
               await api.setWorkflowEnabled(workflow.id, enabled);
               await refresh();
             }}
           />
           <MemoryPanel />
-          <RuntimePanel health={resources.health} relay={resources.relay} />
+          <RuntimePanel health={resources.health} relay={resources.relay} usage={resources.usage} />
         </section>
       </section>
       {openedAction && (
@@ -476,6 +552,7 @@ export default function App() {
           failure={decisionFailure}
           onClose={() => setOpenedAction(undefined)}
           onDecide={decideAction}
+          readOnly={!canOperate}
         />
       )}
       {currentRun && (
@@ -483,7 +560,7 @@ export default function App() {
           // Remounts when a retry replaces the run, so focus starts over.
           key={currentRun.id}
           run={currentRun}
-          onRetry={retryTarget && retry}
+          onRetry={canOperate && retryTarget ? retry : undefined}
           retrying={retryKey !== undefined && isBusy(retryKey)}
           underway={state.runs.some(
             (run) =>
@@ -493,7 +570,7 @@ export default function App() {
           )}
           retryFailure={retryFailure}
           note={retryNote}
-          onCancel={cancelTarget ? cancelRun : undefined}
+          onCancel={canOperate && cancelTarget ? cancelRun : undefined}
           cancelling={cancelTarget !== undefined && isBusy(`cancel:${cancelTarget}`)}
           cancelFailure={cancelFailure}
           event={state.events.find((event) => event.id === currentRun.eventId)}
@@ -530,6 +607,7 @@ export default function App() {
           onSelectFile={setSelectedForgeFile}
           onClose={() => setOpenedForge(undefined)}
           onDecide={(approved) => decideForge(openedForge.id, approved)}
+          readOnly={!isOwner}
         />
       )}
     </main>
@@ -558,12 +636,18 @@ function Metric({
     </div>
   );
 }
-function ConnectionBadge({ status }: { status: ConnectionStatus }) {
+function ConnectionBadge({
+  status,
+  label = "Control plane",
+}: {
+  status: ConnectionStatus;
+  label?: string;
+}) {
   return (
     <span
       className={`connection-status connection-${status} hidden sm:inline-flex sm:items-center sm:gap-2`}
     >
-      <span className="connection-indicator h-1.5 w-1.5 rounded-full" /> Control plane {status}
+      <span className="connection-indicator h-1.5 w-1.5 rounded-full" /> {label} {status}
     </span>
   );
 }

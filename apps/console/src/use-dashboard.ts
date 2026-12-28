@@ -1,16 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  api,
   type ActionItem,
+  type ApiClient,
   type AuditItem,
+  type ConnectionItem,
   type ConnectorItem,
   type EventItem,
   type ForgeItem,
   type HealthItem,
   type RelayItem,
   type RunItem,
+  type UsageItem,
   type WorkflowItem,
 } from "./api";
+import { useApi } from "./api-context";
 
 export type Resource<T> = {
   data: T;
@@ -31,6 +34,9 @@ type DashboardResources = {
   workflows: Resource<WorkflowItem[]>;
   health: Resource<HealthItem | undefined>;
   relay: Resource<RelayItem | undefined>;
+  // Fetched from the hosted service only.
+  connections: Resource<ConnectionItem[]>;
+  usage: Resource<UsageItem | undefined>;
 };
 
 type ResourceKey = keyof DashboardResources;
@@ -58,25 +64,40 @@ const initial: DashboardResources = {
   workflows: empty<WorkflowItem[]>([]),
   health: empty<HealthItem | undefined>(undefined),
   relay: empty<RelayItem | undefined>(undefined),
+  connections: empty<ConnectionItem[]>([]),
+  usage: empty<UsageItem | undefined>(undefined),
 };
 
-const loaders = {
-  events: api.events,
-  actions: api.actions,
-  runs: api.runs,
-  audit: api.audit,
-  connectors: api.connectors,
-  forges: api.forges,
-  workflows: api.workflows,
-  health: api.health,
-  relay: api.relay,
-} satisfies {
-  [K in ResourceKey]: (signal?: AbortSignal) => Promise<DashboardResources[K]["data"]>;
+type Loaders = {
+  [K in ResourceKey]?: (signal?: AbortSignal) => Promise<DashboardResources[K]["data"]>;
 };
+
+function loadersFor(client: ApiClient): Loaders {
+  return {
+    events: client.events,
+    actions: client.actions,
+    runs: client.runs,
+    audit: client.audit,
+    connectors: client.connectors,
+    forges: client.forges,
+    workflows: client.workflows,
+    health: client.health,
+    // The hosted service has no relay, and only it has connections and usage.
+    ...(client.hosted
+      ? { connections: client.connections, usage: client.usage }
+      : { relay: client.relay }),
+  };
+}
 
 // These change rarely. Polling them less keeps one console under a remote control
 // plane's limit of 120 requests a minute.
-const SLOW: ReadonlySet<ResourceKey> = new Set(["workflows", "health", "relay"]);
+const SLOW: ReadonlySet<ResourceKey> = new Set([
+  "workflows",
+  "health",
+  "relay",
+  "connections",
+  "usage",
+]);
 const SLOW_INTERVAL_MS = 30_000;
 
 function errorMessage(error: unknown): string {
@@ -84,6 +105,8 @@ function errorMessage(error: unknown): string {
 }
 
 export function useDashboard(pollInterval = 5_000) {
+  const client = useApi();
+  const loaders = useMemo(() => loadersFor(client), [client]);
   const [resources, setResources] = useState<DashboardResources>(initial);
   const [refreshing, setRefreshing] = useState(false);
   const inFlight = useRef<Promise<void> | undefined>(undefined);
@@ -92,45 +115,48 @@ export function useDashboard(pollInterval = 5_000) {
 
   // Replaces any fetch already running: its answers may predate a change, and
   // aborting it keeps them from overwriting newer ones.
-  const load = useCallback((includeSlow: boolean): Promise<void> => {
-    if (includeSlow) slowFetchedAt.current = Date.now();
-    controller.current?.abort();
-    const nextController = new AbortController();
-    controller.current = nextController;
+  const load = useCallback(
+    (includeSlow: boolean): Promise<void> => {
+      if (includeSlow) slowFetchedAt.current = Date.now();
+      controller.current?.abort();
+      const nextController = new AbortController();
+      controller.current = nextController;
 
-    const operation: Promise<void> = Promise.all(
-      Object.entries(loaders).map(async ([untypedKey, loader]) => {
-        const key = untypedKey as ResourceKey;
-        if (!includeSlow && SLOW.has(key)) return;
-        try {
-          const data = await loader(nextController.signal);
-          if (nextController.signal.aborted) return;
-          setResources((current) => ({
-            ...current,
-            [key]: { data, loading: false, updatedAt: Date.now() },
-          }));
-        } catch (error) {
-          if (nextController.signal.aborted) return;
-          const errorStatus = (error as { status?: number } | undefined)?.status;
-          setResources((current) => ({
-            ...current,
-            [key]: { ...current[key], loading: false, error: errorMessage(error), errorStatus },
-          }));
-        }
-      }),
-    )
-      // Operations run side by side, so this fetch may have been replaced. Its
-      // caller is waiting for fresh data and gets it from the replacement.
-      .then(() => (controller.current === nextController ? undefined : inFlight.current))
-      .finally(() => {
-        if (controller.current === nextController) {
-          controller.current = undefined;
-          inFlight.current = undefined;
-        }
-      });
-    inFlight.current = operation;
-    return operation;
-  }, []);
+      const operation: Promise<void> = Promise.all(
+        Object.entries(loaders).map(async ([untypedKey, loader]) => {
+          const key = untypedKey as ResourceKey;
+          if (!includeSlow && SLOW.has(key)) return;
+          try {
+            const data = await loader(nextController.signal);
+            if (nextController.signal.aborted) return;
+            setResources((current) => ({
+              ...current,
+              [key]: { data, loading: false, updatedAt: Date.now() },
+            }));
+          } catch (error) {
+            if (nextController.signal.aborted) return;
+            const errorStatus = (error as { status?: number } | undefined)?.status;
+            setResources((current) => ({
+              ...current,
+              [key]: { ...current[key], loading: false, error: errorMessage(error), errorStatus },
+            }));
+          }
+        }),
+      )
+        // Operations run side by side, so this fetch may have been replaced. Its
+        // caller is waiting for fresh data and gets it from the replacement.
+        .then(() => (controller.current === nextController ? undefined : inFlight.current))
+        .finally(() => {
+          if (controller.current === nextController) {
+            controller.current = undefined;
+            inFlight.current = undefined;
+          }
+        });
+      inFlight.current = operation;
+      return operation;
+    },
+    [loaders],
+  );
 
   /** Fetches everything, as after a change or on request. */
   const refresh = useCallback(() => load(true), [load]);

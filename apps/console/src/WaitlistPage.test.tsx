@@ -49,7 +49,7 @@ it("does not start a waitlist capture when email or consent is missing", async (
 
   await submit(form, { email: "you@company.com", consent: false });
   expect(captureEvent).not.toHaveBeenCalled();
-  expect(container.textContent).toContain("Consent is required to join the waitlist.");
+  expect(container.textContent).toContain("Consent is required to get updates.");
   cleanup();
 });
 

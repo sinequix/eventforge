@@ -22,6 +22,7 @@
   --text-dim: #5a6b84;
   --focus-ring: rgba(8, 145, 178, 0.7);
   --accent-cyan: #067b98;
+  --on-accent-cyan: #ffffff;
   --accent-cyan-soft: rgba(8, 145, 178, 0.12);
   --accent-violet: #6d28d9;
   --accent-violet-soft: rgba(109, 40, 217, 0.12);
@@ -52,6 +53,7 @@
   --text-dim: #8291a8;
   --focus-ring: rgba(103, 232, 249, 0.78);
   --accent-cyan: #67e8f9;
+  --on-accent-cyan: #082f49;
   --accent-cyan-soft: rgba(34, 211, 238, 0.12);
   --accent-violet: #c4b5fd;
   --accent-violet-soft: rgba(167, 139, 250, 0.12);
@@ -245,7 +247,7 @@ body {
   .action-button {
     @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2.5 text-sm font-medium;
     background: var(--accent-cyan);
-    color: #082f49;
+    color: var(--on-accent-cyan);
     box-shadow: 0 10px 20px var(--accent-cyan-soft);
     transition:
       background-color 160ms ease,
@@ -573,6 +575,7 @@ body {
   color: var(--ink);
   background: var(--paper);
   padding: 9px 12px;
+  white-space: nowrap;
 }
 
 .ef-hero {
@@ -1480,6 +1483,11 @@ body {
 .ef-close-note a {
   color: inherit;
 }
+.ef-landing-waitlist-copy > p a,
+.ef-waitlist-card > p a {
+  color: inherit;
+  text-decoration: underline;
+}
 .ef-mcp-tools {
   position: relative;
   z-index: 1;
@@ -2306,7 +2314,8 @@ body {
   padding: 56px 32px 72px;
 }
 .ef-back-link {
-  display: inline-flex;
+  display: flex;
+  width: fit-content;
   align-items: center;
   gap: 8px;
   margin-bottom: 34px;
@@ -2653,6 +2662,28 @@ a.ef-feature-status {
 .ef-signin-primary:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+/* The consent line is a sentence with a checkbox, not a field label. */
+.ef-signin-card label.ef-waitlist-consent {
+  display: flex;
+  margin-top: 16px;
+  font-family: inherit;
+  font-size: 13px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.ef-signin-card label.ef-waitlist-consent input {
+  flex: none;
+  width: 17px;
+  padding: 0;
+}
+.ef-signin-card label.ef-waitlist-consent a {
+  color: var(--mint);
+}
+.ef-signin-foot .ef-signin-link {
+  display: inline;
+  margin: 0;
+  font-size: inherit;
 }
 /* Shown when the server reports the captcha is disabled. A missing bot-protection
    control should be visible in the UI, not only in the logs. */

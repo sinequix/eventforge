@@ -4,11 +4,13 @@ import { expect, it, vi } from "vitest";
 
 vi.mock("./App", () => ({ default: () => <p>local</p> }));
 vi.mock("./components/HostedConsole", () => ({
-  HostedConsole: () => <p>hosted</p>,
+  HostedConsole: ({ onSignedOut }: { onSignedOut: (reason?: string) => void }) => (
+    <button onClick={() => onSignedOut("Your session ended.")}>hosted</button>
+  ),
 }));
 vi.mock("./SignInPage", () => ({
-  default: ({ onSignedIn }: { onSignedIn: (session: object) => void }) => (
-    <button onClick={() => onSignedIn({})}>Sign in</button>
+  default: ({ onSignedIn, notice }: { onSignedIn: (session: object) => void; notice?: string }) => (
+    <button onClick={() => onSignedIn({})}>{notice ?? "Sign in"}</button>
   ),
 }));
 
@@ -27,6 +29,18 @@ it.each([
   act(() => root.render(<ConsoleGate />));
   act(() => container.querySelector("button")?.click());
   expect(container.textContent).toBe(expected);
+  act(() => root.unmount());
+});
+
+it("returns to the sign-in page with the reason when the session is lost", () => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  jsdom.reconfigure({ url: "https://eventforge.dev/console" });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  act(() => root.render(<ConsoleGate />));
+  act(() => container.querySelector("button")?.click());
+  act(() => container.querySelector("button")?.click());
+  expect(container.textContent).toBe("Your session ended.");
   act(() => root.unmount());
 });
 
