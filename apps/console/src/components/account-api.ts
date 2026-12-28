@@ -1,4 +1,5 @@
 import { withDeadline } from "../api";
+import type { SecondFactor } from "../hosted-api";
 import { getRequestToken } from "../SignInPage";
 
 // Hosted account routes. They live on the console's own origin, unlike the
@@ -28,11 +29,11 @@ const SIGN_IN_AGAIN = "Reload this page and sign in again.";
 
 const MESSAGES: Record<string, string> = {
   CURRENT_PASSWORD_REQUIRED:
-    "This account already has a password. Enter it, or sign in again with an emailed link and save within 10 minutes.",
+    "This account already has a password. Enter it, or ask for a reset link and save within 10 minutes of following it.",
   INVALID_CURRENT_PASSWORD:
     "The current password was not accepted. Repeated attempts are blocked for a while.",
   RECENT_SIGN_IN_REQUIRED:
-    "A first password needs a sign-in from the last 10 minutes. Reload this page, choose “Sign in by email”, and set the password right after following the link.",
+    "Setting a password without the current one needs an emailed link followed in the last 10 minutes. Ask for a new reset link.",
   PASSWORD_CHANGED: "The password changed while you were saving. Try again.",
   UNAUTHENTICATED: `Your session has ended. ${SIGN_IN_AGAIN}`,
 };
@@ -106,12 +107,34 @@ export const accountApi = {
       current: boolean;
     };
   },
-  async setPassword(newPassword: string, currentPassword: string): Promise<boolean> {
-    const result = (await call("/api/auth/password", {
-      ...(currentPassword ? { currentPassword } : {}),
-      newPassword,
-    })) as { otherSessionsClosed: boolean };
-    return result.otherSessionsClosed;
+  /**
+   * Returns whether the other sessions were closed. Without the current password, an
+   * account with an authenticator also needs a code, which `requireSecondFactor` asks for.
+   */
+  async setPassword(
+    newPassword: string,
+    currentPassword: string,
+    requireSecondFactor?: (kind: SecondFactor) => Promise<boolean>,
+  ): Promise<boolean> {
+    const save = async () => {
+      const result = (await call("/api/auth/password", {
+        ...(currentPassword ? { currentPassword } : {}),
+        newPassword,
+      })) as { otherSessionsClosed: boolean };
+      return result.otherSessionsClosed;
+    };
+    try {
+      return await save();
+    } catch (error) {
+      if (!requireSecondFactor || !(error instanceof AccountError) || error.code !== "MFA_REQUIRED")
+        throw error;
+      if (!(await requireSecondFactor("verify")))
+        throw new AccountError("The password was not changed: a code is needed.");
+      return save();
+    }
+  },
+  async requestReset(email: string): Promise<void> {
+    await call("/api/auth/request", { email, purpose: "reset" });
   },
   async mfaSetup(): Promise<{ secret: string; otpauthUrl: string }> {
     const result = (await call(

@@ -172,7 +172,7 @@ describe("email-link sign-in errors", () => {
     stubTurnstile();
     routes["/api/auth/request"] = offline;
     await open();
-    await click("Forgot your password? Sign in by email");
+    await click("Sign in by email");
     await fill("email", "you@company.com");
 
     await submit();
@@ -185,6 +185,41 @@ describe("email-link sign-in errors", () => {
     routes["/api/auth/request"] = () => Response.json({ accepted: true }, { status: 202 });
     await submit();
     expect(container.textContent).toContain("Check your email");
+  });
+});
+
+describe("password reset", () => {
+  it("emails a link that says it is for a reset", async () => {
+    stubTurnstile();
+    routes["/api/auth/request"] = () => Response.json({ accepted: true }, { status: 202 });
+    await open();
+    await click("Forgot your password? Reset it");
+    expect(container.querySelector("h1")?.textContent).toBe("Reset your password");
+    await fill("email", "you@company.com");
+    await submit();
+
+    const [, init] = vi.mocked(fetch).mock.calls.find(([url]) => url === "/api/auth/request")!;
+    expect(JSON.parse(String(init?.body))).toEqual({
+      email: "you@company.com",
+      purpose: "reset",
+    });
+    expect(container.textContent).toContain("a link to choose a new password is on its way");
+  });
+
+  it.each([
+    ["?token=one-time-value&reset=1", "reset"],
+    ["?token=one-time-value", "link"],
+  ])("tells the console how %s signed in, and clears the address", async (search, kind) => {
+    stubTurnstile();
+    routes["/api/auth/verify"] = () => Response.json({ requestToken: "request-token" });
+    routes["/api/auth/session"] = () => Response.json({ identity: {} });
+    window.history.replaceState({}, "", `/console${search}`);
+    captureSignInToken();
+    expect(window.location.search).toBe("");
+    const onSignedIn = vi.fn();
+    await act(async () => root.render(<SignInPage onSignedIn={onSignedIn} />));
+    await settle();
+    expect(onSignedIn).toHaveBeenCalledExactlyOnceWith({ identity: {} }, kind);
   });
 });
 
@@ -223,7 +258,7 @@ describe("bot check", () => {
     stubTurnstile();
     await open();
 
-    await click("Forgot your password? Sign in by email");
+    await click("Sign in by email");
     await click("Use a password");
 
     expect(container.querySelector(".ef-signin-captcha")?.textContent).toBe("bot check");

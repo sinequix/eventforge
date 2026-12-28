@@ -8,6 +8,7 @@ import SignInPage, {
   forgetRequestToken,
   resumeSession,
   type Session,
+  type SignInLink,
 } from "./SignInPage";
 
 /**
@@ -45,11 +46,11 @@ function GatedConsole() {
   const [resuming, setResuming] = useState<"no" | "yes" | "failed">(() =>
     hosted && canResumeSession() ? "yes" : "no",
   );
-  const [signedIn, setSignedIn] = useState<{ session: Session; byLink: boolean }>();
+  const [signedIn, setSignedIn] = useState<{ session: Session; by?: SignInLink }>();
   const [notice, setNotice] = useState<string>();
-  const onSignedIn = useCallback((session: Session, byLink = false) => {
+  const onSignedIn = useCallback((session: Session, by?: SignInLink) => {
     setNotice(undefined);
-    setSignedIn({ session, byLink });
+    setSignedIn({ session, by });
   }, []);
   const onSignedOut = useCallback((reason?: string) => {
     forgetRequestToken();
@@ -73,7 +74,7 @@ function GatedConsole() {
     void resumeSession().then(
       (session) => {
         if (!current) return;
-        if (session) setSignedIn({ session, byLink: false });
+        if (session) setSignedIn({ session });
         else setNotice(SESSION_ENDED);
         setResuming("no");
       },
@@ -120,7 +121,7 @@ function GatedConsole() {
   return signedIn ? (
     <HostedConsole
       session={signedIn.session}
-      signedInByLink={signedIn.byLink}
+      signedInBy={signedIn.by}
       onSessionChange={onSessionChange}
       onSignedOut={onSignedOut}
     />

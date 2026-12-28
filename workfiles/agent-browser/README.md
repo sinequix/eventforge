@@ -537,9 +537,9 @@ Reusable pattern: block `challenges.cloudflare.com` to see the bot-check alert, 
 - With two browsers signed in, **Sign out** the other session and confirm: only
   that one loses access. **Sign out this session** returns to the signed-out
   page.
-- **I forgot my current password** hides the field. Saving from a password
-  sign-in is refused with the way out; within 10 minutes of following an emailed
-  link it works.
+- **I forgot my current password** hides the field and offers **Email me a reset
+  link**. Saving from a password sign-in is refused with the way out; within 10
+  minutes of following an emailed link it works.
 
 ## 2026-12-27 — open a proposal from a notification (not yet run)
 

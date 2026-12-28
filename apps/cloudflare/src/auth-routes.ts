@@ -69,15 +69,6 @@ function labelsFor(request: Request): { userAgentLabel: string; ipLabel: string 
   };
 }
 
-async function readEmail(request: Request): Promise<string | undefined> {
-  try {
-    const body = (await request.json()) as { email?: unknown };
-    return typeof body.email === "string" ? body.email : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** The refusal to send, or undefined when the captcha is solved or not required. */
 async function refuseCaptcha(
   request: Request,
@@ -272,20 +263,22 @@ export async function handleAuth(
   }
 
   if (route === "request" && request.method === "POST") {
-    const email = await readEmail(request);
-    if (email === undefined)
+    const body = await readBody(request);
+    const email = body?.email;
+    if (typeof email !== "string")
       return fault(400, "INVALID_BODY", "Expected a JSON body with an email.");
+    const reset = body?.purpose === "reset";
     // Checked before the address is looked at, so every caller gets this answer.
     const unavailable = mailUnavailable(env);
     if (unavailable) return unavailable;
     // Only a local run without a mail binding waits, to echo the token.
     if (!env.EMAIL) {
-      const { devToken } = await requestSignIn(env, email);
+      const { devToken } = await requestSignIn(env, email, undefined, reset);
       return json({ accepted: true, ...(devToken ? { devToken } : {}) }, { status: 202 });
     }
     // Everything that depends on the address happens after the response, so
     // neither its content nor its timing says whether the address has an account.
-    inBackground(ctx, "auth_request_failed", requestSignIn(env, email));
+    inBackground(ctx, "auth_request_failed", requestSignIn(env, email, undefined, reset));
     return json({ accepted: true }, { status: 202 });
   }
 

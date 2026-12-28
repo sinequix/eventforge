@@ -24,6 +24,22 @@ function setup(overrides: Parameters<typeof accountEnv>[0] = {}) {
   return { ...app, signup, verify };
 }
 
+describe("a password reset request", () => {
+  it("mails a link that opens the new-password form, and answers unknown addresses alike", async () => {
+    const { call, identity, sent } = setup();
+    identity(ANA, EMAIL);
+    const ask = (email: string) => call("POST", "request", { body: { email, purpose: "reset" } });
+
+    const known = await ask(EMAIL);
+    expect(await ask("nobody@example.com")).toEqual(known);
+    expect(known).toMatchObject({ status: 202, body: { accepted: true } });
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ to: EMAIL, subject: "Reset your EventForge password" });
+    expect(sent[0]!.text).toMatch(/\/console\?token=[a-f0-9]{64}&reset=1\n/);
+  });
+});
+
 describe("sign-up", () => {
   it.each([undefined, "false", "TRUE", "1"])("is closed when set to %s", async (value) => {
     const { signup, count, call } = setup({ SIGNUP_ENABLED: value });
