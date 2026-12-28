@@ -39,7 +39,10 @@ The repository's local demo mode is the currently supported evaluation surface. 
 - Browser mutations use same-origin host-only secure cookies, non-simple JSON
   requests, strict Origin and Fetch Metadata validation, and sensitive-action
   reauthentication. The session bootstrap returns a request token bound to the
-  server-side session; every mutation must echo it in a dedicated header.
+  server-side session; every mutation must echo it in a dedicated header. The
+  console keeps it in the session storage of its tab, so a reload keeps the
+  session. Public pages share that storage and run analytics, so
+  `public/forget-sign-in.js` drops the token there before any other script.
   Authentication responses do not reveal whether an account or workspace exists.
 - Invitations bind one workspace, exact normalized email, intended role,
   inviter, opaque identifier, and seven-day expiry. Imported or forwarded data

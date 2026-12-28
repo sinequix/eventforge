@@ -294,7 +294,7 @@ it("keeps the Ahrefs tag in the head, and can remove exactly that tag", () => {
 
   const stripped = removeAhrefsTag(indexHtml);
 
-  expect(scripts(stripped)).toEqual(["/src/main.tsx"]);
+  expect(scripts(stripped)).toEqual(["/forget-sign-in.js", "/src/main.tsx"]);
   expect(stripped).toContain("<title>");
   expect(stripped).toContain("Content-Security-Policy");
 });

@@ -10,11 +10,15 @@ import { Mark } from "./Mark";
 // remember has to be reset through something, and email possession is that
 // something.
 //
-// The request token returned on success is held in memory only. localStorage
-// would expose it to any XSS, and it is the second factor that stops a stolen
-// cookie from acting alone.
+// The request token returned on success stops a stolen cookie from acting alone.
+// It is kept in this tab's session storage so that a reload does not sign the
+// user out; the server still needs both. The console runs no third-party scripts
+// but the bot check, and public pages drop the token before their analytics load
+// (public/forget-sign-in.js).
 
 const REQUEST_TOKEN_HEADER = "x-eventforge-request-token";
+// Also in public/forget-sign-in.js.
+export const REQUEST_TOKEN_KEY = "eventforge.request-token";
 const TURNSTILE_SITE_KEY = "0x4AAAAAAD9xmwCBw00F8QF2";
 const TURNSTILE_SRC = "https://challenges.cloudflare.com/turnstile/v0/api.js";
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -50,7 +54,34 @@ export type Session = {
   mfa?: { enrolled: boolean; verifiedAt?: string; recoveryCodesLeft: number };
 };
 
-let requestToken: string | undefined;
+let requestToken = storedRequestToken();
+
+// Storage can be blocked. The token then lasts until the page is reloaded.
+function storedRequestToken(): string | undefined {
+  try {
+    return window.sessionStorage.getItem(REQUEST_TOKEN_KEY) ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function keepRequestToken(token: string): void {
+  requestToken = token;
+  try {
+    window.sessionStorage.setItem(REQUEST_TOKEN_KEY, token);
+  } catch {
+    // Held in memory only.
+  }
+}
+
+export function forgetRequestToken(): void {
+  requestToken = undefined;
+  try {
+    window.sessionStorage.removeItem(REQUEST_TOKEN_KEY);
+  } catch {
+    // Nothing was stored.
+  }
+}
 let signInToken: string | undefined;
 
 // Called by main.tsx before anything else runs: moves a one-time link token from
@@ -68,6 +99,25 @@ function takeSignInToken(): string | undefined {
   const token = signInToken;
   signInToken = undefined;
   return token;
+}
+
+/** True when this tab has a sign-in to resume and no newer link to follow. */
+export function canResumeSession(): boolean {
+  return Boolean(requestToken) && !signInToken;
+}
+
+/**
+ * Reads the session this tab had before a reload; undefined if it has ended.
+ * Throws when the service cannot tell, and then the token is kept for a retry.
+ */
+export async function resumeSession(): Promise<Session | undefined> {
+  const response = await send("/api/auth/session", {
+    headers: { [REQUEST_TOKEN_HEADER]: requestToken ?? "" },
+  });
+  if (response.ok) return (await response.json()) as Session;
+  if (response.status !== 401) throw new Error(`Session check failed: ${response.status}`);
+  forgetRequestToken();
+  return undefined;
 }
 
 export function getRequestToken(): string | undefined {
@@ -98,7 +148,7 @@ export async function fetchSession(): Promise<Session | undefined> {
 // Reads the session that follows an accepted sign-in; undefined if that fails.
 async function openSession(accepted: Response): Promise<Session | undefined> {
   try {
-    requestToken = ((await accepted.json()) as { requestToken: string }).requestToken;
+    keepRequestToken(((await accepted.json()) as { requestToken: string }).requestToken);
     return await fetchSession();
   } catch {
     return undefined;

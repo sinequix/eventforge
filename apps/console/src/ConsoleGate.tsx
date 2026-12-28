@@ -1,8 +1,14 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { HostedConsole } from "./components/HostedConsole";
-import SignInPage, { fetchSession, type Session } from "./SignInPage";
+import SignInPage, {
+  canResumeSession,
+  fetchSession,
+  forgetRequestToken,
+  resumeSession,
+  type Session,
+} from "./SignInPage";
 
 /**
  * True when the console is served from a developer machine rather than a hosted
@@ -30,7 +36,15 @@ export default function ConsoleGate() {
   );
 }
 
+const SESSION_ENDED = "Your session ended. Sign in again.";
+
 function GatedConsole() {
+  // Hosted mode is decided here and nowhere else. The desktop shell supplies its
+  // own control-plane URL and never has a hosted session.
+  const hosted = !isLocalDevOrigin(window.location.hostname) && !window.eventforgeDesktop;
+  const [resuming, setResuming] = useState<"no" | "yes" | "failed">(() =>
+    hosted && canResumeSession() ? "yes" : "no",
+  );
   const [signedIn, setSignedIn] = useState<{ session: Session; byLink: boolean }>();
   const [notice, setNotice] = useState<string>();
   const onSignedIn = useCallback((session: Session, byLink = false) => {
@@ -38,6 +52,7 @@ function GatedConsole() {
     setSignedIn({ session, byLink });
   }, []);
   const onSignedOut = useCallback((reason?: string) => {
+    forgetRequestToken();
     setNotice(reason);
     setSignedIn(undefined);
   }, []);
@@ -51,13 +66,57 @@ function GatedConsole() {
     );
   }, []);
 
-  // The desktop shell supplies its own control-plane URL and never has a hosted
-  // session either.
-  if (isLocalDevOrigin(window.location.hostname) || window.eventforgeDesktop) return <App />;
+  // After a reload, the tab may still hold its sign-in.
+  useEffect(() => {
+    if (resuming !== "yes") return;
+    let current = true;
+    void resumeSession().then(
+      (session) => {
+        if (!current) return;
+        if (session) setSignedIn({ session, byLink: false });
+        else setNotice(SESSION_ENDED);
+        setResuming("no");
+      },
+      () => current && setResuming("failed"),
+    );
+    return () => {
+      current = false;
+    };
+  }, [resuming]);
 
-  // Hosted mode is decided here and nowhere else. This is presentation only: the
-  // API re-authenticates every request and resolves the role from
-  // workspace_memberships, so hiding the UI is not the boundary.
+  if (!hosted) return <App />;
+
+  if (resuming !== "no")
+    return (
+      <main className="ef-signin">
+        <div className="ef-signin-card">
+          {resuming === "yes" ? (
+            <p role="status">Loading the console…</p>
+          ) : (
+            <>
+              <p role="alert">Your session could not be checked. Try again.</p>
+              <button
+                className="ef-signin-secondary"
+                onClick={() => setResuming("yes")}
+                type="button"
+              >
+                Try again
+              </button>
+              <button
+                className="ef-signin-secondary"
+                onClick={() => setResuming("no")}
+                type="button"
+              >
+                Go to sign in
+              </button>
+            </>
+          )}
+        </div>
+      </main>
+    );
+
+  // This is presentation only: the API re-authenticates every request and resolves
+  // the role from workspace_memberships, so hiding the UI is not the boundary.
   return signedIn ? (
     <HostedConsole
       session={signedIn.session}
