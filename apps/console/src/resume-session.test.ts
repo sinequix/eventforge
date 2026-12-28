@@ -66,6 +66,8 @@ it.each([
 });
 
 it("loads that script first, and lets nothing run before it", () => {
-  const first = readFileSync("index.html", "utf8").match(/<script[^>]*>/)![0];
-  expect(first).toBe('<script src="/forget-sign-in.js">');
+  const page = new DOMParser().parseFromString(readFileSync("index.html", "utf8"), "text/html");
+  const first = page.querySelector("script")!;
+  // No async, defer or type: any of them would let a later script run before it.
+  expect(first.outerHTML).toBe('<script src="/forget-sign-in.js"></script>');
 });
