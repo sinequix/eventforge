@@ -10,6 +10,13 @@ Item codes (CORE2, SITE3…) refer to `workfiles/KILLER_FEATURES_BACKLOG.md` and
   before any analytics load, so opening one in the same tab ends the sign-in there. A new tab still
   asks to sign in.
 
+## Unreleased: password reset
+
+- The sign-in page has "Forgot your password? Reset it". The emailed link signs in and opens a form
+  for the new password. The account panel can send the same link.
+- Saving a password without the current one asks for an authenticator code when the account needs it.
+  Before, it only showed an error.
+
 ## Hosted data, sign-up and approvals
 
 The hosted console works with real data. The contract is in `workfiles/HOSTED_SERVICE.md`.

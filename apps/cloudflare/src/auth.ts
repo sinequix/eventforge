@@ -260,6 +260,15 @@ function verificationEmail(challengeUrl: string, expiresAt: Date) {
   };
 }
 
+function resetEmail(challengeUrl: string) {
+  const terms = `This link signs you in, expires in ${Math.round(CHALLENGE_TTL_MS / 60_000)} minutes and can be used once. If you did not request it, ignore this email: your password stays the same.`;
+  return {
+    subject: "Reset your EventForge password",
+    text: `Choose a new EventForge password:\n\n${challengeUrl}\n\n${terms}\n`,
+    html: `<p>Choose a new EventForge password:</p><p><a href="${challengeUrl.replaceAll("&", "&amp;")}">Reset password</a></p><p>${terms}</p>`,
+  };
+}
+
 /**
  * Tells the owner their password changed, when that setting is on. The message
  * carries no link and no code, so it cannot be turned into a sign-in.
@@ -304,11 +313,15 @@ export type RequestOutcome = { accepted: true; devToken?: string };
 /**
  * Always reports the same outcome so the endpoint cannot be used to test whether
  * an address has an account.
+ *
+ * A reset is the same link with other words: it signs in, and the console then asks
+ * for the new password. What allows the change is the recent sign-in, not the address.
  */
 export async function requestSignIn(
   env: AuthEnv,
   rawEmail: string,
   now = new Date(),
+  reset = false,
 ): Promise<RequestOutcome> {
   const email = normalizeIdentityEmail(rawEmail);
   if (!email) return { accepted: true };
@@ -362,7 +375,9 @@ export async function requestSignIn(
 
   const origin = consoleOriginFor(env);
   const challengeUrl = `${origin}/console?token=${token}`;
-  const body = verificationEmail(challengeUrl, expiresAt);
+  const body = reset
+    ? resetEmail(`${challengeUrl}&reset=1`)
+    : verificationEmail(challengeUrl, expiresAt);
 
   if (env.EMAIL) {
     try {

@@ -92,7 +92,11 @@ export function AccountDialog({
   const savePassword = (event: FormEvent) => {
     event.preventDefault();
     void perform(async () => {
-      const closed = await accountApi.setPassword(newPassword, forgot ? "" : currentPassword);
+      const closed = await accountApi.setPassword(
+        newPassword,
+        forgot ? "" : currentPassword,
+        requireSecondFactor,
+      );
       setForgot(false);
       setCurrentPassword("");
       setNewPassword("");
@@ -223,11 +227,27 @@ export function AccountDialog({
             current password empty; this works for 10 minutes after signing in by email.
           </p>
           {forgot ? (
-            <p className="notice mt-3 rounded-lg px-4 py-3 text-sm leading-6">
-              First sign in again by email: sign out, choose “Email me a link” on the sign-in page
-              and follow the link. Then open this panel within 10 minutes, choose this option again
-              and save the new password.
-            </p>
+            <div className="notice mt-3 rounded-lg px-4 py-3 text-sm leading-6">
+              <p>
+                Ask for a reset link and follow it to choose a new password. If you followed an
+                emailed link in the last 10 minutes, save the new password here instead.
+              </p>
+              {session && (
+                <button
+                  type="button"
+                  className="action-button mt-2"
+                  disabled={busy}
+                  onClick={() =>
+                    void perform(async () => {
+                      await accountApi.requestReset(session.identity.email);
+                      return `A reset link is on its way to ${session.identity.email}. It expires in 15 minutes and works once.`;
+                    })
+                  }
+                >
+                  Email me a reset link
+                </button>
+              )}
+            </div>
           ) : (
             <label className="dim-text mt-3 block text-xs">
               Current password

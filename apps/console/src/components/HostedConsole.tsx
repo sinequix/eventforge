@@ -2,9 +2,10 @@ import { useCallback, useState } from "react";
 import App from "../App";
 import { ApiContext } from "../api-context";
 import { createHostedApi } from "../hosted-api";
-import { getRequestToken, type Session } from "../SignInPage";
+import { getRequestToken, type Session, type SignInLink } from "../SignInPage";
 import { accountApi } from "./account-api";
 import { AccountDialog } from "./AccountDialog";
+import { ResetPasswordDialog } from "./ResetPasswordDialog";
 import { useMfaGate } from "./use-mfa-gate";
 
 export const SESSION_ENDED = "Your session ended. Sign in again.";
@@ -12,12 +13,13 @@ export const SESSION_ENDED = "Your session ended. Sign in again.";
 /** The console after a hosted sign-in, talking to `/api/v1` on this origin. */
 export function HostedConsole({
   session,
-  signedInByLink,
+  signedInBy,
   onSessionChange,
   onSignedOut,
 }: {
   session: Session;
-  signedInByLink?: boolean;
+  /** Set when an emailed link was just followed. One to reset the password asks for it. */
+  signedInBy?: SignInLink;
   /** Something about the session changed, such as its authenticator. */
   onSessionChange: () => void;
   /** The reason, when the user did not ask to leave. */
@@ -26,7 +28,9 @@ export function HostedConsole({
   const [accountOpen, setAccountOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<string>();
-  const [offerPassword, setOfferPassword] = useState(Boolean(signedInByLink));
+  const [offerPassword, setOfferPassword] = useState(Boolean(signedInBy));
+  const [passwordOpen, setPasswordOpen] = useState(signedInBy === "reset");
+  const [saved, setSaved] = useState<string>();
   const { require: requireSecondFactor, dialog } = useMfaGate(onSessionChange);
 
   // One client for the life of this sign-in: the dashboard restarts if it changes.
@@ -78,6 +82,11 @@ export function HostedConsole({
           {error}
         </div>
       )}
+      {saved && (
+        <div role="status" className="notice mb-5 rounded-lg px-4 py-3 text-sm">
+          {saved}
+        </div>
+      )}
       {offerPassword && (
         <div className="notice mb-5 flex flex-wrap items-center gap-3 rounded-lg px-4 py-3 text-sm">
           <p className="min-w-60 flex-1">
@@ -87,7 +96,7 @@ export function HostedConsole({
           <button
             type="button"
             className="quiet-button text-xs"
-            onClick={() => setAccountOpen(true)}
+            onClick={() => setPasswordOpen(true)}
           >
             Set a password
           </button>
@@ -114,6 +123,22 @@ export function HostedConsole({
           onClose={() => setAccountOpen(false)}
           onSignedOut={() => onSignedOut()}
           onDeleted={() => onSignedOut("Your account was deleted.")}
+        />
+      )}
+      {passwordOpen && (
+        <ResetPasswordDialog
+          email={session.identity.email}
+          requireSecondFactor={requireSecondFactor}
+          onClose={() => setPasswordOpen(false)}
+          onSaved={(otherSessionsClosed) => {
+            setPasswordOpen(false);
+            setOfferPassword(false);
+            setSaved(
+              otherSessionsClosed
+                ? "Password saved. Other sessions were signed out."
+                : "Password saved, but other sessions could not be signed out. Do it from Account.",
+            );
+          }}
         />
       )}
       {dialog}

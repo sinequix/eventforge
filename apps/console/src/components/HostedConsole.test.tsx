@@ -54,7 +54,7 @@ function answer(call: Call): Response {
 
 const settle = () => act(async () => void (await new Promise((done) => setTimeout(done, 0))));
 
-async function open(role = "owner", signedInByLink = false) {
+async function open(role = "owner", signedInBy?: "link" | "reset") {
   const session = {
     identity: { id: "i", email: "you@company.com" },
     memberships: [{ workspaceId: "w", role, version: 1 }],
@@ -65,7 +65,7 @@ async function open(role = "owner", signedInByLink = false) {
     root.render(
       <HostedConsole
         session={session}
-        signedInByLink={signedInByLink}
+        signedInBy={signedInBy}
         onSessionChange={onSessionChange}
         onSignedOut={onSignedOut}
       />,
@@ -170,10 +170,74 @@ describe("hosted console", () => {
   });
 
   it("offers a password after a sign-in by link", async () => {
-    await open("owner", true);
+    await open("owner", "link");
     expect(container.textContent).toContain("You signed in with an email link");
+    expect(dialog("Choose a new password")).toBeUndefined();
+    await click("Set a password");
+    expect(document.activeElement).toBe(
+      dialog("Choose a new password")!.querySelector('input[type="password"]'),
+    );
+    await click("Not now");
     await click("Dismiss");
     expect(container.textContent).not.toContain("You signed in with an email link");
+  });
+
+  it("asks for the new password after a reset link, and for a code if the account needs one", async () => {
+    let verified = false;
+    override = (call) => {
+      if (call.url === "/api/auth/mfa/verify") {
+        verified = true;
+        return json({ ok: true });
+      }
+      if (call.url !== "/api/auth/password") return;
+      return verified
+        ? json({ ok: true, otherSessionsClosed: true })
+        : json({ code: "MFA_REQUIRED", detail: "Enter a code." }, 403);
+    };
+    await open("owner", "reset");
+    const reset = dialog("Choose a new password")!;
+    await type(reset.querySelector('input[type="password"]')!, "correct horse battery");
+    await click("Save password");
+    expect(container.textContent).not.toContain("Password saved");
+
+    const code = container.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')!;
+    await type(code, "123456");
+    await act(async () => code.form!.requestSubmit());
+    await settle();
+
+    expect(posted("/api/auth/password").map((call) => call.body)).toEqual([
+      { newPassword: "correct horse battery" },
+      { newPassword: "correct horse battery" },
+    ]);
+    expect(dialog("Choose a new password")).toBeUndefined();
+    expect(container.textContent).toContain("Password saved. Other sessions were signed out.");
+    expect(container.textContent).not.toContain("You signed in with an email link");
+  });
+
+  it("keeps the form open when the new password is refused", async () => {
+    override = (call) =>
+      call.url === "/api/auth/password"
+        ? json({ code: "RECENT_SIGN_IN_REQUIRED", detail: "Too late." }, 403)
+        : undefined;
+    await open("owner", "reset");
+    const reset = dialog("Choose a new password")!;
+    await type(reset.querySelector('input[type="password"]')!, "correct horse battery");
+    await click("Save password");
+    expect(reset.querySelector('[role="alert"]')?.textContent).toContain("new reset link");
+  });
+
+  it("emails a reset link from the account panel", async () => {
+    override = (call) =>
+      call.url === "/api/auth/request" ? json({ accepted: true }, 202) : undefined;
+    await open();
+    await click("Account");
+    await click("I forgot my current password");
+    await click("Email me a reset link");
+    expect(posted("/api/auth/request")[0]!.body).toEqual({
+      email: "you@company.com",
+      purpose: "reset",
+    });
+    expect(container.textContent).toContain("A reset link is on its way to you@company.com");
   });
 
   it("keeps the page with a reason when sign-out fails", async () => {

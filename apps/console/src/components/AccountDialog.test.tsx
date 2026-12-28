@@ -172,7 +172,7 @@ describe("account security", () => {
     await open();
     type(field("current-password"), "a half-remembered one");
     act(() => button("I forgot my current password").click());
-    expect(container.textContent).toContain("sign in again by email");
+    expect(container.textContent).toContain("Ask for a reset link");
     expect(field("current-password")).toBeNull();
     await save("correct horse battery");
     expect(JSON.parse(String(posts()[0]![1].body))).toEqual({
@@ -184,7 +184,7 @@ describe("account security", () => {
     ["WEAK_PASSWORD", 400, "Use at least 12 characters."],
     ["CURRENT_PASSWORD_REQUIRED", 400, "already has a password"],
     ["INVALID_CURRENT_PASSWORD", 403, "current password was not accepted"],
-    ["RECENT_SIGN_IN_REQUIRED", 403, "Sign in by email"],
+    ["RECENT_SIGN_IN_REQUIRED", 403, "Ask for a new reset link"],
     ["PASSWORD_CHANGED", 409, "changed while you were saving"],
     ["UNAUTHENTICATED", 401, "Reload this page"],
   ])("explains %s", async (code, status, expected) => {

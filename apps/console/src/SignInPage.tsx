@@ -82,23 +82,32 @@ export function forgetRequestToken(): void {
     // Nothing was stored.
   }
 }
-let signInToken: string | undefined;
+
+/** How the user got in without a password: by a sign-in link, or by one to reset it. */
+export type SignInLink = "link" | "reset";
+
+let signInToken: { token: string; kind: SignInLink } | undefined;
 
 // Called by main.tsx before anything else runs: moves a one-time link token from
 // the address bar into memory, so no script, referrer or history entry sees it.
 export function captureSignInToken(): void {
   const url = new URL(window.location.href);
   if (!url.searchParams.has("token")) return;
-  signInToken = url.searchParams.get("token") || undefined;
+  const token = url.searchParams.get("token");
+  // Only decides which form comes next. The server decides what the session may do.
+  signInToken = token
+    ? { token, kind: url.searchParams.has("reset") ? "reset" : "link" }
+    : undefined;
   url.searchParams.delete("token");
+  url.searchParams.delete("reset");
   window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
 }
 
 // Hands the token out once, so StrictMode's repeated effect cannot submit it twice.
-function takeSignInToken(): string | undefined {
-  const token = signInToken;
+function takeSignInToken() {
+  const taken = signInToken;
   signInToken = undefined;
-  return token;
+  return taken;
 }
 
 /** True when this tab has a sign-in to resume and no newer link to follow. */
@@ -227,13 +236,32 @@ function useTurnstile(onToken: (token: string) => void, enabled: boolean) {
   return { setContainer, failed, reset, retry };
 }
 
-type Mode = "password" | "link" | "signup";
+type Mode = "password" | "link" | "reset" | "signup";
+
+const TITLES: Record<Mode, string> = {
+  password: "Sign in",
+  link: "Sign in",
+  reset: "Reset your password",
+  signup: "Create an account",
+};
+const INTROS: Record<Mode, string> = {
+  password: "Use your email and password.",
+  link: "We will email you a one-time sign-in link.",
+  reset: "We will email you a link. Follow it to choose a new password.",
+  signup: "We will email you a link that confirms your address. You can set a password afterwards.",
+};
+const SUBMITS: Record<Mode, string> = {
+  password: "Sign in",
+  link: "Email me a link",
+  reset: "Email me a reset link",
+  signup: "Create account",
+};
 
 export default function SignInPage({
   onSignedIn,
   notice,
 }: {
-  onSignedIn: (session: Session, byLink?: boolean) => void;
+  onSignedIn: (session: Session, by?: SignInLink) => void;
   /** Why the user is back here. */
   notice?: string;
 }) {
@@ -248,7 +276,7 @@ export default function SignInPage({
   const [linkSent, setLinkSent] = useState(false);
   const [verifying, setVerifying] = useState(false);
   // A link token whose verification never reached the server, held in memory.
-  const [retryToken, setRetryToken] = useState<string | undefined>();
+  const [retryLink, setRetryLink] = useState<{ token: string; kind: SignInLink }>();
 
   // undefined until the server answers, so the form never guesses.
   const [captchaNeeded, setCaptchaNeeded] = useState<boolean | undefined>();
@@ -280,8 +308,8 @@ export default function SignInPage({
   }, []);
 
   const verifyLink = useCallback(
-    async (token: string) => {
-      setRetryToken(undefined);
+    async (link: { token: string; kind: SignInLink }) => {
+      setRetryLink(undefined);
       setError(undefined);
       setVerifying(true);
       let response: Response;
@@ -289,11 +317,11 @@ export default function SignInPage({
         response = await send("/api/auth/verify", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ token }),
+          body: JSON.stringify({ token: link.token }),
         });
       } catch {
         // The address no longer holds the token, so keep it for a retry.
-        setRetryToken(token);
+        setRetryLink(link);
         setVerifying(false);
         setError(UNREACHABLE);
         return;
@@ -301,14 +329,14 @@ export default function SignInPage({
       if (!response.ok) {
         const detail = await problemDetail(response);
         // After a server error the link may still be unused.
-        if (response.status >= 500) setRetryToken(token);
+        if (response.status >= 500) setRetryLink(link);
         setVerifying(false);
         setError(detail ?? "The sign-in link could not be verified.");
         return;
       }
       const session = await openSession(response);
       setVerifying(false);
-      if (session) onSignedIn(session, true);
+      if (session) onSignedIn(session, link.kind);
       else setError(NO_SESSION);
     },
     [onSignedIn],
@@ -316,8 +344,8 @@ export default function SignInPage({
 
   // A captured token means the operator followed a one-time link.
   useEffect(() => {
-    const token = takeSignInToken();
-    if (token) void Promise.resolve(token).then(verifyLink);
+    const link = takeSignInToken();
+    if (link) void Promise.resolve(link).then(verifyLink);
   }, [verifyLink]);
 
   async function submitPassword(event: FormEvent) {
@@ -358,7 +386,7 @@ export default function SignInPage({
       const response = await send("/api/auth/request", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify(mode === "reset" ? { email, purpose: "reset" } : { email }),
       });
       // 202 regardless of whether the address exists — no account enumeration.
       if (response.ok) setLinkSent(true);
@@ -402,7 +430,7 @@ export default function SignInPage({
     setLinkSent(false);
   };
   // Sign-up is bot-checked like a password.
-  const challenged = mode !== "link" && captchaNeeded === true;
+  const challenged = (mode === "password" || mode === "signup") && captchaNeeded === true;
 
   if (verifying)
     return (
@@ -436,8 +464,11 @@ export default function SignInPage({
                 </>
               ) : (
                 <>
-                  If <strong>{email}</strong> has access, a one-time sign-in link is on its way. It
-                  expires in 15 minutes and works once.
+                  If <strong>{email}</strong> has access,{" "}
+                  {mode === "reset"
+                    ? "a link to choose a new password is on its way."
+                    : "a one-time sign-in link is on its way."}{" "}
+                  It expires in 15 minutes and works once.
                 </>
               )}
             </p>
@@ -451,14 +482,8 @@ export default function SignInPage({
           </>
         ) : (
           <>
-            <h1>{mode === "signup" ? "Create an account" : "Sign in"}</h1>
-            <p className="ef-signin-copy">
-              {mode === "password"
-                ? "Use your email and password."
-                : mode === "signup"
-                  ? "We will email you a link that confirms your address. You can set a password afterwards."
-                  : "We will email you a one-time sign-in link."}
-            </p>
+            <h1>{TITLES[mode]}</h1>
+            <p className="ef-signin-copy">{INTROS[mode]}</p>
 
             {notice && (
               <p className="ef-signin-notice" role="status">
@@ -485,10 +510,10 @@ export default function SignInPage({
               </p>
             )}
 
-            {retryToken && (
+            {retryLink && (
               <button
                 className="ef-signin-secondary"
-                onClick={() => void verifyLink(retryToken)}
+                onClick={() => void verifyLink(retryLink)}
                 type="button"
               >
                 Try the sign-in link again
@@ -573,25 +598,36 @@ export default function SignInPage({
                   ? "Working…"
                   : challenged && !captchaToken
                     ? "Complete the challenge"
-                    : mode === "password"
-                      ? "Sign in"
-                      : mode === "signup"
-                        ? "Create account"
-                        : "Email me a link"}
+                    : SUBMITS[mode]}
               </button>
             </form>
 
-            <button
-              className="ef-signin-link"
-              onClick={() => switchMode(mode === "password" ? "link" : "password")}
-              type="button"
-            >
-              {mode === "password"
-                ? "Forgot your password? Sign in by email"
-                : mode === "signup"
+            {mode === "password" ? (
+              <>
+                <button
+                  className="ef-signin-link"
+                  onClick={() => switchMode("reset")}
+                  type="button"
+                >
+                  Forgot your password? Reset it
+                </button>
+                <button className="ef-signin-link" onClick={() => switchMode("link")} type="button">
+                  Sign in by email
+                </button>
+              </>
+            ) : (
+              <button
+                className="ef-signin-link"
+                onClick={() => switchMode("password")}
+                type="button"
+              >
+                {mode === "signup"
                   ? "Already have an account? Sign in"
-                  : "Use a password"}
-            </button>
+                  : mode === "reset"
+                    ? "Back to sign in"
+                    : "Use a password"}
+              </button>
+            )}
           </>
         )}
 
