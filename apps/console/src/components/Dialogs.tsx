@@ -38,6 +38,8 @@ type ApprovalProps = Omit<DecisionProps, "onDecide"> & {
   missing?: boolean;
   failure?: DecisionFailure;
   onDecide: (approved: boolean, reason?: string) => void;
+  /** The signed-in role may not decide. */
+  readOnly?: boolean;
 };
 
 export function ApprovalDialog({
@@ -48,6 +50,7 @@ export function ApprovalDialog({
   failure,
   onClose,
   onDecide,
+  readOnly,
 }: ApprovalProps) {
   const [reason, setReason] = useState("");
   const decide = (approved: boolean) => onDecide(approved, reason.trim() || undefined);
@@ -146,16 +149,18 @@ export function ApprovalDialog({
         <pre className="dialog-diff secondary-text mt-4 max-h-56 overflow-auto rounded-lg p-4 text-xs leading-5">
           <Revealed text={action.diff ?? "No code diff supplied."} />
         </pre>
-        <label className="dim-text mt-4 block text-xs uppercase tracking-wider">
-          Reason (optional)
-          <textarea
-            value={reason}
-            onChange={(event) => setReason(event.target.value)}
-            maxLength={500}
-            disabled={busy || settled || blocks === "all"}
-            className="forge-input mt-2 min-h-16 w-full resize-y rounded-lg p-3 text-sm normal-case tracking-normal"
-          />
-        </label>
+        {!readOnly && (
+          <label className="dim-text mt-4 block text-xs uppercase tracking-wider">
+            Reason (optional)
+            <textarea
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+              maxLength={500}
+              disabled={busy || settled || blocks === "all"}
+              className="forge-input mt-2 min-h-16 w-full resize-y rounded-lg p-3 text-sm normal-case tracking-normal"
+            />
+          </label>
+        )}
         {failure && (
           <div role="alert" className="error-notice mt-4 rounded-lg px-4 py-3 text-sm">
             <p>{failure.message}</p>
@@ -184,7 +189,12 @@ export function ApprovalDialog({
             {note}
           </p>
         )}
-        {!settled && (
+        {!settled && readOnly && (
+          <p className="muted-text mt-6 text-right text-sm">
+            Your role can read this but not decide it.
+          </p>
+        )}
+        {!settled && !readOnly && (
           <div className="mt-6 flex justify-end gap-3">
             <button
               type="button"
@@ -218,6 +228,8 @@ type ForgeReviewProps = DecisionProps & {
   failure?: string;
   selectedFilePath?: string;
   onSelectFile: (path: string) => void;
+  /** The signed-in role may not decide. */
+  readOnly?: boolean;
 };
 
 export function ForgeReviewDialog({
@@ -230,6 +242,7 @@ export function ForgeReviewDialog({
   onSelectFile,
   onClose,
   onDecide,
+  readOnly,
 }: ForgeReviewProps) {
   const close = useCallback(() => {
     if (!busy) onClose();
@@ -361,7 +374,11 @@ export function ForgeReviewDialog({
             {failure}
           </div>
         )}
-        {decidable ? (
+        {decidable && readOnly ? (
+          <p className="muted-text mt-6 text-right text-sm">
+            Only a workspace owner can decide this draft.
+          </p>
+        ) : decidable ? (
           <div className="mt-6 flex flex-wrap justify-end gap-3">
             <button
               type="button"

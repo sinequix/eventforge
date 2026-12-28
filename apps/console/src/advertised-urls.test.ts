@@ -7,7 +7,17 @@ import worker from "./worker.js";
 
 const publicDir = resolve("public");
 // The documents the build writes, as the assets binding addresses them.
-const documents = new Set(["/", "/ai-info/", "/features", "/walkthrough", "/waitlist"]);
+const documents = new Set([
+  "/",
+  "/ai-info/",
+  "/features",
+  "/walkthrough",
+  "/waitlist",
+  "/privacy",
+  "/terms",
+  // The Worker serves the console from this empty document.
+  "/console",
+]);
 // What the hosted API really answers, checked against apps/cloudflare/src/index.ts.
 const apiPaths = new Set(["/health", "/mcp"]);
 const retired = [

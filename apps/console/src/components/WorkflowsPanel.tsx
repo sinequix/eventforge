@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Workflow } from "lucide-react";
 import type { WorkflowItem } from "../api";
+import { useApi } from "../api-context";
 import type { Resource } from "../use-dashboard";
 import { Panel, ResourceBoundary } from "./ui";
 
@@ -11,9 +12,12 @@ type SetEnabled = (workflow: WorkflowItem, enabled: boolean) => Promise<void>;
 export function WorkflowsPanel({
   resource,
   onSetEnabled,
+  canChange = true,
 }: {
   resource: Resource<WorkflowItem[]>;
   onSetEnabled: SetEnabled;
+  /** False for a hosted role that may only read workflows. */
+  canChange?: boolean;
 }) {
   return (
     <Panel
@@ -45,7 +49,11 @@ export function WorkflowsPanel({
                   </div>
                 ))}
               </dl>
-              <EnabledSwitch workflow={workflow} onSetEnabled={onSetEnabled} />
+              {canChange ? (
+                <EnabledSwitch workflow={workflow} onSetEnabled={onSetEnabled} />
+              ) : (
+                <p className="muted-text mt-3 text-xs">Workspace owners change workflows.</p>
+              )}
             </details>
           ))}
         </div>
@@ -62,6 +70,7 @@ function EnabledSwitch({
   workflow: WorkflowItem;
   onSetEnabled: SetEnabled;
 }) {
+  const { hosted } = useApi();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string>();
@@ -104,7 +113,7 @@ function EnabledSwitch({
         </>
       ) : confirming ? (
         <>
-          <p className="secondary-text">{enablingEffect(workflow)}</p>
+          <p className="secondary-text">{enablingEffect(workflow, hosted)}</p>
           <div className="mt-3 flex flex-wrap gap-3">
             <button
               type="button"
@@ -133,14 +142,15 @@ function EnabledSwitch({
   );
 }
 
-function enablingEffect({ trigger, policy }: WorkflowItem): string {
+function enablingEffect({ trigger, policy }: WorkflowItem, hosted?: boolean): string {
   const readOnly = policy.allowedCapabilities.every((capability) => capability === "read");
+  const quota = hosted ? "daily investigation limit" : "hourly agent-run quota";
   return [
     `New ${trigger.provider} events that match it will start an investigation on their own.`,
     // GitHub issue events are assessed without a model, so they use no quota.
     trigger.provider === "github"
-      ? "Each one that calls a model uses a run from the hourly agent-run quota."
-      : "Each one uses a run from the hourly agent-run quota.",
+      ? `Each one that calls a model uses a run from the ${quota}.`
+      : `Each one uses a run from the ${quota}.`,
     readOnly ? "It can only read." : "Any write it proposes still follows its approval policy.",
   ].join(" ");
 }

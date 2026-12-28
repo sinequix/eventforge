@@ -16,14 +16,34 @@ export const routeHeads = {
     canonical: `${SITE_ORIGIN}/walkthrough`,
   },
   waitlist: {
-    title: "Join the EventForge waitlist",
+    title: "EventForge product updates",
     description:
-      "Sign-in is live for invited workspaces and new accounts are closed. Leave a work email to hear when there is a seat.",
+      "Anyone can create a hosted EventForge account. Leave a work email if you want product updates.",
     canonical: `${SITE_ORIGIN}/waitlist`,
+  },
+  privacy: {
+    title: "EventForge privacy notice",
+    description:
+      "What the EventForge website and hosted service store, why, for how long, and how to delete your account.",
+    canonical: `${SITE_ORIGIN}/privacy`,
+  },
+  terms: {
+    title: "EventForge terms of use",
+    description:
+      "Terms for the hosted EventForge service: provided as is, acceptable use, limits, approvals and AI output.",
+    canonical: `${SITE_ORIGIN}/terms`,
   },
 };
 
-export const sitemapPaths = ["/", "/features", "/walkthrough", "/waitlist", "/ai-info"];
+export const sitemapPaths = [
+  "/",
+  "/features",
+  "/walkthrough",
+  "/waitlist",
+  "/ai-info",
+  "/privacy",
+  "/terms",
+];
 
 export function sitemapXml() {
   const urls = sitemapPaths.map(

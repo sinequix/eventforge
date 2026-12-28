@@ -1,10 +1,12 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { MemoryStick } from "lucide-react";
-import { api, type MemoryItem } from "../api";
+import type { MemoryItem } from "../api";
+import { useApi } from "../api-context";
 import { formatDate } from "./format";
 import { Empty, Panel } from "./ui";
 
 export function MemoryPanel() {
+  const api = useApi();
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ query: string; items: MemoryItem[] }>();
@@ -50,7 +52,7 @@ export function MemoryPanel() {
         </button>
       </form>
       <p className="muted-text mt-2 text-xs">
-        Finds memories containing any of the words, at most 8.
+        Finds memories containing any of the words, at most {api.hosted ? 20 : 8}.
       </p>
       <div className="mt-3 space-y-2.5" aria-live="polite">
         {error && (

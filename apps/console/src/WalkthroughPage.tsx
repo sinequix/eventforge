@@ -37,7 +37,7 @@ export default function WalkthroughPage() {
       <SiteHeader>
         <a href="/features">Features</a>
         <a href="/#pricing">Pricing</a>
-        <a href="/#waitlist">Waitlist</a>
+        <a href="/#waitlist">Updates</a>
         <a href="/#install">Install</a>
         <a href={GITHUB_REPOSITORY} rel="noreferrer noopener" target="_blank">
           GitHub
@@ -143,6 +143,8 @@ export default function WalkthroughPage() {
           <a href="/#pricing">Pricing</a>
           <a href="/walkthrough">Walkthrough</a>
           <a href="/ai-info">AI Info</a>
+          <a href="/privacy">Privacy</a>
+          <a href="/terms">Terms</a>
           <a href={GITHUB_REPOSITORY} rel="noreferrer noopener" target="_blank">
             GitHub
           </a>

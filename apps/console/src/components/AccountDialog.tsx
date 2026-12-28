@@ -1,7 +1,10 @@
 import { X } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
+import type { SecondFactor } from "../hosted-api";
+import type { Session } from "../SignInPage";
 import { useDialog } from "../use-dialog";
 import { accountApi, type AccountSession } from "./account-api";
+import { AccountSecurity } from "./AccountSecurity";
 import { formatDate } from "./format";
 
 const DEVICES: Record<string, string> = { desktop: "Desktop", mobile: "Mobile" };
@@ -9,10 +12,19 @@ const DEVICES: Record<string, string> = { desktop: "Desktop", mobile: "Mobile" }
 export function AccountDialog({
   onClose,
   onSignedOut,
+  session,
+  requireSecondFactor,
+  onSessionChange,
+  onDeleted = onSignedOut,
 }: {
   onClose: () => void;
   /** The user closed the session in use. */
   onSignedOut: () => void;
+  /** With these, the dialog also manages the authenticator app and deletion. */
+  session?: Session;
+  requireSecondFactor?: (kind: SecondFactor) => Promise<boolean>;
+  onSessionChange?: () => void;
+  onDeleted?: () => void;
 }) {
   const [sessions, setSessions] = useState<AccountSession[]>();
   const [closing, setClosing] = useState<string>();
@@ -256,6 +268,14 @@ export function AccountDialog({
             {busy ? "Working…" : "Save password"}
           </button>
         </form>
+        {session && requireSecondFactor && onSessionChange && (
+          <AccountSecurity
+            session={session}
+            requireSecondFactor={requireSecondFactor}
+            onSessionChange={onSessionChange}
+            onDeleted={onDeleted}
+          />
+        )}
       </section>
     </div>
   );

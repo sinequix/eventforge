@@ -3,6 +3,10 @@ import { useEffect, useRef } from "react";
 const focusableSelector =
   "button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
+// Open dialogs, oldest first. Only the newest one answers the keyboard, as when
+// a code is asked for over an approval.
+const open: object[] = [];
+
 export function useDialog(onClose: () => void) {
   const dialogRef = useRef<HTMLElement>(null);
   const onCloseRef = useRef(onClose);
@@ -16,6 +20,8 @@ export function useDialog(onClose: () => void) {
     const previousFocus =
       document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     const dialog = dialogRef.current;
+    const self = {};
+    open.push(self);
     const focusable = () =>
       Array.from(dialog?.querySelectorAll<HTMLElement>(focusableSelector) ?? []).filter(
         // Unselected tabs are buttons that Tab never reaches.
@@ -24,8 +30,11 @@ export function useDialog(onClose: () => void) {
     focusable()[0]?.focus();
 
     const onKeyDown = (event: KeyboardEvent) => {
+      if (open.at(-1) !== self) return;
       if (event.key === "Escape") {
         event.preventDefault();
+        // The dialog below must not see the same key once this one is gone.
+        event.stopImmediatePropagation();
         onCloseRef.current();
         return;
       }
@@ -53,7 +62,8 @@ export function useDialog(onClose: () => void) {
     document.body.style.overflow = "hidden";
     return () => {
       document.removeEventListener("keydown", onKeyDown);
-      document.body.style.overflow = "";
+      open.splice(open.indexOf(self), 1);
+      if (open.length === 0) document.body.style.overflow = "";
       previousFocus?.focus();
     };
   }, []);

@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { HostedConsole } from "./components/HostedConsole";
-import SignInPage, { type Session } from "./SignInPage";
+import SignInPage, { fetchSession, type Session } from "./SignInPage";
 
 /**
  * True when the console is served from a developer machine rather than a hosted
@@ -31,18 +31,41 @@ export default function ConsoleGate() {
 }
 
 function GatedConsole() {
-  const [session, setSession] = useState<Session | undefined>();
-  const onSignedIn = useCallback((next: Session) => setSession(next), []);
+  const [signedIn, setSignedIn] = useState<{ session: Session; byLink: boolean }>();
+  const [notice, setNotice] = useState<string>();
+  const onSignedIn = useCallback((session: Session, byLink = false) => {
+    setNotice(undefined);
+    setSignedIn({ session, byLink });
+  }, []);
+  const onSignedOut = useCallback((reason?: string) => {
+    setNotice(reason);
+    setSignedIn(undefined);
+  }, []);
+  const onSessionChange = useCallback(() => {
+    void fetchSession().then(
+      (session) => {
+        if (session) setSignedIn((current) => current && { ...current, session });
+      },
+      // The next data request reports a lost session.
+      () => undefined,
+    );
+  }, []);
 
   // The desktop shell supplies its own control-plane URL and never has a hosted
   // session either.
   if (isLocalDevOrigin(window.location.hostname) || window.eventforgeDesktop) return <App />;
 
-  // Presentation only — the API re-authenticates every request and resolves the
-  // role from workspace_memberships, so hiding the UI is not the boundary.
-  return session ? (
-    <HostedConsole onSignedOut={() => setSession(undefined)} />
+  // Hosted mode is decided here and nowhere else. This is presentation only: the
+  // API re-authenticates every request and resolves the role from
+  // workspace_memberships, so hiding the UI is not the boundary.
+  return signedIn ? (
+    <HostedConsole
+      session={signedIn.session}
+      signedInByLink={signedIn.byLink}
+      onSessionChange={onSessionChange}
+      onSignedOut={onSignedOut}
+    />
   ) : (
-    <SignInPage onSignedIn={onSignedIn} />
+    <SignInPage onSignedIn={onSignedIn} notice={notice} />
   );
 }

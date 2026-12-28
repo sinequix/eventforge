@@ -1,19 +1,30 @@
 import { Server } from "lucide-react";
-import type { HealthItem, RelayItem } from "../api";
+import type { HealthItem, RelayItem, UsageItem } from "../api";
+import { useApi } from "../api-context";
 import type { Resource } from "../use-dashboard";
 import { Empty, Panel } from "./ui";
 
 export function RuntimePanel({
   health,
   relay,
+  usage,
 }: {
   health: Resource<HealthItem | undefined>;
   relay: Resource<RelayItem | undefined>;
+  /** Hosted only, where there is no relay. */
+  usage?: Resource<UsageItem | undefined>;
 }) {
+  const { hosted } = useApi();
   return (
-    <Panel title="Runtime & relay" icon={<Server size={17} />}>
+    <Panel title={hosted ? "Runtime & usage" : "Runtime & relay"} icon={<Server size={17} />}>
       <div className="space-y-4">
-        <Status title="Control plane" resource={health}>
+        {hosted && (
+          <p className="secondary-text text-sm leading-6">
+            Hosted by EventForge on Cloudflare. Investigations run on Workers AI. Approving a
+            proposal records your decision; nothing executes it.
+          </p>
+        )}
+        <Status title={hosted ? "Hosted service" : "Control plane"} resource={health}>
           {(data) => [
             ["Health", data.ok ? "ok" : "not ok"],
             ["Runtime", data.runtime],
@@ -21,16 +32,28 @@ export function RuntimePanel({
             ["Store", data.storeMode],
           ]}
         </Status>
-        <Status title="Local relay" resource={relay}>
-          {(data) => [
-            ["State", data.state],
-            ["Provider", data.provider],
-            ["Public URL", data.publicUrl],
-            ["Webhook endpoint", data.endpoint],
-            ["Tunnel", data.tunnelName],
-            [data.state === "unavailable" ? "Reason" : "Error", data.error],
-          ]}
-        </Status>
+        {hosted ? (
+          usage && (
+            <Status title="Usage today" resource={usage}>
+              {(data) => [
+                ["Investigations", `${data.runsToday} of ${data.runsPerDay}`],
+                ["Events", `${data.eventsToday} of ${data.eventsPerDay}`],
+                ["Records kept", `${data.retentionDays} days`],
+              ]}
+            </Status>
+          )
+        ) : (
+          <Status title="Local relay" resource={relay}>
+            {(data) => [
+              ["State", data.state],
+              ["Provider", data.provider],
+              ["Public URL", data.publicUrl],
+              ["Webhook endpoint", data.endpoint],
+              ["Tunnel", data.tunnelName],
+              [data.state === "unavailable" ? "Reason" : "Error", data.error],
+            ]}
+          </Status>
+        )}
       </div>
     </Panel>
   );

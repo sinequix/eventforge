@@ -33,8 +33,8 @@ it("renders the public product story and working console entrypoint", () => {
   expect(container.textContent).toContain("Verified ingress");
   expect(container.textContent).toContain("Free to prove.");
   expect(container.textContent).toContain("Codex MCP");
-  expect(container.textContent).toContain("Join the waitlist");
-  expect(container.textContent).toContain("Sign-in is live.");
+  expect(container.textContent).toContain("Get updates");
+  expect(container.textContent).toContain("Accounts are open.");
   expect(container.querySelector("#waitlist")).not.toBeNull();
   expect(container.querySelector<HTMLFormElement>("#waitlist form")).not.toBeNull();
   expect(

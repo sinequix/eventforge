@@ -1,4 +1,6 @@
+import { isNew, takeDaily, takeShared } from "./daily-usage.js";
 import { type IdentityRole, normalizeIdentityEmail } from "./identity.js";
+import { requireRecentMfa } from "./mfa.js";
 import {
   ATTEMPT_WINDOW_MS,
   DECOY_PASSWORD_RECORD,
@@ -14,13 +16,14 @@ import {
   type SessionSummary,
   sessionAuthorityFor,
 } from "./session-authority.js";
+import { provisionWorkspace } from "./signup.js";
 
 // Hosted passwordless sign-in.
 //
-// New accounts are not created here. An unknown address is accepted with the
-// same response as a known one so the endpoint cannot be used to test whether
-// someone has access. Enrollment is waitlist plus an invitation that writes
-// `identities` and `workspace_memberships` out of band.
+// Sign-in creates no accounts. An unknown address is accepted with the same
+// response as a known one so the endpoint cannot be used to test whether someone
+// has access. New accounts come from sign-up (`signup.ts`), when it is open, or
+// from rows written out of band.
 //
 // Design constraints that matter:
 //   - The challenge token is never stored. D1 holds only its SHA-256, so a
@@ -37,6 +40,16 @@ export const SESSION_COOKIE = "ef_session";
 const CHALLENGE_TTL_MS = 15 * 60_000;
 /** Unused, unexpired sign-in links one address may hold at a time. */
 const CHALLENGE_LIMIT = 3;
+/** Sign-in links sent to one address in a UTC day. */
+export const DAILY_LINKS = 20;
+const DEFAULT_MAIL_LIMIT = 1_000;
+
+/** Unset means the default. A value that is not a whole number allows none. */
+function mailLimit(env: AuthEnv): number {
+  const value = env.MAIL_DAILY_LIMIT?.trim();
+  if (!value) return DEFAULT_MAIL_LIMIT;
+  return /^\d+$/.test(value) ? Number(value) : 0;
+}
 
 export type AuthEnv = {
   CONTROL_DB: D1Database;
@@ -49,6 +62,16 @@ export type AuthEnv = {
   AUTH_CONSOLE_ORIGIN?: string;
   /** "true" emails the owner about account changes. Anything else is off. */
   SECURITY_NOTIFICATION_EMAILS?: string;
+  /** "true" opens sign-up. Anything else is closed. */
+  SIGNUP_ENABLED?: string;
+  SIGNUP_DAILY_LIMIT?: string;
+  /** Sign-in links sent a day, whole service. */
+  MAIL_DAILY_LIMIT?: string;
+  WAITLIST_RATE_LIMIT_SECRET?: string;
+  /** Encrypts authenticator secrets. */
+  PAYLOAD_MASTER_KEY?: string;
+  /** Only handed on to `destroyWorkspace`, so its shape is not repeated here. */
+  WORKSPACE_PLANE?: unknown;
 };
 
 type EmailMessage = {
@@ -189,18 +212,24 @@ export function consoleOriginFor(env: AuthEnv): string {
 async function findOpenIdentity(
   db: D1Database,
   normalizedEmail: string,
-): Promise<Identity | undefined> {
+): Promise<(Identity & { createdAt: string }) | undefined> {
   const existing = await db
     .prepare(
-      "select id, normalized_email, verified_at from identities where normalized_email = ? and closed_at is null",
+      "select id, normalized_email, verified_at, created_at from identities where normalized_email = ? and closed_at is null",
     )
     .bind(normalizedEmail)
-    .first<{ id: string; normalized_email: string; verified_at: string | null }>();
+    .first<{
+      id: string;
+      normalized_email: string;
+      verified_at: string | null;
+      created_at: string;
+    }>();
   if (!existing) return undefined;
   return {
     id: existing.id,
     normalizedEmail: existing.normalized_email,
     verifiedAt: existing.verified_at ?? undefined,
+    createdAt: existing.created_at,
   };
 }
 
@@ -309,6 +338,27 @@ export async function requestSignIn(
     .run();
   // Over the limit nothing is sent, and the answer stays the same.
   if (Number(stored.meta.changes ?? 0) === 0) return { accepted: true };
+  const discard = () =>
+    env.CONTROL_DB.prepare("delete from email_challenges where id = ?").bind(challengeId).run();
+
+  // Anyone can ask for a link to any address with an account, so a day has a limit too.
+  if (
+    env.EMAIL &&
+    !(
+      (await takeDaily(env.CONTROL_DB, `mail:${identity.id}`, DAILY_LINKS, now)) &&
+      (await takeShared(
+        env.CONTROL_DB,
+        "mail",
+        mailLimit(env),
+        isNew(identity.createdAt, now),
+        now,
+      ))
+    )
+  ) {
+    await discard();
+    console.error(JSON.stringify({ event: "sign_in_mail_limit_reached" }));
+    return { accepted: true };
+  }
 
   const origin = consoleOriginFor(env);
   const challengeUrl = `${origin}/console?token=${token}`;
@@ -326,9 +376,7 @@ export async function requestSignIn(
       });
     } catch (error) {
       // A link that never left must not use up the address's limit.
-      await env.CONTROL_DB.prepare("delete from email_challenges where id = ?")
-        .bind(challengeId)
-        .run();
+      await discard();
       throw error;
     }
     return { accepted: true };
@@ -374,6 +422,8 @@ export async function verifySignIn(
   await env.CONTROL_DB.prepare("update identities set verified_at = ? where id = ?")
     .bind(now.toISOString(), challenge.identity_id)
     .run();
+  // The first confirmed sign-up link is what creates the workspace.
+  await provisionWorkspace(env.CONTROL_DB, challenge.identity_id, now);
 
   const memberships = await membershipsFor(env.CONTROL_DB, challenge.identity_id);
   // A verified email is not authorization. Without a membership there is nothing
@@ -588,7 +638,8 @@ export type PasswordChange =
   | { ok: true; otherSessionsClosed: boolean }
   | {
       ok: false;
-      reason: "current_required" | "current_invalid" | "sign_in_again" | "conflict";
+      reason:
+        "current_required" | "current_invalid" | "sign_in_again" | "mfa_required" | "conflict";
     };
 
 /**
@@ -596,7 +647,9 @@ export type PasswordChange =
  * the password rules. Replacing one needs the current password, counted against
  * the same lockout as sign-in, unless it is left out by a session that came from
  * an emailed link moments ago: that is how a forgotten password is replaced. Such a
- * session can do so once, and not after anyone else changed the password.
+ * session can do so once, and not after anyone else changed the password. With an
+ * authenticator app enrolled, writing a password without the current one also
+ * needs a recent code, so access to the mailbox alone is not enough.
  */
 export async function changePassword(
   env: AuthEnv,
@@ -630,6 +683,10 @@ export async function changePassword(
     if (!reserved || !matched) return { ok: false, reason: "current_invalid" };
   } else if (!recent) {
     return { ok: false, reason: "sign_in_again" };
+  }
+  if (currentPassword === undefined || !existing) {
+    const proof = await requireRecentMfa(env, caller, now);
+    if (!proof.ok && proof.code === "MFA_REQUIRED") return { ok: false, reason: "mfa_required" };
   }
 
   const record = await hashPassword(newPassword);

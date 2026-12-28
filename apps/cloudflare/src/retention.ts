@@ -1,12 +1,25 @@
-// Scheduled retention cleanup. Off unless RETENTION_CLEANUP is exactly `report`
-// (count and log, delete nothing) or `delete`. Every delete is by age, in a small batch.
+// Scheduled retention cleanup. What sign-up and its limits leave behind is always
+// removed. Everything else is off unless RETENTION_CLEANUP is exactly `delete`; `report`
+// counts and logs all of it and deletes nothing. Every delete is by age, in a small batch.
 //
 // Waitlist `ip_hash` is left alone: no retention period is defined for it.
 
 import { RECENT_SIGN_IN_MS } from "./auth.js";
-import { sessionAuthorityFor } from "./session-authority.js";
+import { SESSION_TTL_MS, sessionAuthorityFor } from "./session-authority.js";
 
 export type RetentionMode = "report" | "delete";
+
+const DAY_MS = 24 * 60 * 60_000;
+/** Second-factor proofs removed per run. */
+export const PROOF_BATCH = 100;
+/** Sign-up attempts removed per run. */
+export const ATTEMPT_BATCH = 500;
+/** Attempts are only counted over a day, so two days leaves a margin. */
+const ATTEMPT_KEPT_MS = 2 * DAY_MS;
+/** Never-confirmed sign-ups removed per run. */
+export const SIGNUP_BATCH = 25;
+/** How long a sign-up may wait for its link to be confirmed. */
+const UNCONFIRMED_KEPT_MS = 7 * DAY_MS;
 
 /** Sign-in links removed per run. */
 export const LINK_BATCH = 100;
@@ -156,21 +169,139 @@ async function failedDeliveries(env: Env, mode: RetentionMode, cutoff: string): 
   return { count };
 }
 
-/** Runs each table on its own and writes one line for it. Never rejects. */
-export async function runRetention(
+/** Counts, or deletes a batch of, the rows whose `column` is `age` old or older. */
+async function aged(
   env: Env,
   mode: RetentionMode,
+  now: string,
+  { table, column, age, batch }: { table: string; column: string; age: number; batch: number },
+): Promise<Result> {
+  const cutoff = new Date(Date.parse(now) - age).toISOString();
+  if (mode === "report") {
+    const row = await env.CONTROL_DB.prepare(
+      `select count(*) as count from ${table} where ${column} <= ?`,
+    )
+      .bind(cutoff)
+      .first<{ count: number }>();
+    return { count: Number(row?.count ?? 0) };
+  }
+  const deleted = await env.CONTROL_DB.prepare(
+    `delete from ${table} where rowid in (select rowid from ${table} where ${column} <= ? order by ${column} limit ?)`,
+  )
+    .bind(cutoff, batch)
+    .run();
+  return { count: Number(deleted.meta.changes ?? 0) };
+}
+
+// A sign-up nobody confirmed: no confirmed link, no way in and nothing owned.
+const UNCONFIRMED = `from identity_signups s join identities i on i.id = s.identity_id
+  where s.created_at <= ? and i.verified_at is null and i.closed_at is null
+  and not exists (select 1 from workspace_memberships m where m.identity_id = i.id)
+  and not exists (select 1 from identity_passwords p where p.identity_id = i.id)`;
+
+async function unconfirmedSignups(env: Env, mode: RetentionMode, now: string): Promise<Result> {
+  const cutoff = new Date(Date.parse(now) - UNCONFIRMED_KEPT_MS).toISOString();
+  const db = env.CONTROL_DB;
+  if (mode === "report") {
+    const row = await db
+      .prepare(`select count(*) as count ${UNCONFIRMED}`)
+      .bind(cutoff)
+      .first<{ count: number }>();
+    return { count: Number(row?.count ?? 0) };
+  }
+  const { results: expired } = await db
+    .prepare(`select s.identity_id as id ${UNCONFIRMED} order by s.created_at limit ?`)
+    .bind(cutoff, SIGNUP_BATCH)
+    .all<{ id: string }>();
+  if (expired.length === 0) return { count: 0 };
+  // Each statement checks again, in case the link was confirmed meanwhile.
+  const still = `exists (select 1 ${UNCONFIRMED} and s.identity_id = ?)`;
+  const results = await db.batch(
+    expired.flatMap(({ id }) => [
+      db
+        .prepare(`delete from email_challenges where identity_id = ? and ${still}`)
+        .bind(id, cutoff, id),
+      db
+        .prepare(`delete from identity_login_attempts where identity_id = ? and ${still}`)
+        .bind(id, cutoff, id),
+      db
+        .prepare(`delete from identity_signups where identity_id = ? and ${still}`)
+        .bind(id, cutoff, id),
+      db
+        .prepare(
+          `delete from identities where id = ? and verified_at is null and closed_at is null
+           and not exists (select 1 from identity_signups s where s.identity_id = identities.id)
+           and not exists (select 1 from workspace_memberships m where m.identity_id = identities.id)
+           and not exists (select 1 from identity_passwords p where p.identity_id = identities.id)`,
+        )
+        .bind(id),
+    ]),
+  );
+  // Every fourth statement removes the identity itself.
+  const count = results.reduce(
+    (sum, result, index) => sum + (index % 4 === 3 ? Number(result.meta.changes ?? 0) : 0),
+    0,
+  );
+  return { count };
+}
+
+/**
+ * Runs each table on its own and writes one line for it. Never rejects. Without a
+ * setting only the tables that open sign-up fills are cleaned: they hold addresses of
+ * people who never confirmed them, and must not grow for ever.
+ */
+export async function runRetention(
+  env: Env,
+  setting: RetentionMode | undefined,
   scheduledTime: number,
 ): Promise<void> {
   const cutoff = new Date().toISOString();
-  const tables: [string, () => Promise<Result>][] = [
+  const mode = setting ?? "delete";
+  const optional: [string, () => Promise<Result>][] = [
     ["email_challenges", () => signInLinks(env, mode, cutoff)],
     ["sessions", () => sessions(env, mode, scheduledTime)],
     ["deliveries", () => failedDeliveries(env, mode, cutoff)],
   ];
+  const tables: [string, () => Promise<Result>][] = [
+    ...(setting ? optional : []),
+    [
+      "session_mfa",
+      () =>
+        aged(env, mode, cutoff, {
+          table: "session_mfa",
+          column: "verified_at",
+          // A proof older than a session belongs to a session that has ended.
+          age: SESSION_TTL_MS,
+          batch: PROOF_BATCH,
+        }),
+    ],
+    [
+      "signup_attempts",
+      () =>
+        aged(env, mode, cutoff, {
+          table: "signup_attempts",
+          column: "created_at",
+          age: ATTEMPT_KEPT_MS,
+          batch: ATTEMPT_BATCH,
+        }),
+    ],
+    [
+      "daily_usage",
+      () =>
+        aged(env, mode, cutoff, {
+          table: "daily_usage",
+          column: "day",
+          age: ATTEMPT_KEPT_MS,
+          batch: ATTEMPT_BATCH,
+        }),
+    ],
+    ["identity_signups", () => unconfirmedSignups(env, mode, cutoff)],
+  ];
   for (const [table, run] of tables) {
     try {
       const result = await run();
+      // This runs every five minutes, so the part that is always on reports only work done.
+      if (!setting && result.count === 0) continue;
       console.log(JSON.stringify({ event: "retention_cleanup", table, mode, cutoff, ...result }));
     } catch (error) {
       const reason = error instanceof Error ? error.message : "unknown";

@@ -47,6 +47,7 @@ export type Session = {
   identity: { id: string; email: string };
   memberships: Array<{ workspaceId: string; role: string; version: number }>;
   capabilities: Record<string, boolean>;
+  mfa?: { enrolled: boolean; verifiedAt?: string; recoveryCodesLeft: number };
 };
 
 let requestToken: string | undefined;
@@ -176,10 +177,19 @@ function useTurnstile(onToken: (token: string) => void, enabled: boolean) {
   return { setContainer, failed, reset, retry };
 }
 
-type Mode = "password" | "link";
+type Mode = "password" | "link" | "signup";
 
-export default function SignInPage({ onSignedIn }: { onSignedIn: (session: Session) => void }) {
+export default function SignInPage({
+  onSignedIn,
+  notice,
+}: {
+  onSignedIn: (session: Session, byLink?: boolean) => void;
+  /** Why the user is back here. */
+  notice?: string;
+}) {
   const [mode, setMode] = useState<Mode>("password");
+  const [signupEnabled, setSignupEnabled] = useState(false);
+  const [acceptTerms, setAcceptTerms] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [captchaToken, setCaptchaToken] = useState("");
@@ -206,9 +216,13 @@ export default function SignInPage({ onSignedIn }: { onSignedIn: (session: Sessi
     void (async () => {
       try {
         const response = await send("/api/auth/config");
-        const body = (await response.json()) as { captchaRequired?: boolean };
+        const body = (await response.json()) as {
+          captchaRequired?: boolean;
+          signupEnabled?: boolean;
+        };
         // Default to requiring it if the answer is unusable — the safe direction.
         setCaptchaNeeded(body.captchaRequired !== false);
+        setSignupEnabled(body.signupEnabled === true);
       } catch {
         setCaptchaNeeded(true);
       }
@@ -244,7 +258,7 @@ export default function SignInPage({ onSignedIn }: { onSignedIn: (session: Sessi
       }
       const session = await openSession(response);
       setVerifying(false);
-      if (session) onSignedIn(session);
+      if (session) onSignedIn(session, true);
       else setError(NO_SESSION);
     },
     [onSignedIn],
@@ -306,6 +320,40 @@ export default function SignInPage({ onSignedIn }: { onSignedIn: (session: Sessi
     }
   }
 
+  async function submitSignup(event: FormEvent) {
+    event.preventDefault();
+    setError(undefined);
+    if (!acceptTerms) return setError("Accept the terms and the privacy notice to continue.");
+    setBusy(true);
+    try {
+      const response = await send("/api/auth/signup", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email, turnstileToken: captchaToken, acceptTerms: true }),
+      });
+      // The same 202 whether or not the address is known.
+      if (response.ok) setLinkSent(true);
+      else {
+        setError((await problemDetail(response)) ?? "An account cannot be created right now.");
+        reset();
+      }
+    } catch {
+      setError(UNREACHABLE);
+      reset();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const switchMode = (next: Mode) => {
+    setMode(next);
+    setError(undefined);
+    setPasswordRefused(false);
+    setLinkSent(false);
+  };
+  // Sign-up is bot-checked like a password.
+  const challenged = mode !== "link" && captchaNeeded === true;
+
   if (verifying)
     return (
       <main className="ef-signin">
@@ -331,15 +379,21 @@ export default function SignInPage({ onSignedIn }: { onSignedIn: (session: Sessi
           <>
             <h1>Check your email</h1>
             <p className="ef-signin-copy">
-              If <strong>{email}</strong> has access, a one-time sign-in link is on its way. It
-              expires in 15 minutes and works once.
+              {mode === "signup" ? (
+                <>
+                  We sent a link to <strong>{email}</strong> if it can be used. Follow it to confirm
+                  the address and sign in. It expires in 15 minutes and works once.
+                </>
+              ) : (
+                <>
+                  If <strong>{email}</strong> has access, a one-time sign-in link is on its way. It
+                  expires in 15 minutes and works once.
+                </>
+              )}
             </p>
             <button
               className="ef-signin-secondary"
-              onClick={() => {
-                setLinkSent(false);
-                setMode("password");
-              }}
+              onClick={() => switchMode("password")}
               type="button"
             >
               Back to sign in
@@ -347,12 +401,20 @@ export default function SignInPage({ onSignedIn }: { onSignedIn: (session: Sessi
           </>
         ) : (
           <>
-            <h1>Sign in</h1>
+            <h1>{mode === "signup" ? "Create an account" : "Sign in"}</h1>
             <p className="ef-signin-copy">
               {mode === "password"
                 ? "Use your email and password."
-                : "We will email you a one-time sign-in link."}
+                : mode === "signup"
+                  ? "We will email you a link that confirms your address. You can set a password afterwards."
+                  : "We will email you a one-time sign-in link."}
             </p>
+
+            {notice && (
+              <p className="ef-signin-notice" role="status">
+                {notice}
+              </p>
+            )}
 
             {captchaNeeded === false && (
               <p className="ef-signin-notice">
@@ -383,7 +445,11 @@ export default function SignInPage({ onSignedIn }: { onSignedIn: (session: Sessi
               </button>
             )}
 
-            <form onSubmit={mode === "password" ? submitPassword : submitLink}>
+            <form
+              onSubmit={
+                mode === "password" ? submitPassword : mode === "signup" ? submitSignup : submitLink
+              }
+            >
               <label htmlFor="ef-signin-email">Email</label>
               <input
                 autoComplete="username"
@@ -409,58 +475,102 @@ export default function SignInPage({ onSignedIn }: { onSignedIn: (session: Sessi
                     type="password"
                     value={password}
                   />
-                  {captchaNeeded && <div className="ef-signin-captcha" ref={setContainer} />}
-                  {captchaNeeded && captchaFailed && (
-                    <>
-                      <p className="ef-signin-error" role="alert">
-                        The bot check could not load. A content blocker or network filter may be
-                        blocking challenges.cloudflare.com.
-                      </p>
-                      <button className="ef-signin-secondary" onClick={retryCaptcha} type="button">
-                        Retry the bot check
-                      </button>
-                    </>
-                  )}
+                </>
+              )}
+
+              {mode === "signup" && (
+                <label className="ef-waitlist-consent">
+                  <input
+                    checked={acceptTerms}
+                    name="acceptTerms"
+                    onChange={(event) => setAcceptTerms(event.target.checked)}
+                    required
+                    type="checkbox"
+                  />
+                  <span>
+                    I accept the{" "}
+                    <a href="/terms" rel="noreferrer" target="_blank">
+                      terms
+                    </a>{" "}
+                    and have read the{" "}
+                    <a href="/privacy" rel="noreferrer" target="_blank">
+                      privacy notice
+                    </a>
+                    .
+                  </span>
+                </label>
+              )}
+
+              {challenged && <div className="ef-signin-captcha" key={mode} ref={setContainer} />}
+              {challenged && captchaFailed && (
+                <>
+                  <p className="ef-signin-error" role="alert">
+                    The bot check could not load. A content blocker or network filter may be
+                    blocking challenges.cloudflare.com.
+                  </p>
+                  <button className="ef-signin-secondary" onClick={retryCaptcha} type="button">
+                    Retry the bot check
+                  </button>
                 </>
               )}
 
               <button
                 className="ef-signin-primary"
-                disabled={
-                  busy ||
-                  captchaNeeded === undefined ||
-                  (mode === "password" && captchaNeeded && !captchaToken)
-                }
+                disabled={busy || captchaNeeded === undefined || (challenged && !captchaToken)}
                 type="submit"
               >
                 {busy
                   ? "Working…"
-                  : mode === "password"
-                    ? !captchaNeeded || captchaToken
+                  : challenged && !captchaToken
+                    ? "Complete the challenge"
+                    : mode === "password"
                       ? "Sign in"
-                      : "Complete the challenge"
-                    : "Email me a link"}
+                      : mode === "signup"
+                        ? "Create account"
+                        : "Email me a link"}
               </button>
             </form>
 
             <button
               className="ef-signin-link"
-              onClick={() => {
-                setMode(mode === "password" ? "link" : "password");
-                setError(undefined);
-                setPasswordRefused(false);
-              }}
+              onClick={() => switchMode(mode === "password" ? "link" : "password")}
               type="button"
             >
-              {mode === "password" ? "Forgot your password? Sign in by email" : "Use a password"}
+              {mode === "password"
+                ? "Forgot your password? Sign in by email"
+                : mode === "signup"
+                  ? "Already have an account? Sign in"
+                  : "Use a password"}
             </button>
           </>
         )}
 
         <p className="ef-signin-foot">
-          Need access? <a href="/waitlist">Join the waitlist</a>
-          {" · "}
+          {!signupEnabled ? (
+            <>
+              Sign-up is paused. <a href="/waitlist">Get product updates</a>
+              {" · "}
+            </>
+          ) : (
+            mode !== "signup" && (
+              <>
+                Need access?{" "}
+                <button
+                  className="ef-signin-link"
+                  onClick={() => switchMode("signup")}
+                  type="button"
+                >
+                  Create an account
+                </button>
+                {" · "}
+              </>
+            )
+          )}
           <a href="/">Return home</a>
+          {" · "}
+          <a href="/privacy">Privacy</a>
+          {" · "}
+          <a href="/terms">Terms</a>
         </p>
       </div>
     </main>

@@ -2,7 +2,7 @@
   "serverInfo": {
     "name": "EventForge",
     "version": "0.1.0",
-    "description": "The hosted endpoint is a read-only demo MCP surface with sample data. Customer-scoped operations are gated. The full tool set runs locally."
+    "description": "The hosted endpoint is a read-only demo MCP surface with sample data. Customer data is only available in the hosted console, after sign-in. The full tool set runs locally."
   },
   "endpoint": "https://api.eventforge.dev/mcp",
   "status": "read-only-demo",

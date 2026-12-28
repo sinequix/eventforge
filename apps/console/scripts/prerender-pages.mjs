@@ -14,6 +14,8 @@ const ssrOutDir = resolve(root, "node_modules/.cache/eventforge-prerender");
 const bodies = [
   ["/features", "features.html", ["Signed webhook ingress", "What an agent can call"]],
   ["/walkthrough", "walkthrough.html", ["From the first verified event to an approval"]],
+  ["/privacy", "privacy.html", ["Privacy notice", "Deleting your account"]],
+  ["/terms", "terms.html", ["Terms of use", "Approvals and AI output"]],
   // Last: every other document is built from the empty one.
   ["/", "index.html", ["Let your agent react to"]],
 ];

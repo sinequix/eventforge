@@ -124,11 +124,12 @@ revocation metadata quarantines the object. Request adapters must resolve the
 binding through `sessionAuthorityFor`, which uses one stable `getByName`
 selection for the exact canonical user identifier.
 
-Hosted `/api/auth/*` is live on the production API for sign-in only. Unknown
-addresses never create identities; enrollment is waitlist plus an out-of-band
-invitation that writes `identities` and `workspace_memberships`. `/v1/*` other
-than `/v1/waitlist` still returns `AUTH_GATED` until tenant repositories are
-wired. Enabling self-serve signup would be a separate, reviewed change.
+Hosted `/api/auth/*` serves sign-up, sign-in and the authenticator app. A sign-in
+request for an unknown address never creates an identity; only sign-up does, and
+its workspace exists once the emailed link is confirmed. `/api/v1/*` serves the
+workspace's data from its `WorkspacePlane` Durable Object. The older `/v1/*`
+prefix, other than `/v1/waitlist`, still returns `AUTH_GATED`. The contract is in
+[HOSTED_SERVICE.md](HOSTED_SERVICE.md).
 
 ## Trust boundaries
 

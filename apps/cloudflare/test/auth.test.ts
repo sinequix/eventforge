@@ -166,7 +166,8 @@ describe("sign-in request does not sign unknown addresses up", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]?.to).toBe("owner@example.com");
     expect(sent[0]?.html).toContain("https://eventforge.dev/console?token=");
-    expect(db.inserts).toHaveLength(1);
+    // The link, and the three daily allowances a new account draws on.
+    expect(db.inserts).toHaveLength(4);
   });
 
   it("refuses a beta console origin even if configured", () => {

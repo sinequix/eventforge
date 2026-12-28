@@ -1,7 +1,7 @@
 {
   "name": "EventForge",
   "version": "0.1.0",
-  "description": "Signed webhooks for AI agents. EventForge runs locally; the hosted MCP endpoint is a read-only demo and customer operations are gated.",
+  "description": "Signed webhooks for AI agents. EventForge runs locally or as a hosted console; the hosted MCP endpoint is a read-only demo without customer data.",
   "supportedInterfaces": [
     {
       "url": "https://api.eventforge.dev/mcp",

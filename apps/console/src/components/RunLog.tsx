@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Bot } from "lucide-react";
 import type { RunItem } from "../api";
+import { useApi } from "../api-context";
 import type { Resource } from "../use-dashboard";
 import { relativeTime, runStatus } from "./format";
 import { Panel, ResourceBoundary, ViewAll } from "./ui";
@@ -14,13 +15,18 @@ export function RunLog({
   resource: Resource<RunItem[]>;
   onOpen: (run: RunItem) => void;
 }) {
+  const { hosted } = useApi();
   const [all, setAll] = useState(false);
   const shown = all ? resource.data : resource.data.slice(0, PREVIEW);
   return (
     <Panel title="Agent run log" icon={<Bot size={17} />}>
       <ResourceBoundary
         resource={resource}
-        empty="Investigations will appear here with resumable Codex thread IDs."
+        empty={
+          hosted
+            ? "Investigations will appear here."
+            : "Investigations will appear here with resumable Codex thread IDs."
+        }
       >
         <div className={`space-y-3 ${all ? "max-h-[32rem] overflow-y-auto" : ""}`}>
           {shown.map((run) => (
@@ -43,7 +49,7 @@ export function RunLog({
               </span>
               {run.threadId && (
                 <span className="thread-id mt-2 block truncate font-mono text-[11px]">
-                  Codex thread · {run.threadId}
+                  {hosted ? "Thread" : "Codex thread"} · {run.threadId}
                 </span>
               )}
             </button>

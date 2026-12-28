@@ -36,7 +36,7 @@ export function WaitlistForm({ source, idPrefix }: { source: string; idPrefix: s
       setMessage(
         !isValidWaitlistEmail(email)
           ? "Enter a valid email address."
-          : "Consent is required to join the waitlist.",
+          : "Consent is required to get updates.",
       );
       return;
     }
@@ -94,18 +94,18 @@ export function WaitlistForm({ source, idPrefix }: { source: string; idPrefix: s
       />
       <label className="ef-waitlist-consent">
         <input name="consent" type="checkbox" required disabled={state === "submitting"} />
-        <span>I want launch updates when hosted access opens for new teams.</span>
+        <span>I want product updates by email.</span>
       </label>
       <label className="ef-honeypot" aria-hidden="true">
         Website
         <input name="website" tabIndex={-1} autoComplete="off" />
       </label>
       <button type="submit" disabled={!ready || state === "submitting"}>
-        {state === "submitting" ? "Joining…" : "Join the waitlist"}
+        {state === "submitting" ? "Sending…" : "Get updates"}
         <ArrowUpRight size={16} />
       </button>
       <noscript>
-        <p>Joining the waitlist needs JavaScript.</p>
+        <p>Signing up for updates needs JavaScript.</p>
       </noscript>
       <p className={`ef-waitlist-message ef-waitlist-message--${state}`} role="status">
         {message}
@@ -129,7 +129,7 @@ export default function WaitlistPage() {
       </header>
       <section className="ef-waitlist-card" aria-labelledby="waitlist-title">
         <div className="ef-eyebrow">
-          <Mail size={14} /> Waitlist
+          <Mail size={14} /> Product updates
         </div>
         <h1 id="waitlist-title">
           Bring your event stream
@@ -137,8 +137,8 @@ export default function WaitlistPage() {
           <em>under one roof.</em>
         </h1>
         <p>
-          Sign-in is live for invited workspaces. New accounts are closed. Leave a work email and we
-          will send the next useful update, not a noisy newsletter.
+          Anyone can <a href="/console">create a hosted account</a>, so there is no queue to join.
+          Leave a work email if you want product updates.
         </p>
         <WaitlistForm idPrefix="waitlist" source="direct" />
         <div className="ef-waitlist-trust">

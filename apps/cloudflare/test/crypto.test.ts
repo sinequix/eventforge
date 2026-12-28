@@ -1,7 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { encryptPayload, sha256, verifyHmac } from "../src/crypto.js";
+import { decryptSecret, encryptPayload, encryptSecret, sha256, verifyHmac } from "../src/crypto.js";
 
 describe("Workers crypto boundaries", () => {
+  it("decrypts a secret only for its owner, unchanged and with the same key", async () => {
+    const key = btoa("k".repeat(32));
+    const stored = await encryptSecret("signing secret", key, "row-1");
+    await expect(decryptSecret(stored, key, "row-1")).resolves.toBe("signing secret");
+    await expect(decryptSecret(stored, key, "row-2")).rejects.toThrow();
+    await expect(decryptSecret(stored, btoa("x".repeat(32)), "row-1")).rejects.toThrow();
+    const changed = `${stored.ciphertext.startsWith("A") ? "B" : "A"}${stored.ciphertext.slice(1)}`;
+    await expect(decryptSecret({ ...stored, ciphertext: changed }, key, "row-1")).rejects.toThrow();
+  });
+
   it("verifies a valid HMAC and rejects malformed signatures", async () => {
     const payload = new TextEncoder().encode("event");
     const secret = "test-secret";

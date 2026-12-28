@@ -16,4 +16,4 @@ The machine-readable client manifest is available at https://eventforge.dev/.wel
 
 ## Safety boundary
 
-Hosted production webhook ingress is closed. Console routes are sign-in gated, and reaction operations require scoped authorization and approval according to the workspace policy.
+The hosted service accepts webhooks only on a connection its owner created, and checks the provider's signature. The console requires sign-in. Decisions and policy changes also require a recent code from an authenticator app. Approving a proposal executes nothing.
