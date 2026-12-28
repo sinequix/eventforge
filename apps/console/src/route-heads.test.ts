@@ -16,9 +16,8 @@ it.each(Object.entries(routeHeads))("writes the head of /%s", (route, head) => {
     const value = key.endsWith("title") ? head.title : head.description;
     expect(html).toMatch(new RegExp(`="${key}" content="${value}"`));
   }
-  // The client renders the body, and the analytics tag stays in the head.
+  // The client renders the body.
   expect(html).toContain('<div id="root"></div>');
-  expect(html).toContain("https://analytics.ahrefs.com/analytics.js");
   expect(sitemapPaths).toContain(`/${route}`);
 });
 

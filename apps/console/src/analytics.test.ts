@@ -2,7 +2,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { removeAhrefsTag } from "../scripts/analytics-rules.mjs";
 
 const indexHtml = readFileSync(resolve("index.html"), "utf8");
 
@@ -39,6 +38,8 @@ function installMemoryStorage() {
 
 beforeEach(() => {
   installMemoryStorage();
+  // Most tests are about what is sent once the visitor has accepted.
+  memoryStorage.set("eventforge-analytics-consent", "granted");
 });
 
 afterEach(() => {
@@ -284,17 +285,82 @@ describe("analytics routes", () => {
   });
 });
 
-it("keeps the Ahrefs tag in the head, and can remove exactly that tag", () => {
-  const scripts = (html: string) =>
-    [...new DOMParser().parseFromString(html, "text/html").querySelectorAll("script")].map(
-      (script) => script.getAttribute("src"),
+describe("consent", () => {
+  function stubNetwork() {
+    vi.stubEnv("VITE_POSTHOG_KEY", "phc_test");
+    vi.stubEnv("VITE_GA_MEASUREMENT_ID", "G-TEST123456");
+    const fetchMock = vi.fn().mockImplementation(async () => new Response(null, { status: 404 }));
+    vi.stubGlobal("fetch", fetchMock);
+    window.history.pushState({}, "", "/");
+    return fetchMock;
+  }
+  const scripts = () => [...document.querySelectorAll("script")].map((script) => script.src);
+
+  it("ships no third-party script in the document", () => {
+    const page = new DOMParser().parseFromString(indexHtml, "text/html");
+    expect([...page.querySelectorAll("script")].map((item) => item.getAttribute("src"))).toEqual([
+      "/forget-sign-in.js",
+      "/src/main.tsx",
+    ]);
+  });
+
+  it.each([undefined, "denied", "something else"])(
+    "loads, stores and sends nothing when the answer is %s",
+    async (stored) => {
+      memoryStorage.clear();
+      if (stored) memoryStorage.set("eventforge-analytics-consent", stored);
+      const before = [...memoryStorage];
+      const fetchMock = stubNetwork();
+      const { captureEvent, initializeAnalytics } = await loadAnalytics();
+
+      await initializeAnalytics();
+      captureEvent("features_page_view");
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(scripts()).toEqual([]);
+      expect([...memoryStorage]).toEqual(before);
+    },
+  );
+
+  it("starts every tool once when the visitor accepts", async () => {
+    memoryStorage.clear();
+    const fetchMock = stubNetwork();
+    const { chooseAnalytics } = await loadAnalytics();
+
+    chooseAnalytics("granted");
+    chooseAnalytics("granted");
+
+    await vi.waitFor(() =>
+      expect(scripts()).toEqual([
+        "https://analytics.ahrefs.com/analytics.js",
+        "https://www.googletagmanager.com/gtag/js?id=G-TEST123456",
+      ]),
     );
-  const head = new DOMParser().parseFromString(indexHtml, "text/html").head;
-  expect(head.querySelector('script[src^="https://analytics.ahrefs.com/"]')).not.toBeNull();
+    expect(document.querySelector<HTMLScriptElement>("script")!.dataset.key).toBeTruthy();
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/capture/"))).toHaveLength(
+      1,
+    );
+    expect(memoryStorage.get("eventforge-analytics-consent")).toBe("granted");
+  });
 
-  const stripped = removeAhrefsTag(indexHtml);
+  it("removes identifiers and cookies when the visitor rejects, and keeps the rest", async () => {
+    const fetchMock = stubNetwork();
+    memoryStorage.set("eventforge-anonymous-id", "id");
+    memoryStorage.set("eventforge-first-touch", "{}");
+    memoryStorage.set("eventforge-theme", "dark");
+    document.cookie = "_ga=1; path=/; domain=eventforge.dev";
+    document.cookie = "_ga_TEST=1; path=/";
+    document.cookie = "other=1; path=/";
+    const { captureEvent, chooseAnalytics } = await loadAnalytics();
 
-  expect(scripts(stripped)).toEqual(["/forget-sign-in.js", "/src/main.tsx"]);
-  expect(stripped).toContain("<title>");
-  expect(stripped).toContain("Content-Security-Policy");
+    chooseAnalytics("denied");
+    captureEvent("page_view");
+
+    expect(document.cookie).toBe("other=1");
+    expect([...memoryStorage]).toEqual([
+      ["eventforge-analytics-consent", "denied"],
+      ["eventforge-theme", "dark"],
+    ]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

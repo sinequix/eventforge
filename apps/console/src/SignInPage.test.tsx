@@ -306,7 +306,7 @@ describe("sign-up", () => {
     await fill("email", "new@company.com");
 
     await submit();
-    expect(alerts()).toContain("Accept the terms");
+    expect(alerts()).toContain("18 or older and accept the terms");
 
     await act(async () =>
       container.querySelector<HTMLInputElement>('input[name="acceptTerms"]')!.click(),

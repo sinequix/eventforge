@@ -401,7 +401,8 @@ export default function SignInPage({
   async function submitSignup(event: FormEvent) {
     event.preventDefault();
     setError(undefined);
-    if (!acceptTerms) return setError("Accept the terms and the privacy notice to continue.");
+    if (!acceptTerms)
+      return setError("Confirm that you are 18 or older and accept the terms to continue.");
     setBusy(true);
     try {
       const response = await send("/api/auth/signup", {
@@ -563,11 +564,11 @@ export default function SignInPage({
                     type="checkbox"
                   />
                   <span>
-                    I accept the{" "}
+                    I am 18 or older, I accept the{" "}
                     <a href="/terms" rel="noreferrer" target="_blank">
                       terms
                     </a>{" "}
-                    and have read the{" "}
+                    and I have read the{" "}
                     <a href="/privacy" rel="noreferrer" target="_blank">
                       privacy notice
                     </a>

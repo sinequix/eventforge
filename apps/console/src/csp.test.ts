@@ -9,8 +9,6 @@ const analyticsSources = [
   "https://*.google-analytics.com",
   "https://*.analytics.google.com",
   "https://*.googletagmanager.com",
-  "https://static.cloudflareinsights.com",
-  "https://cloudflareinsights.com",
   "https://analytics.ahrefs.com",
 ];
 
@@ -32,6 +30,12 @@ describe("console content security policies", () => {
       expect(indexHtml).toContain(source);
       expect(responseHeaders).toContain(source);
     }
+  });
+
+  // The edge can add this beacon to the HTML, where it would run before any answer.
+  it("blocks the Cloudflare analytics beacon, which cannot wait for consent", () => {
+    for (const policy of [indexHtml, responseHeaders])
+      expect(policy).not.toContain("cloudflareinsights.com");
   });
 
   it("enforces frame ancestors only through the HTTP response header", () => {

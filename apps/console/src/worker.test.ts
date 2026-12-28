@@ -143,75 +143,21 @@ describe("/api proxy failures", () => {
   });
 });
 
-describe("analytics tag", () => {
-  const tag = '<script src="https://analytics.ahrefs.com/analytics.js" async></script>';
-  const document = `<html><head>\n    ${tag}\n</head><body></body></html>`;
+it.each(["/", "/console"])("revalidates %s and answers HEAD without a body", async (path) => {
+  const headers = { "content-type": "text/html; charset=utf-8", etag: '"v1"' };
+  const assets = {
+    fetch: async (request: Request) =>
+      request.headers.get("if-none-match") === '"v1"'
+        ? new Response(null, { status: 304, headers })
+        : new Response(request.method === "HEAD" ? null : "<html></html>", { headers }),
+  };
+  const get = (init: RequestInit) =>
+    worker.fetch(new Request(`https://eventforge.dev${path}`, init), { ASSETS: assets });
 
-  function assets() {
-    return {
-      fetch: vi.fn(async (request: Request) => {
-        const headers = {
-          "content-type": "text/html; charset=utf-8",
-          "content-length": String(document.length),
-          etag: '"with-tag"',
-        };
-        if (request.headers.get("if-none-match") === '"with-tag"')
-          return new Response(null, { status: 304, headers });
-        return new Response(request.method === "HEAD" ? null : document, { headers });
-      }),
-    };
-  }
-
-  it("is removed from console documents and loopback hosts only", async () => {
-    const get = async (url: string) =>
-      (await worker.fetch(new Request(url), { ASSETS: assets() })).text();
-
-    for (const url of [
-      "https://eventforge.dev/console",
-      "https://eventforge.dev/console/settings",
-      "http://localhost:8787/",
-      "http://127.0.0.1:8787/waitlist",
-    ])
-      expect(await get(url)).toBe("<html><head>\n</head><body></body></html>");
-    for (const path of ["/", "/waitlist", "/features"])
-      expect(await get(`https://eventforge.dev${path}`)).toBe(document);
-  });
-
-  it("does not let a cached copy with the tag be revalidated", async () => {
-    const response = await worker.fetch(
-      new Request("https://eventforge.dev/console", {
-        headers: { "if-none-match": '"with-tag"' },
-      }),
-      { ASSETS: assets() },
-    );
-
-    expect(response.status).toBe(200);
-    expect(await response.text()).not.toContain("ahrefs");
-    expect(response.headers.has("etag")).toBe(false);
-    expect(response.headers.has("content-length")).toBe(false);
-  });
-
-  it("answers HEAD without a body or a validator for the unmodified asset", async () => {
-    const response = await worker.fetch(
-      new Request("https://eventforge.dev/console", { method: "HEAD" }),
-      { ASSETS: assets() },
-    );
-
-    expect(response.status).toBe(200);
-    expect(response.body).toBeNull();
-    expect(response.headers.has("etag")).toBe(false);
-    expect(response.headers.has("content-length")).toBe(false);
-  });
-
-  it("keeps validators on public pages", async () => {
-    const response = await worker.fetch(
-      new Request("https://eventforge.dev/", { headers: { "if-none-match": '"with-tag"' } }),
-      { ASSETS: assets() },
-    );
-
-    expect(response.status).toBe(304);
-    expect(response.headers.get("etag")).toBe('"with-tag"');
-  });
+  expect((await get({ headers: { "if-none-match": '"v1"' } })).status).toBe(304);
+  const head = await get({ method: "HEAD" });
+  expect(head.status).toBe(200);
+  expect(head.body).toBeNull();
 });
 
 it("proxies /api on production so the session cookie can stay SameSite=Strict", async () => {
