@@ -3,7 +3,14 @@
 Item codes (CORE2, SITE3…) refer to `workfiles/KILLER_FEATURES_BACKLOG.md` and, for the second round,
 `workfiles/KILLER_FEATURES_BACKLOG_2.md`.
 
-## Unreleased: hosted data, sign-up and approvals
+## Unreleased: reloading keeps the session
+
+- Reloading the console no longer signs the user out. The request token is kept in the session storage
+  of that tab, and the server still needs it together with the session cookie. Public pages drop it
+  before any analytics load, so opening one in the same tab ends the sign-in there. A new tab still
+  asks to sign in.
+
+## Hosted data, sign-up and approvals
 
 The hosted console works with real data. The contract is in `workfiles/HOSTED_SERVICE.md`.
 

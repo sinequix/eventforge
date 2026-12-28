@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 vi.mock("./App", () => ({ default: () => <p>local</p> }));
 vi.mock("./components/HostedConsole", () => ({
@@ -8,7 +8,13 @@ vi.mock("./components/HostedConsole", () => ({
     <button onClick={() => onSignedOut("Your session ended.")}>hosted</button>
   ),
 }));
+const signIn = vi.hoisted(() => ({
+  canResumeSession: vi.fn(() => false),
+  resumeSession: vi.fn<() => Promise<object | undefined>>(),
+  forgetRequestToken: vi.fn(),
+}));
 vi.mock("./SignInPage", () => ({
+  ...signIn,
   default: ({ onSignedIn, notice }: { onSignedIn: (session: object) => void; notice?: string }) => (
     <button onClick={() => onSignedIn({})}>{notice ?? "Sign in"}</button>
   ),
@@ -41,7 +47,47 @@ it("returns to the sign-in page with the reason when the session is lost", () =>
   act(() => container.querySelector("button")?.click());
   act(() => container.querySelector("button")?.click());
   expect(container.textContent).toBe("Your session ended.");
+  expect(signIn.forgetRequestToken).toHaveBeenCalledOnce();
   act(() => root.unmount());
+});
+
+describe("after a reload", () => {
+  async function reload() {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+    jsdom.reconfigure({ url: "https://eventforge.dev/console" });
+    signIn.canResumeSession.mockReturnValue(true);
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    onTestFinished(() => {
+      act(() => root.unmount());
+      signIn.canResumeSession.mockReturnValue(false);
+    });
+    await act(async () => root.render(<ConsoleGate />));
+    return container;
+  }
+
+  it("goes back to the console", async () => {
+    signIn.resumeSession.mockResolvedValue({});
+    expect((await reload()).textContent).toBe("hosted");
+  });
+
+  it("does not offer the sign-in form while it checks", async () => {
+    signIn.resumeSession.mockReturnValue(new Promise(() => undefined));
+    expect((await reload()).textContent).toBe("Loading the console…");
+  });
+
+  it("asks to sign in once the session has ended", async () => {
+    signIn.resumeSession.mockResolvedValue(undefined);
+    expect((await reload()).textContent).toBe("Your session ended. Sign in again.");
+  });
+
+  it("can retry when the service does not answer", async () => {
+    signIn.resumeSession.mockRejectedValueOnce(new Error("offline")).mockResolvedValue({});
+    const container = await reload();
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    await act(async () => container.querySelector("button")!.click());
+    expect(container.textContent).toBe("hosted");
+  });
 });
 
 // Regression: adding hosted sign-in gated the local dev console behind a session

@@ -101,7 +101,8 @@ export function PrivacyPage() {
         </ul>
         <p>
           We send email for sign-in links and for notices about your account. Signing in sets a
-          session cookie, and your light or dark theme choice is kept in your browser.
+          session cookie and keeps a sign-in token in that browser tab. Your light or dark theme
+          choice is kept in your browser.
         </p>
         <p>No fixed deletion period is set for account data while the account exists.</p>
       </section>

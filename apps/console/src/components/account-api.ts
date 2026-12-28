@@ -48,7 +48,7 @@ async function call(
   body?: object,
   messages: Record<string, string> = {},
 ): Promise<unknown> {
-  // The token is held in memory only, so a reload loses it.
+  // Missing when the browser blocks storage and the page was reloaded.
   const token = getRequestToken();
   if (!token) throw new AccountError(`This page no longer holds your sign-in. ${SIGN_IN_AGAIN}`);
   const method = body ? "POST" : "GET";
