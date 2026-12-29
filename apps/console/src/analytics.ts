@@ -1,4 +1,5 @@
 import { isLoopbackHost } from "../scripts/analytics-rules.mjs";
+import { readConsent, saveConsent, type AnalyticsConsent } from "./consent";
 
 type AnalyticsProperties = Record<string, string | number | boolean | undefined>;
 type PublicAnalyticsConfig = {
@@ -31,6 +32,7 @@ const DIRECT = "$direct";
 // Events raised while the runtime config is still loading wait here.
 const QUEUE_LIMIT = 20;
 let loading = false;
+let started = false;
 const queue: Array<{ event: string; properties: AnalyticsProperties }> = [];
 
 // No analytics on the signed-in console, in the desktop shell or on a developer
@@ -42,6 +44,11 @@ export function isAnalyticsAllowed(
   const { hostname, pathname } = location;
   if (isLoopbackHost(hostname)) return false;
   return pathname !== "/console" && !pathname.startsWith("/console/");
+}
+
+// Nothing is loaded, stored or sent before the visitor accepts.
+function mayTrack(): boolean {
+  return isAnalyticsAllowed() && readConsent() === "granted";
 }
 
 // URL parameters and fragments can carry tokens or addresses, so only the campaign
@@ -184,8 +191,19 @@ function initializeGoogleAnalytics(): void {
   document.head.append(script);
 }
 
+// A public identifier: it only names the site in Ahrefs Web Analytics.
+const AHREFS_KEY = "Tx2cmkaEeIcHdmDK4+P9Pw";
+
+function initializeAhrefs(): void {
+  const script = document.createElement("script");
+  script.async = true;
+  script.dataset.key = AHREFS_KEY;
+  script.src = "https://analytics.ahrefs.com/analytics.js";
+  document.head.append(script);
+}
+
 export function captureEvent(event: string, properties: AnalyticsProperties = {}): void {
-  if (!isAnalyticsAllowed()) return;
+  if (!mayTrack()) return;
   if (loading) {
     if (queue.length < QUEUE_LIMIT) queue.push({ event, properties });
     return;
@@ -213,7 +231,8 @@ export function captureEvent(event: string, properties: AnalyticsProperties = {}
 }
 
 export function initializeAnalytics(): Promise<void> {
-  if (typeof window === "undefined" || !isAnalyticsAllowed()) return Promise.resolve();
+  if (typeof window === "undefined" || started || !mayTrack()) return Promise.resolve();
+  started = true;
   loading = true;
   return fetch("/analytics-config.json", { cache: "no-store" })
     .then((response) => (response.ok ? response.json() : undefined))
@@ -233,9 +252,38 @@ export function initializeAnalytics(): Promise<void> {
     .finally(() => {
       loading = false;
       const waiting = queue.splice(0);
-      if (!isAnalyticsAllowed()) return;
+      if (!mayTrack()) return;
+      initializeAhrefs();
       initializeGoogleAnalytics();
       captureEvent("page_view");
       for (const { event, properties } of waiting) captureEvent(event, properties);
     });
+}
+
+function removeAnalyticsData(): void {
+  anonymousId = undefined;
+  try {
+    window.localStorage.removeItem(ANONYMOUS_ID_KEY);
+    window.localStorage.removeItem(FIRST_TOUCH_KEY);
+  } catch {
+    // Without storage there is nothing to remove.
+  }
+  // Google Analytics sets its cookies on the widest domain it can.
+  const domains = ["", `; domain=${window.location.hostname.split(".").slice(-2).join(".")}`];
+  for (const cookie of document.cookie.split(";")) {
+    const name = cookie.split("=")[0]!.trim();
+    if (!/^_ga(_|$)/.test(name)) continue;
+    for (const domain of domains) document.cookie = `${name}=; max-age=0; path=/${domain}`;
+  }
+}
+
+export function chooseAnalytics(consent: AnalyticsConsent): void {
+  saveConsent(consent);
+  if (consent === "granted") {
+    void initializeAnalytics();
+    return;
+  }
+  removeAnalyticsData();
+  // A third-party script that is already running can only be stopped by leaving the page.
+  if (started) window.location.reload();
 }

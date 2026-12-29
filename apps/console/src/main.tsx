@@ -1,6 +1,7 @@
 import { lazy, StrictMode, Suspense } from "react";
 import { createRoot, hydrateRoot } from "react-dom/client";
 import AiInfoPage from "./AiInfoPage";
+import ConsentBanner from "./ConsentBanner";
 import FeaturesPage from "./FeaturesPage";
 import LandingPage from "./LandingPage";
 import { PrivacyPage, TermsPage } from "./LegalPages";
@@ -93,4 +94,15 @@ if (rootElement.dataset.prerendered === path && rootElement.hasChildNodes()) {
   hydrateRoot(rootElement, app);
 } else {
   createRoot(rootElement).render(app);
+}
+
+// In its own root, so the prerendered page hydrates without it.
+if (!isConsoleRoute) {
+  const consentElement = document.createElement("div");
+  document.body.append(consentElement);
+  createRoot(consentElement).render(
+    <StrictMode>
+      <ConsentBanner />
+    </StrictMode>,
+  );
 }

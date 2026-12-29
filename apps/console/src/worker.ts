@@ -1,4 +1,3 @@
-import { isLoopbackHost, removeAhrefsTag } from "../scripts/analytics-rules.mjs";
 import { CODEX_INSTALL_COMMAND } from "../scripts/install-command.mjs";
 import { robotsTxt, sitemapXml } from "../scripts/site-routes.mjs";
 
@@ -131,26 +130,6 @@ async function fetchUpstream(request: Request): Promise<Response> {
   }
 }
 
-// The static HTML carries the Ahrefs tag for its crawler. The console and
-// loopback hosts get the document without it.
-async function withoutAnalyticsTag(request: Request, env: Env): Promise<Response> {
-  // The asset validators describe the HTML with the tag. Ignore the browser's and
-  // send none, so a copy that still has the tag is never revalidated into use.
-  const requestHeaders = new Headers(request.headers);
-  for (const name of ["if-none-match", "if-modified-since", "range"]) requestHeaders.delete(name);
-  const response = await route(new Request(request, { headers: requestHeaders }), env);
-  if (!response.headers.get("content-type")?.includes("text/html")) return response;
-
-  const headers = new Headers(response.headers);
-  for (const name of ["etag", "last-modified", "content-length"]) headers.delete(name);
-  const body = request.method === "HEAD" ? null : removeAhrefsTag(await response.text());
-  return new Response(body, {
-    status: response.status,
-    statusText: response.statusText,
-    headers,
-  });
-}
-
 // The build names everything under /assets/ by its content, so it never changes.
 // HTML is never cached this way.
 function isHashedAsset(pathname: string, response: Response): boolean {
@@ -200,7 +179,7 @@ function trailingSlashRedirect(request: Request, url: URL): Response | undefined
   });
 }
 
-async function route(request: Request, env: Env): Promise<Response> {
+async function handle(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const redirect = trailingSlashRedirect(request, url);
   if (redirect) return redirect;
@@ -299,11 +278,4 @@ async function route(request: Request, env: Env): Promise<Response> {
   });
 }
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    const { hostname, pathname } = new URL(request.url);
-    const analyticsFree =
-      !pathname.startsWith("/api/") && (isConsolePath(pathname) || isLoopbackHost(hostname));
-    return analyticsFree ? withoutAnalyticsTag(request, env) : route(request, env);
-  },
-};
+export default { fetch: handle };

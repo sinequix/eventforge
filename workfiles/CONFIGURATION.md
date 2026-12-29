@@ -365,6 +365,13 @@ export VITE_GA_MEASUREMENT_ID="G-XXXXXXXXXX"
 pnpm --filter @eventforge/console deploy:cloudflare
 ```
 
+PostHog, Google Analytics and Ahrefs load only after the visitor accepts in the
+banner, and never on the console. The answer is kept in the browser as
+`eventforge-analytics-consent`; the privacy notice has a button to change it.
+Ahrefs is loaded by `src/analytics.ts`, not by a tag in the HTML. The content
+security policy blocks the Cloudflare Web Analytics beacon, which the edge can
+add to the HTML without asking.
+
 EventForge emits anonymous `page_view`, `waitlist_submit_started`,
 `waitlist_submitted`, and `waitlist_submit_failed` events. Email addresses and
 form payloads are never sent to PostHog or Google Analytics. Create the

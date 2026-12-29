@@ -33,10 +33,19 @@ paths = [
 ]
 
 [[rules.allowlists]]
-description = "Public Ahrefs Web Analytics data-key (required in the document head for the Ahrefs crawler)"
+description = "Public Ahrefs Web Analytics data-key in the document head (earlier commits)"
 condition = "AND"
 regexTarget = "line"
 regexes = ['''data-key="Tx2cmkaEeIcHdmDK4\+P9Pw"''']
 paths = [
   '''apps/console/index.html''',
+]
+
+[[rules.allowlists]]
+description = "Public Ahrefs Web Analytics data-key, loaded after the visitor accepts analytics"
+condition = "AND"
+regexTarget = "line"
+regexes = ['''AHREFS_KEY = "Tx2cmkaEeIcHdmDK4\+P9Pw"''']
+paths = [
+  '''apps/console/src/analytics\.ts''',
 ]

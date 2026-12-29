@@ -2789,6 +2789,57 @@ a.ef-feature-status {
   }
 }
 
+.ef-consent {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 20;
+  box-sizing: border-box;
+  width: min(420px, calc(100% - 32px));
+  padding: 18px 20px;
+  border: 1px solid rgba(233, 229, 215, 0.32);
+  background: #1a2229;
+  color: #e9e5d7;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4);
+}
+.ef-consent p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.ef-consent a {
+  color: #b9f7d0;
+}
+.ef-consent-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 14px;
+}
+.ef-choices-button {
+  margin-top: 16px;
+}
+.ef-choices-button,
+.ef-consent button {
+  padding: 11px 14px;
+  border: 1px solid #b9f7d0;
+  background: transparent;
+  color: #b9f7d0;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ef-choices-button:hover,
+.ef-consent button:hover {
+  background: rgba(185, 247, 208, 0.12);
+}
+.ef-choices-button:focus-visible,
+.ef-consent :is(a, button):focus-visible {
+  outline: 2px solid #b9f7d0;
+  outline-offset: 3px;
+}
+
 /* Signature simulation. */
 .ef-demo {
   position: relative;

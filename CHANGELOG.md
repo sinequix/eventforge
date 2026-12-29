@@ -3,6 +3,15 @@
 Item codes (CORE2, SITE3…) refer to `workfiles/KILLER_FEATURES_BACKLOG.md` and, for the second round,
 `workfiles/KILLER_FEATURES_BACKLOG_2.md`.
 
+## Unreleased: legal pages and analytics consent
+
+- The terms and the privacy notice name who runs the service, how to reach them, the minimum age
+  (18), your rights, who receives data, and the law and courts that apply. Sign-up asks you to
+  confirm your age.
+- Public pages ask before loading PostHog, Google Analytics or Ahrefs. Nothing loads or is stored
+  until you accept, and the privacy notice lets you change the answer. The Cloudflare Web Analytics
+  beacon is blocked.
+
 ## Unreleased: memory and limit alerts
 
 - Hosted investigations of real deliveries no longer read the summaries of earlier runs, and those
